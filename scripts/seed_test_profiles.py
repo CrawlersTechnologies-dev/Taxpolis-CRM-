@@ -29,8 +29,13 @@ for email, full_name, role in TEST_USERS:
     if not row:
         print(f'- {email}: no Supabase user with this email, skipped')
         continue
-    profile, created = Profile.objects.update_or_create(
-        supabase_user_id=row[0],
-        defaults={'email': email, 'full_name': full_name, 'role': role, 'is_active': True},
-    )
+    # Match by email too, so a test user recreated in Supabase (new id) keeps its Profile.
+    profile = (Profile.objects.filter(supabase_user_id=row[0]).first()
+               or Profile.objects.filter(email__iexact=email).first())
+    created = profile is None
+    if created:
+        profile = Profile(email=email)
+    profile.supabase_user_id = row[0]
+    profile.full_name, profile.role, profile.is_active = full_name, role, True
+    profile.save()
     print(f'- {email}: {"created" if created else "updated"} as {profile.get_role_display()}')
