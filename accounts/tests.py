@@ -109,3 +109,88 @@ class MeEndpointTests(TestCase):
     def test_aal2_token_reports_two_factor_done(self):
         token = make_token(self.agent.supabase_user_id, aal='aal2')
         self.assertTrue(self.get_me(token).json()['two_factor_done'])
+
+
+class SidebarAndScreenTests(TestCase):
+    """The sidebar comes from the role, and the server guards every screen."""
+
+    def setUp(self):
+        fake_jwks = mock.Mock()
+        fake_jwks.get_signing_key_from_jwt.return_value = SimpleNamespace(key=TEST_KEY.public_key())
+        patcher = mock.patch('accounts.authentication.jwks_client', return_value=fake_jwks)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = APIClient()
+
+    def sign_in_as(self, role):
+        profile = Profile.objects.create(
+            supabase_user_id=uuid.uuid4(), email=f'{role}@test.local', full_name=role, role=role,
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {make_token(profile.supabase_user_id)}')
+        return profile
+
+    def screens_in_sidebar(self):
+        me = self.client.get('/api/me').json()
+        return {item['key'] for section in me['sidebar'] for item in section['items']}
+
+    def test_owner_sees_admin_and_lands_on_dashboard(self):
+        self.sign_in_as(Role.OWNER)
+        me = self.client.get('/api/me').json()
+        self.assertEqual(me['home'], 'owner')
+        self.assertTrue({'users', 'roles', 'owner', 'import', 'audit'} <= self.screens_in_sidebar())
+        self.assertNotIn('portal', self.screens_in_sidebar())
+
+    def test_agent_sidebar_matches_prototype(self):
+        self.sign_in_as(Role.CALLER)
+        self.assertEqual(self.screens_in_sidebar(), {
+            'home', 'leads', 'dialer', 'analytics', 'cases', 'comms', 'templates', 'chat', 'hrme', 'leave',
+        })
+
+    def test_cpa_and_hr_see_only_their_desks(self):
+        self.sign_in_as(Role.CPA)
+        self.assertEqual(self.screens_in_sidebar(), {'home', 'cases', 'cpadesk'})
+        self.sign_in_as(Role.HR)
+        self.assertEqual(self.screens_in_sidebar(), {'home', 'hrme', 'leave', 'liveboard', 'shifts'})
+
+    def test_compliance_sees_all_but_chat_and_account_admin(self):
+        self.sign_in_as(Role.COMPLIANCE)
+        screens = self.screens_in_sidebar()
+        self.assertTrue({'audit', 'callreview', 'doclinks', 'billing'} <= screens)
+        self.assertFalse({'chat', 'users', 'roles', 'portal'} & screens)
+
+    def test_sidebar_screen_opens(self):
+        self.sign_in_as(Role.CALLER)
+        response = self.client.get('/api/screens/leads')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['label'], 'Leads')
+
+    def test_screen_outside_role_is_refused_by_server(self):
+        self.sign_in_as(Role.CALLER)
+        for screen in ['users', 'roles', 'billing', 'owner', 'audit', 'import']:
+            self.assertEqual(self.client.get(f'/api/screens/{screen}').status_code, 403, screen)
+
+    def test_unknown_screen_is_not_found(self):
+        self.sign_in_as(Role.OWNER)
+        self.assertEqual(self.client.get('/api/screens/nope').status_code, 404)
+
+    def test_screens_need_sign_in(self):
+        self.assertEqual(self.client.get('/api/screens/leads').status_code, 401)
+
+    def test_every_role_has_a_home_it_can_open(self):
+        from .navigation import HOME_SCREEN, can_open
+        for role in Role:
+            self.assertTrue(can_open(role, HOME_SCREEN[role]), role)
+
+
+class CorsTests(TestCase):
+    def test_react_dev_server_may_call_api(self):
+        response = APIClient().options(
+            '/api/me', HTTP_ORIGIN='http://localhost:5180', HTTP_ACCESS_CONTROL_REQUEST_METHOD='GET',
+        )
+        self.assertEqual(response.headers.get('access-control-allow-origin'), 'http://localhost:5180')
+
+    def test_other_websites_may_not(self):
+        response = APIClient().options(
+            '/api/me', HTTP_ORIGIN='https://evil.example', HTTP_ACCESS_CONTROL_REQUEST_METHOD='GET',
+        )
+        self.assertIsNone(response.headers.get('access-control-allow-origin'))

@@ -17,9 +17,10 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path
 
-from accounts.views import MeView
+from accounts.views import MeView, ScreenView
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/me', MeView.as_view(), name='me'),
+    path('api/screens/<slug:screen>', ScreenView.as_view(), name='screen'),
 ]
