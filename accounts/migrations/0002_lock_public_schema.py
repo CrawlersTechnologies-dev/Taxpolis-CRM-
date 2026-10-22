@@ -27,6 +27,12 @@ END $$;
 """
 
 
+def lock_public_schema(apps, schema_editor):
+    # Only Supabase Postgres has these roles. Tests use SQLite and skip this.
+    if schema_editor.connection.vendor == 'postgresql':
+        schema_editor.execute(LOCK_SQL)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -40,5 +46,5 @@ class Migration(migrations.Migration):
 
     operations = [
         # Reversing does not re-open the tables on purpose.
-        migrations.RunSQL(LOCK_SQL, reverse_sql=migrations.RunSQL.noop),
+        migrations.RunPython(lock_public_schema, reverse_code=migrations.RunPython.noop),
     ]

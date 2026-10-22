@@ -37,3 +37,8 @@ class Profile(models.Model):
     @property
     def is_staff_member(self):
         return self.role != Role.CLIENT
+
+    # A Profile is used as DRF's request.user once its token is checked
+    # (see accounts/authentication.py), so it answers like a signed-in user.
+    is_authenticated = True
+    is_anonymous = False

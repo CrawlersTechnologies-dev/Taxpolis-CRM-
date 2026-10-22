@@ -1,3 +1,111 @@
-from django.test import TestCase
+import time
+import uuid
+from types import SimpleNamespace
+from unittest import mock
 
-# Create your tests here.
+import jwt
+from cryptography.hazmat.primitives.asymmetric import ec
+from django.conf import settings
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from .models import Profile, Role
+
+# A throwaway key pair stands in for the Supabase project's signing key.
+TEST_KEY = ec.generate_private_key(ec.SECP256R1())
+OTHER_KEY = ec.generate_private_key(ec.SECP256R1())
+ISSUER = settings.SUPABASE_URL.rstrip('/') + '/auth/v1'
+
+
+def make_token(sub, key=TEST_KEY, alg='ES256', **overrides):
+    now = int(time.time())
+    claims = {
+        'iss': ISSUER,
+        'aud': 'authenticated',
+        'sub': str(sub),
+        'role': 'authenticated',
+        'aal': 'aal1',
+        'iat': now,
+        'exp': now + 3600,
+        'session_id': str(uuid.uuid4()),
+        'email': 'someone@test.local',
+    }
+    claims.update(overrides)
+    return jwt.encode(claims, key, algorithm=alg, headers={'kid': 'test-key'})
+
+
+class MeEndpointTests(TestCase):
+    def setUp(self):
+        # Serve the test public key instead of fetching Supabase's JWKS.
+        fake_jwks = mock.Mock()
+        fake_jwks.get_signing_key_from_jwt.return_value = SimpleNamespace(key=TEST_KEY.public_key())
+        patcher = mock.patch('accounts.authentication.jwks_client', return_value=fake_jwks)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.agent = Profile.objects.create(
+            supabase_user_id=uuid.uuid4(), email='agent@test.local',
+            full_name='Test Agent', role=Role.CALLER,
+        )
+        self.client = APIClient()
+
+    def get_me(self, token=None):
+        if token:
+            self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
+        return self.client.get('/api/me')
+
+    def test_no_token_is_refused(self):
+        self.assertEqual(self.get_me().status_code, 401)
+
+    def test_garbage_token_is_refused(self):
+        self.assertEqual(self.get_me('not-a-token').status_code, 401)
+
+    def test_token_signed_with_another_key_is_refused(self):
+        token = make_token(self.agent.supabase_user_id, key=OTHER_KEY)
+        self.assertEqual(self.get_me(token).status_code, 401)
+
+    def test_shared_secret_hs256_token_is_refused(self):
+        token = make_token(self.agent.supabase_user_id, key='guessable-secret-at-least-32-bytes-long', alg='HS256')
+        self.assertEqual(self.get_me(token).status_code, 401)
+
+    def test_expired_token_is_refused(self):
+        token = make_token(self.agent.supabase_user_id, exp=int(time.time()) - 60)
+        response = self.get_me(token)
+        self.assertEqual(response.status_code, 401)
+        self.assertIn('expired', response.json()['detail'])
+
+    def test_anon_audience_is_refused(self):
+        token = make_token(self.agent.supabase_user_id, aud='anon')
+        self.assertEqual(self.get_me(token).status_code, 401)
+
+    def test_other_project_issuer_is_refused(self):
+        token = make_token(self.agent.supabase_user_id, iss='https://someone-else.supabase.co/auth/v1')
+        self.assertEqual(self.get_me(token).status_code, 401)
+
+    def test_valid_token_without_profile_is_refused(self):
+        token = make_token(uuid.uuid4())
+        self.assertEqual(self.get_me(token).status_code, 403)
+
+    def test_deactivated_profile_is_refused(self):
+        self.agent.is_active = False
+        self.agent.save()
+        token = make_token(self.agent.supabase_user_id)
+        self.assertEqual(self.get_me(token).status_code, 403)
+
+    def test_valid_token_returns_role_from_profile(self):
+        token = make_token(self.agent.supabase_user_id)
+        response = self.get_me(token)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body['role'], 'caller')
+        self.assertEqual(body['email'], 'agent@test.local')
+        self.assertFalse(body['two_factor_done'])
+
+    def test_role_claim_in_token_is_ignored(self):
+        # Even if a token carried a role, only the Profile decides.
+        token = make_token(self.agent.supabase_user_id, user_role='owner', app_metadata={'role': 'owner'})
+        self.assertEqual(self.get_me(token).json()['role'], 'caller')
+
+    def test_aal2_token_reports_two_factor_done(self):
+        token = make_token(self.agent.supabase_user_id, aal='aal2')
+        self.assertTrue(self.get_me(token).json()['two_factor_done'])
