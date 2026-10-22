@@ -74,6 +74,17 @@ class MeEndpointTests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertIn('expired', response.json()['detail'])
 
+    def test_token_from_slightly_fast_clock_is_accepted(self):
+        # Supabase's clock a few seconds ahead of ours must not lock people out.
+        now = int(time.time())
+        token = make_token(self.agent.supabase_user_id, iat=now + 5)
+        self.assertEqual(self.get_me(token).status_code, 200)
+
+    def test_token_issued_far_in_future_is_refused(self):
+        now = int(time.time())
+        token = make_token(self.agent.supabase_user_id, iat=now + 600, exp=now + 4200)
+        self.assertEqual(self.get_me(token).status_code, 401)
+
     def test_anon_audience_is_refused(self):
         token = make_token(self.agent.supabase_user_id, aud='anon')
         self.assertEqual(self.get_me(token).status_code, 401)

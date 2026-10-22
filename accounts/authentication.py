@@ -5,6 +5,7 @@ signature with the project's public keys (JWKS), its expiry, issuer and
 audience, then load the person's Profile. The role always comes from Profile,
 never from the token or the browser.
 """
+import logging
 from functools import lru_cache
 
 import jwt
@@ -18,6 +19,11 @@ from .models import Profile
 # The shared-secret HS256 algorithm is never accepted.
 ALGORITHMS = ['ES256', 'RS256']
 AUDIENCE = 'authenticated'
+# Clocks are never perfectly in sync: a fresh token can look issued a moment
+# "in the future" to this server. Allow that small gap, in seconds.
+CLOCK_LEEWAY = 30
+
+logger = logging.getLogger(__name__)
 
 
 def issuer():
@@ -41,13 +47,17 @@ def decode_token(token):
             algorithms=ALGORITHMS,
             audience=AUDIENCE,
             issuer=issuer(),
+            leeway=CLOCK_LEEWAY,
             options={'require': ['exp', 'iat', 'sub', 'aud', 'iss']},
         )
     except jwt.ExpiredSignatureError:
         raise exceptions.AuthenticationFailed('Your session has expired. Sign in again.')
     except jwt.PyJWKClientConnectionError:
+        logger.warning('Token refused: could not fetch Supabase public keys')
         raise exceptions.AuthenticationFailed('Could not reach the sign-in service. Try again.')
-    except jwt.PyJWTError:
+    except jwt.PyJWTError as e:
+        # The reason only, never the token itself.
+        logger.warning('Token refused: %s: %s', type(e).__name__, e)
         raise exceptions.AuthenticationFailed('Invalid sign-in token.')
 
 
