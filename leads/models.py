@@ -92,6 +92,9 @@ class Lead(models.Model):
     source = models.ForeignKey(LeadSource, on_delete=models.PROTECT, related_name='leads')
     owner = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL,
                               related_name='leads', help_text='The agent this lead is assigned to.')
+    # Helps on the lead and is named with the agent (the prototype's owner2).
+    # Like the prototype, this is a label only: it gives no extra access.
+    second_agent = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.NEW, db_index=True)
     callback_at = models.DateTimeField(null=True, blank=True)
     consent_call = models.BooleanField(default=True)
@@ -122,6 +125,7 @@ class LeadEvent(models.Model):
     class Kind(models.TextChoices):
         CREATED = 'created', 'Created'
         ASSIGNED = 'assigned', 'Assigned'
+        ID_CHANGED = 'id_changed', 'Lead ID changed'
         STATUS = 'status', 'Status changed'
         EDITED = 'edited', 'Details edited'
         REMARK = 'remark', 'Remark'

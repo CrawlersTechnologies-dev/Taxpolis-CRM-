@@ -15,7 +15,8 @@ ALL, OWN, NONE = 'all', 'own', 'none'
 
 # role -> (which leads it sees, set of actions it may take)
 LEAD_RULES = {
-    Role.OWNER: (ALL, {'add', 'assign', 'edit', 'status', 'remark', 'notify', 'call', 'link', 'reshare', 'to_process'}),
+    Role.OWNER: (ALL, {'add', 'assign', 'edit', 'edit_id', 'status', 'remark', 'notify', 'call', 'link', 'reshare',
+                       'to_process'}),
     Role.CALLER: (OWN, {'status', 'remark', 'call', 'link', 'reshare', 'to_process'}),
     Role.SUPPORT: (ALL, {'status', 'remark', 'notify', 'call', 'reshare'}),
     Role.PROCESS: (ALL, {'remark', 'notify'}),
@@ -34,7 +35,8 @@ MESSAGE_CHANNELS = {
     Role.PROCESS: ['email'],
 }
 
-ACTIONS = ['add', 'assign', 'edit', 'status', 'remark', 'notify', 'call', 'link', 'reshare', 'to_process']
+ACTIONS = ['add', 'assign', 'edit', 'edit_id', 'status', 'remark', 'notify', 'call', 'link', 'reshare', 'to_process',
+           'message']
 ROW_ACTIONS = ['status', 'call', 'link', 'to_process']
 
 
@@ -57,6 +59,10 @@ def can(profile, action, lead=None):
     sc, actions = LEAD_RULES.get(profile.role, (NONE, set()))
     if action == 'view':
         return sc != NONE and (lead is None or sc == ALL or lead.owner_id == profile.id)
+    if action == 'message':
+        # Messaging clients (Phase G): roles with channels, never a do-not-call lead.
+        allowed = profile.role == Role.OWNER or bool(MESSAGE_CHANNELS.get(profile.role))
+        return allowed and (lead is None or (lead.status != 'dnc' and (sc == ALL or lead.owner_id == profile.id)))
     if action not in actions:
         return False
     if lead is None:

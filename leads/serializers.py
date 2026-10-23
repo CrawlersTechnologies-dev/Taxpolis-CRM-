@@ -60,15 +60,28 @@ class LeadEventSerializer(serializers.ModelSerializer):
 class LeadDetailSerializer(LeadListSerializer):
     events = LeadEventSerializer(many=True)
     created_by = serializers.SerializerMethodField()
+    second_agent = serializers.SerializerMethodField()
+    mine = serializers.SerializerMethodField()
 
     class Meta(LeadListSerializer.Meta):
         fields = LeadListSerializer.Meta.fields + [
             'email', 'notes', 'callback_at', 'consent_call', 'consent_whatsapp', 'consent_sms',
-            'created_by', 'events',
+            'created_by', 'second_agent', 'events', 'mine',
         ]
 
     def get_created_by(self, lead):
         return person(lead.created_by)
+
+    def get_second_agent(self, lead):
+        return person(lead.second_agent)
+
+    def get_mine(self, lead):
+        """The owner, or the agent the lead is assigned to: the person who works it."""
+        me = self.context['request'].user
+        return me.role == 'owner' or lead.owner_id == me.id
+
+    def get_can(self, lead):
+        return actions_for(self.context['request'].user, lead)
 
     def get_can(self, lead):
         return actions_for(self.context['request'].user, lead)
@@ -124,6 +137,21 @@ class StatusSerializer(serializers.Serializer):
 class AssignSerializer(serializers.Serializer):
     lead_ids = serializers.ListField(child=serializers.CharField(), min_length=1, max_length=5000)
     agent = AgentField()
+
+
+class SecondAgentSerializer(serializers.Serializer):
+    agent = AgentField(allow_null=True)
+
+
+class LeadIdSerializer(serializers.Serializer):
+    lead_id = serializers.RegexField(r'^[A-Za-z]{1,6}-\d{1,7}$', max_length=20, error_messages={
+        'invalid': 'Use a prefix and number, e.g. MT-1024.'})
+
+    def validate_lead_id(self, value):
+        value = value.strip().upper()
+        if Lead.objects.filter(lead_id=value).exists():
+            raise serializers.ValidationError(f'{value} is already used by another lead.')
+        return value
 
 
 class TextSerializer(serializers.Serializer):

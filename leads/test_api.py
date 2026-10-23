@@ -209,6 +209,44 @@ class RemarkAndNotifyTests(LeadApiTestCase):
         self.assertEqual(self.as_(self.support).post(url, {'text': 'x'}, format='json').status_code, 403)
 
 
+class LeadIdAndSecondAgentTests(LeadApiTestCase):
+    def test_owner_changes_a_lead_id_and_it_is_logged(self):
+        r = self.as_(self.owner).post(f'/api/leads/{self.lead_a.lead_id}/lead-id', {'lead_id': 'ex-2041'}, format='json')
+        self.assertEqual(r.json()['lead_id'], 'EX-2041')
+        self.assertTrue(r.json()['events'][0]['text'].startswith(f'Lead ID changed from {self.lead_a.lead_id} to EX-2041'))
+        self.assertEqual(self.as_(self.anita).get('/api/leads/EX-2041').status_code, 200)
+
+    def test_lead_id_must_be_valid_and_unique(self):
+        url = f'/api/leads/{self.lead_a.lead_id}/lead-id'
+        self.assertEqual(self.as_(self.owner).post(url, {'lead_id': 'MT 12'}, format='json').status_code, 400)
+        r = self.as_(self.owner).post(url, {'lead_id': self.lead_d.lead_id}, format='json')
+        self.assertIn('already used', r.json()['lead_id'][0])
+        self.assertEqual(self.as_(self.anita).post(url, {'lead_id': 'MT-5555'}, format='json').status_code, 403)
+
+    def test_owner_names_and_removes_a_second_agent(self):
+        url = f'/api/leads/{self.lead_a.lead_id}/second-agent'
+        r = self.as_(self.owner).post(url, {'agent': self.dev.id}, format='json')
+        self.assertEqual(r.json()['second_agent']['name'], 'Dev S.')
+        self.assertEqual(r.json()['events'][0]['text'], 'Second agent set to Dev S. by Upaad')
+        r = self.as_(self.owner).post(url, {'agent': None}, format='json')
+        self.assertIsNone(r.json()['second_agent'])
+
+    def test_assigning_to_the_second_agent_clears_the_label(self):
+        self.as_(self.owner).post(f'/api/leads/{self.lead_a.lead_id}/second-agent', {'agent': self.dev.id}, format='json')
+        self.as_(self.owner).post('/api/leads/assign', {'lead_ids': [self.lead_a.lead_id], 'agent': self.dev.id},
+                                  format='json')
+        r = self.as_(self.owner).get(f'/api/leads/{self.lead_a.lead_id}').json()
+        self.assertEqual((r['owner']['name'], r['second_agent']), ('Dev S.', None))
+
+    def test_second_agent_rules(self):
+        url = f'/api/leads/{self.lead_a.lead_id}/second-agent'
+        self.assertEqual(self.as_(self.owner).post(url, {'agent': self.anita.id}, format='json').status_code, 400)
+        self.assertEqual(self.as_(self.anita).post(url, {'agent': self.dev.id}, format='json').status_code, 403)
+        # A label only, like the prototype: it gives Dev no access to the lead.
+        self.as_(self.owner).post(url, {'agent': self.dev.id}, format='json')
+        self.assertEqual(self.as_(self.dev).get(f'/api/leads/{self.lead_a.lead_id}').status_code, 404)
+
+
 class ListFilterTests(LeadApiTestCase):
     def test_lost_leads_hide_unless_asked_for(self):
         self.lead_d.status = 'dnc'
@@ -258,6 +296,17 @@ class MetaTests(LeadApiTestCase):
         self.assertFalse(any(self.as_(self.compliance).get('/api/leads/meta').json()['can'].values()))
         can = self.as_(self.anita).get(f'/api/leads/{self.lead_a.lead_id}').json()['can']
         self.assertEqual((can['status'], can['remark'], can['assign'], can['call']), (True, True, False, True))
+
+    def test_lead_page_flags(self):
+        mine = self.as_(self.anita).get(f'/api/leads/{self.lead_a.lead_id}').json()
+        self.assertTrue(mine['mine'])
+        self.assertTrue(mine['can']['message'])
+        other = self.as_(self.support).get(f'/api/leads/{self.lead_a.lead_id}').json()
+        self.assertFalse(other['mine'])
+        self.assertTrue(other['can']['notify'])
+        Lead.objects.filter(pk=self.lead_a.pk).update(status='dnc')
+        self.assertFalse(self.as_(self.anita).get(f'/api/leads/{self.lead_a.lead_id}').json()['can']['message'])
+        self.assertFalse(self.as_(self.compliance).get(f'/api/leads/{self.lead_d.lead_id}').json()['can']['message'])
 
     def test_access_note_matches_the_prototype(self):
         self.assertEqual(self.as_(self.support).get('/api/leads/meta').json()['access_text'],

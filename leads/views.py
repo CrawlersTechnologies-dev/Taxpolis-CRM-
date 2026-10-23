@@ -14,8 +14,8 @@ from . import importer, services
 from .models import US_STATES, Lead, LeadSource, Status, Visa
 from .permissions import access_text, actions_for, can, scope, visible_leads
 from .serializers import (
-    SETTABLE_STATUSES, AssignSerializer, LeadDetailSerializer, LeadEditSerializer, LeadListSerializer,
-    LeadWriteSerializer, StatusSerializer, TextSerializer, person,
+    SETTABLE_STATUSES, AssignSerializer, LeadDetailSerializer, LeadEditSerializer, LeadIdSerializer,
+    LeadListSerializer, LeadWriteSerializer, SecondAgentSerializer, StatusSerializer, TextSerializer, person,
 )
 
 LOST = [Status.NOT_INTERESTED, Status.WRONG, Status.DNC]
@@ -175,6 +175,34 @@ class LeadNotifyView(APIView):
         s.is_valid(raise_exception=True)
         services.notify_agent(lead, request.user, s.validated_data['text'])
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
+
+
+class LeadSecondAgentView(APIView):
+    """Name a second agent who helps on the lead, or remove them (agent: null)."""
+
+    def post(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        require(request.user, 'assign', lead)
+        s = SecondAgentSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        agent = s.validated_data['agent']
+        if agent and agent.id == lead.owner_id:
+            raise ValidationError({'agent': 'Pick someone other than the main agent.'})
+        services.set_second_agent(lead, request.user, agent)
+        return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
+
+
+class LeadIdView(APIView):
+    """Change a lead's ID, e.g. to match an old file number (Owner)."""
+
+    def post(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        require(request.user, 'edit_id', lead)
+        s = LeadIdSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        services.change_lead_id(lead, request.user, s.validated_data['lead_id'])
+        return Response(LeadDetailSerializer(get_lead(request, s.validated_data['lead_id']),
+                                             context={'request': request}).data)
 
 
 class LeadAssignView(APIView):

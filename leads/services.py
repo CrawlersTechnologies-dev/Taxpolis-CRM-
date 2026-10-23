@@ -63,8 +63,10 @@ def assign(leads, agent, by):
         # The old agent's open tasks for this lead are no longer theirs.
         Task.objects.filter(lead=lead, done=False).update(done=True, done_at=timezone.now())
         lead.owner = agent
+        if lead.second_agent_id == agent.id:
+            lead.second_agent = None  # the helper became the main agent
         lead.last_touch_at = timezone.now()
-        lead.save(update_fields=['owner', 'last_touch_at'])
+        lead.save(update_fields=['owner', 'second_agent', 'last_touch_at'])
         LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.ASSIGNED, by=by, text=f'Assigned to {agent.full_name}')
         Task.objects.create(title=f'First call: {lead.name}', assignee=agent, lead=lead,
                             due_at=timezone.now() + timedelta(hours=2))
@@ -101,6 +103,23 @@ def set_status(lead, by, status, callback_at=None, note=''):
     Task.objects.filter(lead=lead, assignee=by, done=False, title__startswith='First call:').update(
         done=True, done_at=timezone.now())
     return lead
+
+
+@transaction.atomic
+def set_second_agent(lead, by, agent):
+    lead.second_agent = agent
+    lead.save(update_fields=['second_agent'])
+    text = f'Second agent set to {agent.full_name}' if agent else 'Second agent removed'
+    LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.ASSIGNED, by=by, text=f'{text} by {by.full_name}')
+
+
+@transaction.atomic
+def change_lead_id(lead, by, new_id):
+    old = lead.lead_id
+    lead.lead_id = new_id
+    lead.save(update_fields=['lead_id'])
+    LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.ID_CHANGED, by=by,
+                             text=f'Lead ID changed from {old} to {new_id} by {by.full_name}')
 
 
 def _role_label(profile):
