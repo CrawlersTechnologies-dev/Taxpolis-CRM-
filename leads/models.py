@@ -34,6 +34,7 @@ US_STATES = [
     'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma', 'Oregon', 'Pennsylvania', 'Rhode Island',
     'South Carolina', 'South Dakota', 'Tennessee', 'Texas', 'Utah', 'Vermont', 'Virginia', 'Washington',
     'West Virginia', 'Wisconsin', 'Wyoming',
+    'Other',  # Not given, or outside the US (the prototype's CSV default).
 ]
 
 
@@ -58,17 +59,24 @@ class LeadSource(models.Model):
 
     @classmethod
     def allocate_id(cls, source_id):
-        """Next free lead ID for a source. Locks the row so two people adding
-        leads at the same moment can never get the same ID."""
+        """Next free lead ID for a source."""
+        return cls.allocate_ids(source_id, 1)[0]
+
+    @classmethod
+    def allocate_ids(cls, source_id, count):
+        """The next `count` free lead IDs for a source. Locks the row so two
+        people adding leads at the same moment can never get the same ID."""
         with transaction.atomic():
             source = cls.objects.select_for_update().get(pk=source_id)
-            while True:
+            taken = set(Lead.objects.filter(lead_id__startswith=f'{source.prefix}-').values_list('lead_id', flat=True))
+            ids = []
+            while len(ids) < count:
                 lead_id = f'{source.prefix}-{source.next_number}'
                 source.next_number += 1
-                if not Lead.objects.filter(lead_id=lead_id).exists():
-                    break
+                if lead_id not in taken:
+                    ids.append(lead_id)
             source.save(update_fields=['next_number'])
-        return lead_id
+        return ids
 
 
 class Lead(models.Model):

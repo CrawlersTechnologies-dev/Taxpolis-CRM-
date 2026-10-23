@@ -2,14 +2,15 @@ import math
 from datetime import timedelta
 
 from django.db.models import Q
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status as http
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import services
+from . import importer, services
 from .models import US_STATES, Lead, LeadSource, Status, Visa
 from .permissions import actions_for, can, scope, visible_leads
 from .serializers import (
@@ -175,6 +176,59 @@ class LeadAssignView(APIView):
         agent = s.validated_data['agent']
         changed = services.assign(leads, agent, request.user)
         return Response({'assigned': changed, 'agent': person(agent)})
+
+
+def uploaded_file(request):
+    upload = request.FILES.get('file')
+    if not upload:
+        raise ValidationError({'file': 'Choose a CSV file.'})
+    return upload
+
+
+class LeadImportSampleView(APIView):
+    """A small example CSV with the columns the importer understands."""
+
+    def get(self, request):
+        require(request.user, 'add')
+        response = HttpResponse(importer.SAMPLE_CSV, content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = 'attachment; filename="taxpolis_leads_sample.csv"'
+        return response
+
+
+class LeadImportPreviewView(APIView):
+    """Check a CSV and say what would happen to each row. Saves nothing."""
+
+    def post(self, request):
+        require(request.user, 'add')
+        try:
+            return Response(importer.preview(uploaded_file(request)))
+        except importer.CsvProblem as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+
+
+class LeadImportView(APIView):
+    """Import the new rows of a CSV. assign: '' (leave unassigned), 'split'
+    (take turns between all agents) or an agent's id."""
+
+    def post(self, request):
+        require(request.user, 'add')
+        choice = request.data.get('assign', '')
+        assign_to = split = None
+        if choice:
+            require(request.user, 'assign')
+            if choice == 'split':
+                split = list(services.agents())
+                if not split:
+                    raise ValidationError({'assign': 'There are no agents to split between.'})
+            else:
+                assign_to = services.agents().filter(pk=int(choice) if str(choice).isdigit() else 0).first()
+                if not assign_to:
+                    raise ValidationError({'assign': 'Pick an active agent.'})
+        try:
+            result = importer.run_import(uploaded_file(request), request.user, assign_to, split)
+        except importer.CsvProblem as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        return Response(result, status=http.HTTP_201_CREATED)
 
 
 class LeadMetaView(APIView):
