@@ -122,8 +122,8 @@ class MeEndpointTests(TestCase):
         self.assertTrue(self.get_me(token).json()['two_factor_done'])
 
 
-class SidebarAndScreenTests(TestCase):
-    """The sidebar comes from the role, and the server guards every screen."""
+class SignedInTestCase(TestCase):
+    """Helpers to call the API as a person with a given role."""
 
     def setUp(self):
         fake_jwks = mock.Mock()
@@ -133,16 +133,21 @@ class SidebarAndScreenTests(TestCase):
         self.addCleanup(patcher.stop)
         self.client = APIClient()
 
-    def sign_in_as(self, role):
+    def sign_in_as(self, role, aal='aal2'):
         profile = Profile.objects.create(
             supabase_user_id=uuid.uuid4(), email=f'{role}@test.local', full_name=role, role=role,
         )
-        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {make_token(profile.supabase_user_id)}')
+        token = make_token(profile.supabase_user_id, aal=aal)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
         return profile
 
     def screens_in_sidebar(self):
         me = self.client.get('/api/me').json()
         return {item['key'] for section in me['sidebar'] for item in section['items']}
+
+
+class SidebarAndScreenTests(SignedInTestCase):
+    """The sidebar comes from the role, and the server guards every screen."""
 
     def test_owner_sees_admin_and_lands_on_dashboard(self):
         self.sign_in_as(Role.OWNER)
@@ -191,6 +196,43 @@ class SidebarAndScreenTests(TestCase):
         from .navigation import HOME_SCREEN, can_open
         for role in Role:
             self.assertTrue(can_open(role, HOME_SCREEN[role]), role)
+
+
+class TwoFactorTests(SignedInTestCase):
+    """Staff must finish two-factor (aal2) before anything but /api/me."""
+
+    def test_staff_without_two_factor_gets_no_sidebar(self):
+        self.sign_in_as(Role.OWNER, aal='aal1')
+        me = self.client.get('/api/me').json()
+        self.assertTrue(me['two_factor_required'])
+        self.assertEqual(me['sidebar'], [])
+        self.assertIsNone(me['home'])
+
+    def test_staff_without_two_factor_cannot_open_screens(self):
+        self.sign_in_as(Role.CALLER, aal='aal1')
+        response = self.client.get('/api/screens/leads')
+        self.assertEqual(response.status_code, 403)
+        self.assertIn('Two-factor', response.json()['detail'])
+
+    def test_staff_with_two_factor_can_open_screens(self):
+        self.sign_in_as(Role.CALLER, aal='aal2')
+        me = self.client.get('/api/me').json()
+        self.assertFalse(me['two_factor_required'])
+        self.assertTrue(me['sidebar'])
+        self.assertEqual(self.client.get('/api/screens/leads').status_code, 200)
+
+    def test_every_staff_role_needs_two_factor(self):
+        for role in Role:
+            if role == Role.CLIENT:
+                continue
+            self.sign_in_as(role, aal='aal1')
+            home = {'owner': 'owner'}.get(role, 'home')
+            self.assertEqual(self.client.get(f'/api/screens/{home}').status_code, 403, role)
+
+    def test_clients_do_not_need_two_factor(self):
+        self.sign_in_as(Role.CLIENT, aal='aal1')
+        self.assertFalse(self.client.get('/api/me').json()['two_factor_required'])
+        self.assertEqual(self.client.get('/api/screens/portal').status_code, 200)
 
 
 class CorsTests(TestCase):

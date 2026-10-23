@@ -1,17 +1,26 @@
 from django.http import Http404
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .navigation import HOME_SCREEN, SCREEN_LABELS, can_open, sidebar_for
+from .permissions import two_factor_done
 
 
 class MeView(APIView):
-    """Who is signed in, their role and sidebar. Needs a valid Supabase token."""
+    """Who is signed in, their role and sidebar. Needs a valid Supabase token.
+
+    Open before two-factor too, so the app knows to ask for the code; the
+    sidebar stays empty until then.
+    """
+
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
         profile = request.user
-        aal = request.auth.get('aal')
+        done = two_factor_done(request)
+        required = profile.is_staff_member and not done
         return Response({
             'id': str(profile.supabase_user_id),
             'email': profile.email,
@@ -19,11 +28,11 @@ class MeView(APIView):
             'role': profile.role,
             'role_label': profile.get_role_display(),
             'is_staff_member': profile.is_staff_member,
-            # aal2 = signed in with password + authenticator code (step 6).
-            'aal': aal,
-            'two_factor_done': aal == 'aal2',
-            'home': HOME_SCREEN[profile.role],
-            'sidebar': sidebar_for(profile.role),
+            'aal': request.auth.get('aal'),
+            'two_factor_done': done,
+            'two_factor_required': required,
+            'home': None if required else HOME_SCREEN[profile.role],
+            'sidebar': [] if required else sidebar_for(profile.role),
         })
 
 

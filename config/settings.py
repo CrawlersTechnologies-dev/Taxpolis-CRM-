@@ -147,9 +147,13 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
 # Django REST Framework: JSON only, every endpoint needs a valid Supabase
-# token unless a view opens it (see accounts/authentication.py).
+# token (accounts/authentication.py) and, for staff, two-factor
+# (accounts/permissions.py), unless a view opens it.
 REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
     'DEFAULT_AUTHENTICATION_CLASSES': ['accounts.authentication.SupabaseJWTAuthentication'],
-    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+        'accounts.permissions.TwoFactorForStaff',
+    ],
 }
