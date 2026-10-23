@@ -24,7 +24,7 @@ url = frontend_env['VITE_SUPABASE_URL']
 key = frontend_env['VITE_SUPABASE_PUBLISHABLE_KEY']
 
 ok = True
-for table in ['accounts_profile', 'auth_user', 'django_session']:
+for table in ['accounts_profile', 'auth_user', 'django_session', 'leads_lead', 'work_task']:
     req = urllib.request.Request(f'{url}/rest/v1/{table}?select=*&limit=1', headers={'apikey': key})
     try:
         with urllib.request.urlopen(req) as resp:

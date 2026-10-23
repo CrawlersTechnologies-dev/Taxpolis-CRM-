@@ -1,30 +1,10 @@
-"""Keep Django's tables out of Supabase's Data API.
+"""Keep Django's tables out of Supabase's Data API (see accounts/dblock.py).
 
-Supabase grants its browser roles (anon, authenticated) access to tables in the
-public schema, which makes them readable over the web with the publishable key.
-Django is our only API, so those roles get no access to our tables, now or
-later, and every table also has Row Level Security turned on as a second lock.
-Django connects as the table owner, so it is not affected.
+The same lock now also runs after every migrate; this migration did it first.
 """
 from django.db import migrations
 
-LOCK_SQL = """
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-    REVOKE ALL ON TABLES FROM anon, authenticated;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-    REVOKE ALL ON SEQUENCES FROM anon, authenticated;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-    REVOKE ALL ON FUNCTIONS FROM anon, authenticated;
-DO $$
-DECLARE t record;
-BEGIN
-    FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
-        EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t.tablename);
-    END LOOP;
-END $$;
-"""
+from accounts.dblock import LOCK_SQL
 
 
 def lock_public_schema(apps, schema_editor):
