@@ -149,36 +149,68 @@ class SignedInTestCase(TestCase):
 class SidebarAndScreenTests(SignedInTestCase):
     """The sidebar comes from the role, and the server guards every screen."""
 
-    def test_owner_sees_admin_and_lands_on_dashboard(self):
+    def test_owner_sees_everything_but_my_work(self):
         self.sign_in_as(Role.OWNER)
         me = self.client.get('/api/me').json()
         self.assertEqual(me['home'], 'owner')
-        self.assertTrue({'users', 'roles', 'owner', 'import', 'audit'} <= self.screens_in_sidebar())
-        self.assertNotIn('portal', self.screens_in_sidebar())
+        self.assertTrue({'users', 'roles', 'owner', 'import', 'audit', 'hrpay', 'portal'} <= self.screens_in_sidebar())
+        self.assertNotIn('home', self.screens_in_sidebar())
 
-    def test_agent_sidebar_matches_prototype(self):
+    def test_agent_sidebar_matches_prototype_in_order(self):
         self.sign_in_as(Role.CALLER)
-        self.assertEqual(self.screens_in_sidebar(), {
-            'home', 'leads', 'dialer', 'analytics', 'cases', 'comms', 'templates', 'chat', 'hrme', 'leave',
-        })
+        me = self.client.get('/api/me').json()
+        self.assertEqual(
+            [(s['key'], [i['key'] for i in s['items']]) for s in me['sidebar']],
+            [('home', ['home']), ('leads', ['leads', 'dialer', 'agrefs', 'analytics']),
+             ('cases', ['cases', 'efiled']), ('comms', ['templates', 'comms']), ('chat', ['chat']),
+             ('hr', ['myhr', 'hrme', 'leave'])],
+        )
+        self.assertEqual(me['sidebar'][1]['icon'], 'phone')
 
     def test_cpa_and_hr_see_only_their_desks(self):
         self.sign_in_as(Role.CPA)
-        self.assertEqual(self.screens_in_sidebar(), {'home', 'cases', 'cpadesk'})
+        self.assertEqual(self.screens_in_sidebar(),
+                         {'home', 'cases', 'efiled', 'cpadesk', 'cpaleads', 'myhr', 'hrme', 'leave'})
         self.sign_in_as(Role.HR)
-        self.assertEqual(self.screens_in_sidebar(), {'home', 'hrme', 'leave', 'liveboard', 'shifts'})
+        self.assertEqual(self.screens_in_sidebar(), {
+            'home', 'hrhome', 'hremp', 'hrletters', 'hrpay', 'hradv', 'hrappr', 'hrbreak',
+            'myhr', 'hrme', 'leave', 'liveboard', 'shifts',
+        })
 
-    def test_compliance_sees_all_but_chat_and_account_admin(self):
+    def test_compliance_starts_on_its_own_section(self):
         self.sign_in_as(Role.COMPLIANCE)
+        me = self.client.get('/api/me').json()
+        self.assertEqual(me['home'], 'cmphome')
+        self.assertEqual(me['sidebar'][0]['key'], 'compliance')
         screens = self.screens_in_sidebar()
-        self.assertTrue({'audit', 'callreview', 'doclinks', 'billing'} <= screens)
-        self.assertFalse({'chat', 'users', 'roles', 'portal'} & screens)
+        self.assertTrue({'audit', 'callreview', 'cmplogins', 'templates'} <= screens)
+        self.assertFalse({'chat', 'users', 'roles', 'portal', 'billing', 'comms'} & screens)
 
     def test_sidebar_screen_opens(self):
         self.sign_in_as(Role.CALLER)
         response = self.client.get('/api/screens/leads')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()['label'], 'Leads')
+        self.assertEqual(response.json()['title'], 'Leads')
+        self.assertEqual(response.json()['eyebrow'], 'Lead management')
+
+    def test_description_follows_the_role(self):
+        self.sign_in_as(Role.CALLER)
+        self.assertTrue(self.client.get('/api/screens/leads').json()['lede'].startswith('Leads assigned to you'))
+        self.sign_in_as(Role.OWNER)
+        self.assertTrue(self.client.get('/api/screens/leads').json()['lede'].startswith('Add or upload leads'))
+
+    def test_tabs_show_only_screens_the_role_can_open(self):
+        self.sign_in_as(Role.CALLER)
+        tabs = self.client.get('/api/screens/leads').json()['tabs']
+        self.assertEqual([t['key'] for t in tabs], ['leads', 'dialer', 'analytics', 'agrefs'])
+        self.sign_in_as(Role.OWNER)
+        tabs = self.client.get('/api/screens/billing').json()['tabs']
+        self.assertEqual([t['label'] for t in tabs], ['Invoices & payments', 'Auto dialer', 'Referral payouts'])
+
+    def test_compliance_sees_other_teams_read_only(self):
+        self.sign_in_as(Role.COMPLIANCE)
+        self.assertTrue(self.client.get('/api/screens/leads').json()['read_only'])
+        self.assertFalse(self.client.get('/api/screens/audit').json()['read_only'])
 
     def test_screen_outside_role_is_refused_by_server(self):
         self.sign_in_as(Role.CALLER)
@@ -222,12 +254,14 @@ class TwoFactorTests(SignedInTestCase):
         self.assertEqual(self.client.get('/api/screens/leads').status_code, 200)
 
     def test_every_staff_role_needs_two_factor(self):
+        from .navigation import HOME_SCREEN
         for role in Role:
             if role == Role.CLIENT:
                 continue
             self.sign_in_as(role, aal='aal1')
-            home = {'owner': 'owner'}.get(role, 'home')
-            self.assertEqual(self.client.get(f'/api/screens/{home}').status_code, 403, role)
+            response = self.client.get(f'/api/screens/{HOME_SCREEN[role]}')
+            self.assertEqual(response.status_code, 403, role)
+            self.assertIn('Two-factor', response.json()['detail'], role)
 
     def test_clients_do_not_need_two_factor(self):
         self.sign_in_as(Role.CLIENT, aal='aal1')

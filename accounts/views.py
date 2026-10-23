@@ -4,7 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .navigation import HOME_SCREEN, SCREEN_LABELS, can_open, sidebar_for
+from .navigation import HOME_SCREEN, SCREENS, can_open, screen_info, sidebar_for
 from .permissions import two_factor_done
 
 
@@ -37,12 +37,13 @@ class MeView(APIView):
 
 
 class ScreenView(APIView):
-    """Open one screen. The server refuses screens the role may not open,
-    whatever the browser's sidebar shows. Real screen data comes later."""
+    """Open one screen: its heading, description and tabs for this role.
+    The server refuses screens the role may not open, whatever the browser's
+    sidebar shows. Each screen's data comes with its phase."""
 
     def get(self, request, screen):
-        if screen not in SCREEN_LABELS:
+        if screen not in SCREENS:
             raise Http404
         if not can_open(request.user.role, screen):
             raise PermissionDenied('Your role can’t open this screen.')
-        return Response({'screen': screen, 'label': SCREEN_LABELS[screen]})
+        return Response(screen_info(request.user.role, screen))
