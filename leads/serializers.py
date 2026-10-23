@@ -6,7 +6,7 @@ from rest_framework import serializers
 from accounts.models import Profile, Role
 
 from .models import Lead, LeadEvent, LeadSource, Status
-from .permissions import actions_for
+from .permissions import ROW_ACTIONS, actions_for
 
 # Statuses a person can pick. "Client" is set when a case starts (Phase D).
 SETTABLE_STATUSES = [s for s in Status if s != Status.CLIENT]
@@ -21,11 +21,16 @@ class LeadListSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     source = serializers.SerializerMethodField()
     untouched = serializers.SerializerMethodField()
+    can = serializers.SerializerMethodField()
 
     class Meta:
         model = Lead
         fields = ['lead_id', 'name', 'visa', 'state', 'phone', 'status', 'status_label', 'owner', 'source',
-                  'last_touch_at', 'untouched']
+                  'created_at', 'last_touch_at', 'untouched', 'can']
+
+    def get_can(self, lead):
+        # The buttons on this row (status picker, call, document link, send to Process).
+        return actions_for(self.context['request'].user, lead, ROW_ACTIONS)
 
     def get_owner(self, lead):
         return person(lead.owner)
@@ -55,12 +60,11 @@ class LeadEventSerializer(serializers.ModelSerializer):
 class LeadDetailSerializer(LeadListSerializer):
     events = LeadEventSerializer(many=True)
     created_by = serializers.SerializerMethodField()
-    can = serializers.SerializerMethodField()
 
     class Meta(LeadListSerializer.Meta):
         fields = LeadListSerializer.Meta.fields + [
             'email', 'notes', 'callback_at', 'consent_call', 'consent_whatsapp', 'consent_sms',
-            'created_at', 'created_by', 'events', 'can',
+            'created_by', 'events',
         ]
 
     def get_created_by(self, lead):
@@ -108,6 +112,8 @@ class LeadEditSerializer(LeadWriteSerializer):
 class StatusSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=[(s.value, s.label) for s in SETTABLE_STATUSES])
     callback_at = serializers.DateTimeField(required=False, allow_null=True)
+    # Optional reason, e.g. "Asked to call after work" or why the lead is DNC.
+    note = serializers.CharField(required=False, allow_blank=True, max_length=300, trim_whitespace=True)
 
     def validate(self, data):
         if data['status'] == Status.CALLBACK and not data.get('callback_at'):

@@ -164,6 +164,11 @@ class StatusTests(LeadApiTestCase):
         r = self.as_(self.anita).post(self.url(self.lead_a), {'status': 'callback', 'callback_at': when}, format='json')
         self.assertEqual(r.json()['status'], 'callback')
 
+    def test_reason_is_kept_in_the_history(self):
+        r = self.as_(self.anita).post(self.url(self.lead_a), {'status': 'dnc', 'note': 'Asked not to be called'},
+                                      format='json')
+        self.assertEqual(r.json()['events'][0]['text'], 'Status set to DNC · Asked not to be called')
+
     def test_client_status_is_not_picked_by_hand(self):
         self.assertEqual(self.as_(self.owner).post(self.url(self.lead_a), {'status': 'client'},
                                                    format='json').status_code, 400)
@@ -250,8 +255,46 @@ class MetaTests(LeadApiTestCase):
         self.assertEqual(self.as_(self.anita).get('/api/leads/meta').json()['agents'], [])
 
     def test_actions_follow_the_role(self):
-        self.assertEqual(self.as_(self.compliance).get('/api/leads/meta').json()['can'],
-                         {'add': False, 'assign': False, 'edit': False, 'status': False, 'remark': False,
-                          'notify': False})
+        self.assertFalse(any(self.as_(self.compliance).get('/api/leads/meta').json()['can'].values()))
         can = self.as_(self.anita).get(f'/api/leads/{self.lead_a.lead_id}').json()['can']
-        self.assertEqual((can['status'], can['remark'], can['assign']), (True, True, False))
+        self.assertEqual((can['status'], can['remark'], can['assign'], can['call']), (True, True, False, True))
+
+    def test_access_note_matches_the_prototype(self):
+        self.assertEqual(self.as_(self.support).get('/api/leads/meta').json()['access_text'],
+                         'You can view every lead, call, re-send document links, message clients by email, '
+                         'WhatsApp and SMS, add remarks and notify the assigned agent. '
+                         'Your Admin sets these permissions.')
+        self.assertEqual(self.as_(self.compliance).get('/api/leads/meta').json()['access_text'],
+                         'Read-only view of every lead.')
+        self.assertEqual(self.as_(self.owner).get('/api/leads/meta').json()['access_text'], '')
+
+
+class ListExtrasTests(LeadApiTestCase):
+    def test_newest_first(self):
+        rows = self.as_(self.owner).get('/api/leads').json()['results']
+        self.assertEqual([r['lead_id'] for r in rows], [self.lead_new.lead_id, self.lead_d.lead_id, self.lead_a.lead_id])
+
+    def test_lost_picks_all_three_and_status_counts(self):
+        Lead.objects.filter(pk=self.lead_d.pk).update(status='wrong')
+        Lead.objects.filter(pk=self.lead_new.pk).update(status='dnc')
+        c = self.as_(self.owner)
+        self.assertEqual(self.ids(c.get('/api/leads?status=lost')), {self.lead_d.lead_id, self.lead_new.lead_id})
+        counts = c.get('/api/leads?count_only=1').json()
+        self.assertEqual(counts['by_status'], {'active': 1, 'lost': 2, 'new': 1, 'no_answer': 0, 'callback': 0,
+                                               'interested': 0})
+        self.assertEqual(counts['total'], 1)
+
+    def test_select_all_matching_is_for_assigners_only(self):
+        ids = self.as_(self.owner).get('/api/leads?agent=none&ids_only=1').json()['lead_ids']
+        self.assertEqual(ids, [self.lead_new.lead_id])
+        self.assertEqual(self.as_(self.support).get('/api/leads?ids_only=1').status_code, 403)
+
+    def test_row_buttons_follow_role_and_lead(self):
+        Lead.objects.filter(pk=self.lead_a.pk).update(status='dnc')
+        rows = {r['lead_id']: r['can'] for r in self.as_(self.anita).get('/api/leads?status=dnc').json()['results']}
+        self.assertEqual(rows[self.lead_a.lead_id], {'status': True, 'call': False, 'link': False,
+                                                     'to_process': False})
+        rows = {r['lead_id']: r['can'] for r in self.as_(self.support).get('/api/leads').json()['results']}
+        self.assertEqual(rows[self.lead_d.lead_id], {'status': False, 'call': True, 'link': False,
+                                                     'to_process': False})
+        self.assertFalse(rows[self.lead_new.lead_id]['call'], 'unassigned leads cannot be called yet')

@@ -1,7 +1,7 @@
 import math
 from datetime import timedelta
 
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 
 from . import importer, services
 from .models import US_STATES, Lead, LeadSource, Status, Visa
-from .permissions import actions_for, can, scope, visible_leads
+from .permissions import access_text, actions_for, can, scope, visible_leads
 from .serializers import (
     SETTABLE_STATUSES, AssignSerializer, LeadDetailSerializer, LeadEditSerializer, LeadListSerializer,
     LeadWriteSerializer, StatusSerializer, TextSerializer, person,
@@ -72,24 +72,41 @@ class LeadListView(APIView):
             base = base.filter(status=Status.NEW, owner__isnull=False,
                                last_touch_at__lt=timezone.now() - timedelta(hours=24))
 
-        # Lost leads (not interested, wrong number, DNC) only show when asked for by status.
+        # Lost leads (not interested, wrong number, DNC) only show when asked for by
+        # status; "lost" picks all three, like the prototype's filter.
         active = base.exclude(status__in=LOST)
-        statuses = [s for s in p.get('status', '').split(',') if s in Status.values]
+        statuses = set()
+        for s in p.get('status', '').split(','):
+            statuses |= set(LOST) if s == 'lost' else {s} if s in Status.values else set()
         rows = base.filter(status__in=statuses) if statuses else active
+
+        # Counts for the Filters panel's status list, before the status filter.
+        by_status = base.aggregate(
+            active=Count('id', filter=~Q(status__in=LOST)), lost=Count('id', filter=Q(status__in=LOST)),
+            **{s: Count('id', filter=Q(status=s)) for s in ['new', 'no_answer', 'callback', 'interested']},
+        )
+        if p.get('count_only') == '1':
+            return Response({'total': rows.count(), 'by_status': by_status})
+        rows = rows.order_by('-created_at', '-id')  # newest first, like the prototype
+        if p.get('ids_only') == '1':
+            # Every matching lead, for "Select all N matching leads" before assigning.
+            require(request.user, 'assign')
+            return Response({'lead_ids': list(rows.values_list('lead_id', flat=True)[:5000])})
 
         size = int(p['page_size']) if p.get('page_size', '').isdigit() and int(p['page_size']) in PAGE_SIZES else 50
         total = rows.count()
         pages = max(1, math.ceil(total / size))
         page = min(max(1, int(p['page'])) if p.get('page', '').isdigit() else 1, pages)
-        results = rows.order_by('-last_touch_at', '-id')[(page - 1) * size:page * size]
+        results = rows[(page - 1) * size:page * size]
 
         return Response({
-            'results': LeadListSerializer(results, many=True).data,
+            'results': LeadListSerializer(results, many=True, context={'request': request}).data,
             'total': total, 'page': page, 'pages': pages, 'page_size': size,
+            'by_status': by_status,
             'counts': {
-                'all': active.count(),
-                'callback': active.filter(status=Status.CALLBACK).count(),
-                'interested': active.filter(status=Status.INTERESTED).count(),
+                'all': by_status['active'],
+                'callback': by_status['callback'],
+                'interested': by_status['interested'],
                 # Becomes "moved to Cases" when cases arrive (Phase D).
                 'moved': visible_leads(request.user, Lead.objects.filter(status=Status.CLIENT)).count(),
             },
@@ -131,11 +148,10 @@ class LeadStatusView(APIView):
     def post(self, request, lead_id):
         lead = get_lead(request, lead_id)
         require(request.user, 'status', lead)
-        if lead.status == Status.CLIENT:
-            raise PermissionDenied('This lead is already a client; its case moves it on.')
         s = StatusSerializer(data=request.data)
         s.is_valid(raise_exception=True)
-        services.set_status(lead, request.user, s.validated_data['status'], s.validated_data.get('callback_at'))
+        services.set_status(lead, request.user, s.validated_data['status'], s.validated_data.get('callback_at'),
+                            s.validated_data.get('note', ''))
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
 
 
@@ -246,4 +262,5 @@ class LeadMetaView(APIView):
             'agents': [person(a) for a in services.agents()] if show_agents else [],
             'scope': scope(request.user),
             'can': actions_for(request.user),
+            'access_text': access_text(request.user),
         })

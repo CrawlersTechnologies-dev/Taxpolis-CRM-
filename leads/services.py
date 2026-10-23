@@ -87,14 +87,16 @@ def update_details(lead, by, data):
 
 
 @transaction.atomic
-def set_status(lead, by, status, callback_at=None):
+def set_status(lead, by, status, callback_at=None, note=''):
     lead.status = status
     lead.callback_at = callback_at if status == 'callback' else None
     lead.last_touch_at = timezone.now()
     lead.save(update_fields=['status', 'callback_at', 'last_touch_at'])
     label = lead.get_status_display()
-    when = f' · {timezone.localtime(callback_at):%b %d, %I:%M %p}' if lead.callback_at else ''
-    LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.STATUS, by=by, text=f'Status set to {label}{when}')
+    # Call-back times are stored in UTC; the screen shows them in the lead's own time zone.
+    when = f' · {callback_at:%b %d, %H:%M} UTC' if lead.callback_at else ''
+    LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.STATUS, by=by,
+                             text=f'Status set to {label}{when}' + (f' · {note}' if note else ''))
     # Talking to the lead completes its first-call task.
     Task.objects.filter(lead=lead, assignee=by, done=False, title__startswith='First call:').update(
         done=True, done_at=timezone.now())
