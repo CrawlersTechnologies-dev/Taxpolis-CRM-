@@ -1,3 +1,108 @@
-from django.shortcuts import render
+from datetime import timedelta
 
-# Create your views here.
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.models import Role
+from leads.models import Lead, Status
+
+from .models import Notification, Task
+
+OPEN_LEAD = [Status.NEW, Status.NO_ANSWER, Status.CALLBACK, Status.INTERESTED]
+
+
+def my_tasks(profile):
+    """Tasks given to this person, or to their whole role with nobody named."""
+    return Task.objects.filter(Q(assignee=profile) | Q(assignee__isnull=True, role=profile.role))
+
+
+def link_of(obj):
+    """Where a task or notification opens, as an app address like "lead/MT-1000"."""
+    return f'lead/{obj.lead.lead_id}' if obj.lead_id else None
+
+
+def task_json(t):
+    return {'id': t.id, 'title': t.title, 'done': t.done, 'due_at': t.due_at, 'link': link_of(t)}
+
+
+def notification_json(n):
+    return {'id': n.id, 'text': n.text, 'at': n.created_at, 'read': n.read_at is not None, 'link': link_of(n)}
+
+
+def summary_cards(profile):
+    """The four cards at the top of My work, per role (the prototype's home KPIs).
+    Cards about cases, invoices, tickets and attendance stay 0 until their phase."""
+    if profile.role == Role.CALLER:
+        mine = Lead.objects.filter(owner=profile)
+        return [['My open leads', mine.filter(status__in=OPEN_LEAD).count()],
+                ['Callbacks due', mine.filter(status=Status.CALLBACK).count()],
+                ['Awaiting documents', 0], ['Returned to me', 0]]
+    return {
+        Role.PROCESS: [['To review', 0], ['Resubmissions', 0], ['Returned (waiting)', 0], ['Approved this week', 0]],
+        Role.CPA: [['To quote', 0], ['Filing work', 0], ['Ready to close', 0], ['Closed', 0]],
+        Role.BILLING: [['Invoices to review', 0], ['Awaiting payment', 0], ['Payments to confirm', 0],
+                       ['Referral rewards due', 0]],
+        Role.SUPPORT: [['Signatures pending', 0], ['Signed · verify', 0], ['Open tickets', 0], ['Unread chats', 0]],
+        Role.HR: [['Pending leave', 0], ['Absent today', 0], ['On break', 0], ['Online', 0]],
+    }.get(profile.role, [])
+
+
+class HomeView(APIView):
+    """Everything on My work: summary cards, tasks and updates."""
+
+    def get(self, request):
+        me = request.user
+        tasks = my_tasks(me).select_related('lead').order_by('done', 'due_at')[:30]
+        updates = me.notifications.select_related('lead')[:8]
+        return Response({
+            'cards': summary_cards(me),
+            'open_tasks': my_tasks(me).filter(done=False).count(),
+            'tasks': [task_json(t) for t in tasks],
+            'updates': [notification_json(n) for n in updates],
+        })
+
+
+class TaskToggleView(APIView):
+    """Tick a task done, or untick it."""
+
+    def post(self, request, task_id):
+        task = get_object_or_404(my_tasks(request.user), pk=task_id)
+        task.done = not task.done
+        task.done_at = timezone.now() if task.done else None
+        task.save(update_fields=['done', 'done_at'])
+        return Response(task_json(task))
+
+
+class NotificationsView(APIView):
+    """GET: the bell's latest notifications and unread count. POST: mark all read."""
+
+    def get(self, request):
+        items = request.user.notifications.select_related('lead')[:8]
+        return Response({'items': [notification_json(n) for n in items],
+                         'unread': request.user.notifications.filter(read_at__isnull=True).count()})
+
+    def post(self, request):
+        request.user.notifications.filter(read_at__isnull=True).update(read_at=timezone.now())
+        return Response({'unread': 0})
+
+
+class BadgesView(APIView):
+    """The small red counters next to sidebar items and tabs (the prototype's badge())."""
+
+    def get(self, request):
+        me = request.user
+        badges = {'home': [my_tasks(me).filter(done=False).count(), '']}
+        if me.role == Role.OWNER:
+            badges['leads'] = [Lead.objects.filter(owner__isnull=True).count(), 'red']
+        elif me.role == Role.CALLER:
+            mine = Lead.objects.filter(owner=me)
+            stale = timezone.now() - timedelta(hours=24)
+            badges['leads'] = [mine.filter(Q(status=Status.INTERESTED) |
+                                           Q(status=Status.NEW, last_touch_at__lt=stale)).count(), 'red']
+            badges['dialer'] = [mine.filter(status=Status.CALLBACK,
+                                            callback_at__lt=timezone.now() + timedelta(hours=1)).count(), 'red']
+        # Only counters above zero are shown.
+        return Response({k: v for k, v in badges.items() if v[0]})

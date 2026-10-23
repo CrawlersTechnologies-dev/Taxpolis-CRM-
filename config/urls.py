@@ -24,4 +24,5 @@ urlpatterns = [
     path('api/me', MeView.as_view(), name='me'),
     path('api/screens/<slug:screen>', ScreenView.as_view(), name='screen'),
     path('api/', include('leads.urls')),
+    path('api/', include('work.urls')),
 ]

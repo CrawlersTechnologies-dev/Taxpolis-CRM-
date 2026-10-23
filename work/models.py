@@ -36,7 +36,8 @@ class Notification(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
-        ordering = ['-created_at']
+        # Newest first; the id breaks ties for items created at the same moment.
+        ordering = ['-created_at', '-id']
 
     def __str__(self):
         return self.text
