@@ -1,3 +1,195 @@
-from django.shortcuts import render
+import math
+from datetime import timedelta
 
-# Create your views here.
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import status as http
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from . import services
+from .models import US_STATES, Lead, LeadSource, Status, Visa
+from .permissions import actions_for, can, scope, visible_leads
+from .serializers import (
+    SETTABLE_STATUSES, AssignSerializer, LeadDetailSerializer, LeadEditSerializer, LeadListSerializer,
+    LeadWriteSerializer, StatusSerializer, TextSerializer, person,
+)
+
+LOST = [Status.NOT_INTERESTED, Status.WRONG, Status.DNC]
+PAGE_SIZES = [25, 50, 100]
+
+
+def require(profile, action, lead=None):
+    if not can(profile, action, lead):
+        raise PermissionDenied('Your role can’t do this.')
+
+
+def get_lead(request, lead_id):
+    """A lead this person may see, or 404 (we don't say whether it exists)."""
+    base = visible_leads(request.user, Lead.objects.select_related('owner', 'source', 'created_by'))
+    return get_object_or_404(base, lead_id=lead_id.upper())
+
+
+def duplicate_response(err):
+    return Response({'detail': f'Duplicate of {err.existing.lead_id} ({err.existing.name}). '
+                               'Leads are matched by phone and email.',
+                     'duplicate_of': err.existing.lead_id}, status=http.HTTP_409_CONFLICT)
+
+
+class LeadListView(APIView):
+    """GET: leads this person may see, searched, filtered and paged.
+    POST: add a lead (Owner)."""
+
+    def get(self, request):
+        require(request.user, 'view')
+        p = request.query_params
+        base = visible_leads(request.user, Lead.objects.select_related('owner', 'source'))
+
+        q = p.get('q', '').strip()
+        if q:
+            match = Q(name__icontains=q) | Q(email__icontains=q) | Q(lead_id__icontains=q) | Q(phone__icontains=q)
+            digits = ''.join(c for c in q if c.isdigit())
+            if len(digits) >= 4:
+                match |= Q(phone_key__contains=digits)
+            base = base.filter(match)
+        if p.get('agent') == 'none':
+            base = base.filter(owner__isnull=True)
+        elif p.get('agent', '').isdigit():
+            base = base.filter(owner_id=int(p['agent']))
+        if p.get('source'):
+            base = base.filter(source__prefix=p['source'])
+        if p.get('visa'):
+            base = base.filter(visa=p['visa'])
+        if p.get('state'):
+            base = base.filter(state=p['state'])
+        added = {'today': timedelta(days=1), '7': timedelta(days=7), '30': timedelta(days=30)}.get(p.get('added'))
+        if added:
+            base = base.filter(created_at__gte=timezone.now() - added)
+        if p.get('stale') == '1':
+            base = base.filter(status=Status.NEW, owner__isnull=False,
+                               last_touch_at__lt=timezone.now() - timedelta(hours=24))
+
+        # Lost leads (not interested, wrong number, DNC) only show when asked for by status.
+        active = base.exclude(status__in=LOST)
+        statuses = [s for s in p.get('status', '').split(',') if s in Status.values]
+        rows = base.filter(status__in=statuses) if statuses else active
+
+        size = int(p['page_size']) if p.get('page_size', '').isdigit() and int(p['page_size']) in PAGE_SIZES else 50
+        total = rows.count()
+        pages = max(1, math.ceil(total / size))
+        page = min(max(1, int(p['page'])) if p.get('page', '').isdigit() else 1, pages)
+        results = rows.order_by('-last_touch_at', '-id')[(page - 1) * size:page * size]
+
+        return Response({
+            'results': LeadListSerializer(results, many=True).data,
+            'total': total, 'page': page, 'pages': pages, 'page_size': size,
+            'counts': {
+                'all': active.count(),
+                'callback': active.filter(status=Status.CALLBACK).count(),
+                'interested': active.filter(status=Status.INTERESTED).count(),
+                # Becomes "moved to Cases" when cases arrive (Phase D).
+                'moved': visible_leads(request.user, Lead.objects.filter(status=Status.CLIENT)).count(),
+            },
+            'can': actions_for(request.user),
+        })
+
+    def post(self, request):
+        require(request.user, 'add')
+        s = LeadWriteSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        try:
+            lead = services.create_lead(request.user, dict(s.validated_data))
+        except services.DuplicateLead as err:
+            return duplicate_response(err)
+        lead = get_lead(request, lead.lead_id)
+        return Response(LeadDetailSerializer(lead, context={'request': request}).data, status=http.HTTP_201_CREATED)
+
+
+class LeadDetailView(APIView):
+    """GET: one lead with its activity. PATCH: edit its details (Owner)."""
+
+    def get(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        return Response(LeadDetailSerializer(lead, context={'request': request}).data)
+
+    def patch(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        require(request.user, 'edit', lead)
+        s = LeadEditSerializer(lead, data=request.data, partial=True)
+        s.is_valid(raise_exception=True)
+        try:
+            services.update_details(lead, request.user, dict(s.validated_data))
+        except services.DuplicateLead as err:
+            return duplicate_response(err)
+        return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
+
+
+class LeadStatusView(APIView):
+    def post(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        require(request.user, 'status', lead)
+        if lead.status == Status.CLIENT:
+            raise PermissionDenied('This lead is already a client; its case moves it on.')
+        s = StatusSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        services.set_status(lead, request.user, s.validated_data['status'], s.validated_data.get('callback_at'))
+        return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
+
+
+class LeadRemarkView(APIView):
+    def post(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        require(request.user, 'remark', lead)
+        s = TextSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        services.add_remark(lead, request.user, s.validated_data['text'])
+        return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
+
+
+class LeadNotifyView(APIView):
+    def post(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        require(request.user, 'notify', lead)
+        if not lead.owner:
+            raise PermissionDenied('This lead has no agent yet.')
+        s = TextSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        services.notify_agent(lead, request.user, s.validated_data['text'])
+        return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
+
+
+class LeadAssignView(APIView):
+    """Assign one or many leads to an agent (Owner)."""
+
+    def post(self, request):
+        require(request.user, 'assign')
+        s = AssignSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        ids = [i.upper() for i in s.validated_data['lead_ids']]
+        leads = list(visible_leads(request.user, Lead.objects.filter(lead_id__in=ids)))
+        missing = sorted(set(ids) - {l.lead_id for l in leads})
+        if missing:
+            return Response({'detail': f'Not found: {", ".join(missing[:10])}'}, status=http.HTTP_404_NOT_FOUND)
+        agent = s.validated_data['agent']
+        changed = services.assign(leads, agent, request.user)
+        return Response({'assigned': changed, 'agent': person(agent)})
+
+
+class LeadMetaView(APIView):
+    """Lists the lead screens need: statuses, visas, states, sources, agents."""
+
+    def get(self, request):
+        require(request.user, 'view')
+        show_agents = scope(request.user) == 'all'
+        return Response({
+            'statuses': [{'key': s.value, 'label': s.label} for s in Status],
+            'settable_statuses': [{'key': s.value, 'label': s.label} for s in SETTABLE_STATUSES],
+            'visas': [v.value for v in Visa],
+            'states': US_STATES,
+            'sources': [{'prefix': s.prefix, 'name': s.name} for s in LeadSource.objects.all()],
+            'agents': [person(a) for a in services.agents()] if show_agents else [],
+            'scope': scope(request.user),
+            'can': actions_for(request.user),
+        })

@@ -1,0 +1,124 @@
+from datetime import timedelta
+
+from django.utils import timezone
+from rest_framework import serializers
+
+from accounts.models import Profile, Role
+
+from .models import Lead, LeadEvent, LeadSource, Status
+from .permissions import actions_for
+
+# Statuses a person can pick. "Client" is set when a case starts (Phase D).
+SETTABLE_STATUSES = [s for s in Status if s != Status.CLIENT]
+
+
+def person(profile):
+    return {'id': profile.id, 'name': profile.full_name} if profile else None
+
+
+class LeadListSerializer(serializers.ModelSerializer):
+    status_label = serializers.CharField(source='get_status_display')
+    owner = serializers.SerializerMethodField()
+    source = serializers.SerializerMethodField()
+    untouched = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Lead
+        fields = ['lead_id', 'name', 'visa', 'state', 'phone', 'status', 'status_label', 'owner', 'source',
+                  'last_touch_at', 'untouched']
+
+    def get_owner(self, lead):
+        return person(lead.owner)
+
+    def get_source(self, lead):
+        return {'prefix': lead.source.prefix, 'name': lead.source.name}
+
+    def get_untouched(self, lead):
+        # The prototype's red "untouched 24h" tag: assigned, still New, no activity for a day.
+        return (lead.status == Status.NEW and lead.owner_id is not None
+                and timezone.now() - lead.last_touch_at > timedelta(hours=24))
+
+
+class LeadEventSerializer(serializers.ModelSerializer):
+    by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LeadEvent
+        fields = ['at', 'kind', 'text', 'by']
+
+    def get_by(self, event):
+        if not event.by:
+            return None
+        return {'name': event.by.full_name, 'role_label': event.by.get_role_display()}
+
+
+class LeadDetailSerializer(LeadListSerializer):
+    events = LeadEventSerializer(many=True)
+    created_by = serializers.SerializerMethodField()
+    can = serializers.SerializerMethodField()
+
+    class Meta(LeadListSerializer.Meta):
+        fields = LeadListSerializer.Meta.fields + [
+            'email', 'notes', 'callback_at', 'consent_call', 'consent_whatsapp', 'consent_sms',
+            'created_at', 'created_by', 'events', 'can',
+        ]
+
+    def get_created_by(self, lead):
+        return person(lead.created_by)
+
+    def get_can(self, lead):
+        return actions_for(self.context['request'].user, lead)
+
+
+class AgentField(serializers.PrimaryKeyRelatedField):
+    """An active agent, by their profile id."""
+
+    def get_queryset(self):
+        return Profile.objects.filter(role=Role.CALLER, is_active=True)
+
+
+class LeadWriteSerializer(serializers.ModelSerializer):
+    source = serializers.SlugRelatedField(slug_field='prefix', queryset=LeadSource.objects.all())
+    owner = AgentField(required=False, allow_null=True)
+
+    class Meta:
+        model = Lead
+        fields = ['name', 'email', 'phone', 'visa', 'state', 'source', 'notes',
+                  'consent_call', 'consent_whatsapp', 'consent_sms', 'owner']
+
+    def validate_name(self, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise serializers.ValidationError('Enter the full name.')
+        return value
+
+    def validate_phone(self, value):
+        if len(''.join(c for c in value if c.isdigit())) < 10:
+            raise serializers.ValidationError('Enter a phone number with at least 10 digits.')
+        return value.strip()
+
+
+class LeadEditSerializer(LeadWriteSerializer):
+    """Editing details. The agent is changed through assigning, not here."""
+
+    class Meta(LeadWriteSerializer.Meta):
+        fields = [f for f in LeadWriteSerializer.Meta.fields if f != 'owner']
+
+
+class StatusSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=[(s.value, s.label) for s in SETTABLE_STATUSES])
+    callback_at = serializers.DateTimeField(required=False, allow_null=True)
+
+    def validate(self, data):
+        if data['status'] == Status.CALLBACK and not data.get('callback_at'):
+            raise serializers.ValidationError({'callback_at': 'Pick when to call back.'})
+        return data
+
+
+class AssignSerializer(serializers.Serializer):
+    lead_ids = serializers.ListField(child=serializers.CharField(), min_length=1, max_length=5000)
+    agent = AgentField()
+
+
+class TextSerializer(serializers.Serializer):
+    text = serializers.CharField(max_length=1000, trim_whitespace=True)
