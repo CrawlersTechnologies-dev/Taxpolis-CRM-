@@ -34,6 +34,31 @@ ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').sp
 
 SUPABASE_URL = os.environ['SUPABASE_URL']
 
+def env(name, default=''):
+    """A setting from backend/.env; missing or empty means the default."""
+    return os.environ.get(name) or default
+
+
+# Google sign-in: only the public client ID is used, to check Google ID tokens.
+# There is no client secret, and none is needed.
+GOOGLE_CLIENT_ID = env('GOOGLE_CLIENT_ID')
+
+# Django's own login tokens (issued after Google + emailed code). The key lives
+# only in backend/.env; tokens last AUTH_TOKEN_HOURS.
+AUTH_TOKEN_SIGNING_KEY = env('AUTH_TOKEN_SIGNING_KEY')
+AUTH_TOKEN_HOURS = int(env('AUTH_TOKEN_HOURS', '12'))
+
+# Email. Development prints emails in the Django terminal (console backend).
+# A real provider is chosen later by setting these in backend/.env; no code change.
+EMAIL_BACKEND = env('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
+EMAIL_HOST = env('EMAIL_HOST', 'localhost')
+EMAIL_PORT = int(env('EMAIL_PORT', '587'))
+EMAIL_HOST_USER = env('EMAIL_HOST_USER')
+EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD')
+EMAIL_USE_TLS = env('EMAIL_USE_TLS', 'true').lower() == 'true'
+EMAIL_TIMEOUT = 15
+DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'Taxpolis <no-reply@taxpolis.local>')
+
 # Browser apps allowed to call this API (the React dev server by default).
 # Tokens travel in the Authorization header, not cookies, so no credentials.
 CORS_ALLOWED_ORIGINS = os.environ.get(
@@ -55,6 +80,7 @@ INSTALLED_APPS = [
     'accounts',
     'leads',
     'work',
+    'signin',
 ]
 
 MIDDLEWARE = [
