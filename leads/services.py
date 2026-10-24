@@ -146,4 +146,5 @@ def notify_agent(lead, by, text):
 
 def agents():
     """Active agents leads can be assigned to."""
-    return Profile.objects.filter(role=Role.CALLER, is_active=True)
+    # Invited agents can be given leads before their first sign-in, like the prototype.
+    return Profile.objects.filter(role=Role.CALLER).exclude(status=Profile.Status.DEACTIVATED)

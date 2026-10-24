@@ -25,4 +25,5 @@ urlpatterns = [
     path('api/screens/<slug:screen>', ScreenView.as_view(), name='screen'),
     path('api/', include('leads.urls')),
     path('api/', include('work.urls')),
+    path('api/', include('signin.urls')),
 ]

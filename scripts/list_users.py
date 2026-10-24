@@ -25,13 +25,20 @@ with connection.cursor() as cur:
     )
     users = cur.fetchall()
 
-profiles = {p.supabase_user_id: p for p in Profile.objects.all()}
-print(f'Supabase login users: {len(users)}   CRM Profiles: {len(profiles)}')
+all_profiles = list(Profile.objects.all())
+by_supabase = {p.supabase_user_id: p for p in all_profiles if p.supabase_user_id}
+print(f'Supabase login users: {len(users)}   CRM Profiles: {len(all_profiles)}')
+print('Password sign-in (Supabase):')
 for uid, email, confirmed, last_in, factors in users:
-    p = profiles.pop(uid, None)
-    role = f'{p.role} ({"active" if p.is_active else "deactivated"})' if p else 'NO PROFILE'
+    p = by_supabase.pop(uid, None)
+    role = f'{p.role} ({p.status})' if p else 'NO PROFILE'
     two_factor = 'on' if factors else 'not set up'
     print(f'- {email}  id={uid}  confirmed={confirmed}  last_sign_in={last_in or "never"}  '
           f'two-factor={two_factor}  role={role}')
-for p in profiles.values():
-    print(f'- Profile without a Supabase user: {p.email} ({p.role})')
+print('Google sign-in (no Supabase user):')
+for p in all_profiles:
+    if not p.supabase_user_id:
+        google = 'linked' if p.google_sub else 'not linked yet'
+        print(f'- {p.email}  role={p.role} ({p.status})  Google account {google}')
+for p in by_supabase.values():
+    print(f'- Profile whose Supabase user is gone: {p.email} ({p.role})')

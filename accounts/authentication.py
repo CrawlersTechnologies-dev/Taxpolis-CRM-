@@ -77,7 +77,7 @@ class SupabaseJWTAuthentication(authentication.BaseAuthentication):
             profile = Profile.objects.get(supabase_user_id=claims['sub'])
         except (Profile.DoesNotExist, ValidationError):
             raise exceptions.PermissionDenied('No CRM account for this login. Contact your Admin.')
-        if not profile.is_active:
+        if not profile.can_sign_in:
             raise exceptions.PermissionDenied('This account is deactivated. Contact your Admin.')
 
         # request.user is the Profile; request.auth is the checked token claims.

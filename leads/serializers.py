@@ -91,7 +91,7 @@ class AgentField(serializers.PrimaryKeyRelatedField):
     """An active agent, by their profile id."""
 
     def get_queryset(self):
-        return Profile.objects.filter(role=Role.CALLER, is_active=True)
+        return Profile.objects.filter(role=Role.CALLER).exclude(status=Profile.Status.DEACTIVATED)
 
 
 class LeadWriteSerializer(serializers.ModelSerializer):

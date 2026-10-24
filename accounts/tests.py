@@ -98,7 +98,7 @@ class MeEndpointTests(TestCase):
         self.assertEqual(self.get_me(token).status_code, 403)
 
     def test_deactivated_profile_is_refused(self):
-        self.agent.is_active = False
+        self.agent.status = Profile.Status.DEACTIVATED
         self.agent.save()
         token = make_token(self.agent.supabase_user_id)
         self.assertEqual(self.get_me(token).status_code, 403)

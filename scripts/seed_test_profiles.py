@@ -36,6 +36,6 @@ for email, full_name, role in TEST_USERS:
     if created:
         profile = Profile(email=email)
     profile.supabase_user_id = row[0]
-    profile.full_name, profile.role, profile.is_active = full_name, role, True
+    profile.full_name, profile.role, profile.status = full_name, role, Profile.Status.ACTIVE
     profile.save()
     print(f'- {email}: {"created" if created else "updated"} as {profile.get_role_display()}')
