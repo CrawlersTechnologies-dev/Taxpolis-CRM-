@@ -1,6 +1,33 @@
+import uuid
+
 from django.db import models
 
 from accounts.models import Profile
+
+
+class EmailCode(models.Model):
+    """One emailed sign-in code, after a valid Google sign-in.
+
+    Only a keyed hash of the code is kept. It works once, for 10 minutes,
+    and locks after 5 wrong tries (see signin/codes.py).
+    """
+
+    # Random and unguessable: the browser sends it back with the code.
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name='+')
+    # The Google account that signed in; linked to the Profile when the code is right.
+    google_sub = models.CharField(max_length=64)
+    code_hash = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    wrong_tries = models.PositiveSmallIntegerField(default=0)
+    used_at = models.DateTimeField(null=True, blank=True)
+    locked_at = models.DateTimeField(null=True, blank=True)
+    # A newer code for the same person replaces this one.
+    replaced = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-created_at']
 
 
 class AuthEvent(models.Model):
