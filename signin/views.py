@@ -1,3 +1,4 @@
+from django.db import transaction
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -9,6 +10,7 @@ from . import codes
 from .google import GoogleTokenError, verify_google_token
 from .log import log_event
 from .models import AuthEvent
+from .tokens import issue_token
 
 NOT_ON_LIST = 'This Google account isn’t on the Taxpolis team list. Ask the Owner to add you.'
 
@@ -58,10 +60,79 @@ class GoogleSignInView(APIView):
             log_event(request, AuthEvent.Kind.RATE_LIMITED, email=email, profile=profile, detail=str(err))
             return Response({'detail': str(err), 'retry_after': err.retry_after},
                             status=status.HTTP_429_TOO_MANY_REQUESTS)
-        return Response({
-            'status': 'otp_required',
-            'challenge_id': str(record.id),
-            'email': codes.mask_email(profile.email),
-            'expires_in': codes.CODE_MINUTES * 60,
-            'resend_in': 60,
-        })
+        return Response(code_sent_json(record))
+
+
+def code_sent_json(record):
+    return {
+        'status': 'otp_required',
+        'challenge_id': str(record.id),
+        'email': codes.mask_email(record.profile.email),
+        'expires_in': codes.CODE_MINUTES * 60,
+        'resend_in': 60,
+    }
+
+
+def problem_response(err):
+    body = {'detail': str(err)}
+    if err.tries_left is not None:
+        body['tries_left'] = err.tries_left
+    if err.retry_after is not None:
+        body['retry_after'] = err.retry_after
+    return Response(body, status=err.http_status)
+
+
+class VerifyCodeSerializer(serializers.Serializer):
+    challenge_id = serializers.CharField(max_length=64)
+    code = serializers.RegexField(r'^\d{6}$', error_messages={'invalid': 'Enter the 6-digit code.'})
+
+
+class VerifyCodeView(APIView):
+    """Step 2 of staff sign-in: check the emailed code, then issue the login token."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        s = VerifyCodeSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        with transaction.atomic():
+            try:
+                record = codes.check_code(request, s.validated_data['challenge_id'], s.validated_data['code'])
+            except codes.CodeProblem as err:
+                # Caught inside the transaction, so the wrong-try count and the
+                # log entry are saved, not rolled back.
+                problem = err
+            else:
+                problem = None
+        if problem:
+            return problem_response(problem)
+        profile = record.profile
+        token, expires = issue_token(profile)
+        log_event(request, AuthEvent.Kind.SIGNED_IN, email=profile.email, profile=profile,
+                  detail='Google + emailed code')
+        return Response({'token': token, 'expires_at': expires, 'role': profile.role})
+
+
+class ResendCodeSerializer(serializers.Serializer):
+    challenge_id = serializers.CharField(max_length=64)
+
+
+class ResendCodeView(APIView):
+    """Email a fresh code for the same Google sign-in (1 a minute, 5 an hour)."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        s = ResendCodeSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        try:
+            record = codes.resend_code(request, s.validated_data['challenge_id'])
+        except codes.CodeProblem as err:
+            return problem_response(err)
+        except codes.TooSoon as err:
+            log_event(request, AuthEvent.Kind.RATE_LIMITED, detail=str(err))
+            return Response({'detail': str(err), 'retry_after': err.retry_after},
+                            status=status.HTTP_429_TOO_MANY_REQUESTS)
+        return Response(code_sent_json(record))

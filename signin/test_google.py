@@ -31,7 +31,9 @@ def google_token(email, sub='google-sub-1', key=GOOGLE_KEY, **overrides):
 
 
 @override_settings(GOOGLE_CLIENT_ID=CLIENT_ID)
-class GoogleSignInTests(TestCase):
+class GoogleTestCase(TestCase):
+    """An invited Owner and a test Google signing key in place of Google's."""
+
     def setUp(self):
         keys = mock.Mock()
         keys.get_signing_key_from_jwt.return_value = SimpleNamespace(key=GOOGLE_KEY.public_key())
@@ -48,6 +50,8 @@ class GoogleSignInTests(TestCase):
     def kinds(self):
         return list(AuthEvent.objects.order_by('id').values_list('kind', flat=True))
 
+
+class GoogleSignInTests(GoogleTestCase):
     def test_staff_get_a_code_by_email_and_no_login_token(self):
         r = self.sign_in(google_token('Sudeep@CrawlersTechnologies.com'))
         self.assertEqual(r.status_code, 200)

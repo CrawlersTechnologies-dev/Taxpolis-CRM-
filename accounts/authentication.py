@@ -13,6 +13,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from rest_framework import authentication, exceptions
 
+from signin.tokens import is_our_token
+
 from .models import Profile
 
 # Supabase signs user tokens with the project's asymmetric key (ES256 here).
@@ -70,8 +72,11 @@ class SupabaseJWTAuthentication(authentication.BaseAuthentication):
             return None  # No token: DRF treats the request as signed out.
         if len(header) != 2:
             raise exceptions.AuthenticationFailed('Invalid Authorization header.')
+        token = header[1].decode('latin-1')
+        if is_our_token(token):
+            return None  # Django's own token: signin.authentication checks it.
 
-        claims = decode_token(header[1].decode('latin-1'))
+        claims = decode_token(token)
 
         try:
             profile = Profile.objects.get(supabase_user_id=claims['sub'])
