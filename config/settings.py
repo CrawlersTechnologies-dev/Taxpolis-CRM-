@@ -121,7 +121,9 @@ WSGI_APPLICATION = 'config.wsgi.application'
 DATABASES = {
     'default': dj_database_url.parse(
         os.environ['DATABASE_URL'],
-        conn_max_age=60,
+        # Close the connection after every request. Supabase's session pooler allows only
+        # 15 connections, and the dev server opens one per busy thread.
+        conn_max_age=0,
         conn_health_checks=True,
     )
 }
