@@ -20,7 +20,7 @@ $env:PGPASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
 
 try {
     # Also proves the password works.
-    $port = (& $psql -h 127.0.0.1 -U postgres -d postgres -tAc 'SHOW port').Trim()
+    $port = "$(& $psql -h 127.0.0.1 -U postgres -d postgres -tAc 'SHOW port')".Trim()
     if (-not $port) { throw 'Could not connect. Check the password and that PostgreSQL is running.' }
 
     # A random 32-letter-and-number password for the app's own database user.
@@ -42,7 +42,8 @@ $body$;
 '@
     & $psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -q -c $roleSql.Replace('__PW__', $appPw)
 
-    $exists = (& $psql -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'taxpolis'").Trim()
+    # No output at all means the database does not exist yet, so wrap it in a string before trimming.
+    $exists = "$(& $psql -h 127.0.0.1 -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'taxpolis'")".Trim()
     if ($exists -eq '1') { & $psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -q -c 'ALTER DATABASE taxpolis OWNER TO taxpolis_app' }
     else { & $psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -q -c 'CREATE DATABASE taxpolis OWNER taxpolis_app' }
 
