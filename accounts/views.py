@@ -22,7 +22,9 @@ class MeView(APIView):
         done = two_factor_done(request)
         required = profile.is_staff_member and not done
         return Response({
-            'id': str(profile.supabase_user_id),
+            'profile_id': profile.id,
+            # The Supabase account id (older password sign-in); empty for Google-only staff.
+            'id': str(profile.supabase_user_id) if profile.supabase_user_id else None,
             'email': profile.email,
             'full_name': profile.full_name,
             'role': profile.role,

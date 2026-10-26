@@ -47,6 +47,7 @@ class VerifyCodeTests(GoogleTestCase):
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
         me = self.client.get('/api/me').json()
         self.assertEqual((me['email'], me['role'], me['two_factor_done']), (self.owner.email, 'owner', True))
+        self.assertEqual((me['profile_id'], me['id']), (self.owner.id, None))
         self.assertEqual(self.client.get('/api/screens/users').status_code, 200)
 
     def test_a_code_works_once(self):

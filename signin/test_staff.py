@@ -46,6 +46,13 @@ class StaffApiTests(LeadApiTestCase):
         self.assertEqual((neha['status'], neha['google_linked']), ('invited', False))
         self.assertNotIn('owner', [x['key'] for x in r['roles']])
 
+    def test_list_says_how_each_person_signs_in(self):
+        self.as_(self.owner).post('/api/staff', self.new, format='json')
+        Profile.objects.filter(pk=self.dev.pk).update(google_sub='g-dev', supabase_user_id=None)
+        by_email = {s['email']: s['sign_in'] for s in self.as_(self.owner).get('/api/staff').json()['staff']}
+        self.assertEqual((by_email['neha.d@example.com'], by_email[self.dev.email], by_email[self.anita.email]),
+                         (None, 'google', 'password'))
+
     def test_invited_agents_can_be_given_leads(self):
         self.as_(self.owner).post('/api/staff', dict(self.new, role='caller', email='new.agent@example.com'), format='json')
         names = [a['name'] for a in self.as_(self.owner).get('/api/leads/meta').json()['agents']]
