@@ -30,10 +30,21 @@ END $$;
 """
 
 
+def needs_lock(connection):
+    """True only on Supabase Postgres, the one place that has the anon/authenticated roles.
+
+    SQLite (tests) and a plain PostgreSQL install have no such roles, so there is
+    nothing to lock and the SQL above would fail.
+    """
+    if connection.vendor != 'postgresql':
+        return False
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM pg_roles WHERE rolname IN ('anon', 'authenticated')")
+        return cursor.fetchone()[0] == 2
+
+
 def lock_after_migrate(sender, using='default', **kwargs):
     connection = connections[using]
-    # Only Supabase Postgres has these roles. Tests use SQLite and skip this.
-    if connection.vendor != 'postgresql':
-        return
-    with connection.cursor() as cursor:
-        cursor.execute(LOCK_SQL)
+    if needs_lock(connection):
+        with connection.cursor() as cursor:
+            cursor.execute(LOCK_SQL)

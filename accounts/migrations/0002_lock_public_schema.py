@@ -4,12 +4,12 @@ The same lock now also runs after every migrate; this migration did it first.
 """
 from django.db import migrations
 
-from accounts.dblock import LOCK_SQL
+from accounts.dblock import LOCK_SQL, needs_lock
 
 
 def lock_public_schema(apps, schema_editor):
-    # Only Supabase Postgres has these roles. Tests use SQLite and skip this.
-    if schema_editor.connection.vendor == 'postgresql':
+    # Only Supabase Postgres has these roles; SQLite and a plain PostgreSQL skip this.
+    if needs_lock(schema_editor.connection):
         schema_editor.execute(LOCK_SQL)
 
 
