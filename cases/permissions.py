@@ -1,0 +1,48 @@
+from accounts.models import Role
+from .models import Case, CaseStatus, STATUS_STAGE_OWNER
+
+
+def visible_cases_queryset(profile, queryset):
+    """Filter cases by role access."""
+    if profile.role == Role.OWNER or profile.role in (Role.PROCESS, Role.BILLING, Role.SUPPORT, Role.COMPLIANCE):
+        return queryset
+    if profile.role == Role.CALLER:
+        return queryset.filter(agent=profile)
+    if profile.role == Role.CPA:
+        return queryset.filter(models_Q_cpa(profile))
+    return queryset.none()
+
+
+def models_Q_cpa(profile):
+    from django.db.models import Q
+    return Q(review_cpa=profile) | Q(exec_cpa=profile)
+
+
+def can_act_on_case(profile, case: Case):
+    """Can this profile take an action at the current stage of this case?"""
+    if profile.role == Role.OWNER:
+        return True
+    if profile.role == Role.COMPLIANCE:
+        return False
+
+    stage_owner = STATUS_STAGE_OWNER.get(case.status)
+    if not stage_owner or stage_owner == 'client':
+        # Stages where agent can act for client (e.g. document link or resubmission)
+        if case.status in (CaseStatus.LINK_SHARED, CaseStatus.RESUBMISSION):
+            return profile.role == Role.CALLER and case.agent_id == profile.id
+        return False
+
+    if stage_owner == 'agent':
+        return profile.role == Role.CALLER and case.agent_id == profile.id
+    if stage_owner == 'process':
+        return profile.role == Role.PROCESS
+    if stage_owner == 'cpa':
+        if case.status == CaseStatus.CPA_REVIEW:
+            return profile.role == Role.CPA and case.review_cpa_id == profile.id
+        return profile.role == Role.CPA and case.exec_cpa_id == profile.id
+    if stage_owner == 'billing':
+        return profile.role == Role.BILLING
+    if stage_owner == 'support':
+        return profile.role == Role.SUPPORT
+
+    return False

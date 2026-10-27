@@ -1,0 +1,129 @@
+from rest_framework import serializers
+
+from .models import Case, CaseDocument, CaseEvent, CaseReview
+
+
+def to_ms(dt):
+    """Convert datetime to millisecond Unix timestamp for JavaScript Date."""
+    return int(dt.timestamp() * 1000) if dt else None
+
+
+class CaseDocumentSerializer(serializers.ModelSerializer):
+    t = serializers.SerializerMethodField()
+    ver = serializers.IntegerField(source='version')
+
+    class Meta:
+        model = CaseDocument
+        fields = ['id', 'name', 'status', 'file', 'ver', 't', 'via', 'remark']
+
+    def get_t(self, obj):
+        return to_ms(obj.uploaded_at)
+
+
+class CaseReviewSerializer(serializers.ModelSerializer):
+    t = serializers.SerializerMethodField()
+    by = serializers.SerializerMethodField()
+    rejected = serializers.JSONField(source='rejected_docs')
+
+    class Meta:
+        model = CaseReview
+        fields = ['round', 't', 'by', 'result', 'remarks', 'rejected']
+
+    def get_t(self, obj):
+        return to_ms(obj.at)
+
+    def get_by(self, obj):
+        return obj.by.full_name if obj.by else 'System'
+
+
+class CaseEventSerializer(serializers.ModelSerializer):
+    t = serializers.SerializerMethodField()
+    by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CaseEvent
+        fields = ['t', 'kind', 'text', 'by']
+
+    def get_t(self, obj):
+        return to_ms(obj.at)
+
+    def get_by(self, obj):
+        if obj.by_client:
+            return 'client'
+        return obj.by.full_name if obj.by else 'System'
+
+
+class CaseDetailSerializer(serializers.ModelSerializer):
+    id = serializers.CharField(source='case_id')
+    leadId = serializers.CharField(source='lead.lead_id')
+    fileNo = serializers.CharField(source='file_no')
+    clientName = serializers.CharField(source='lead.name')
+    email = serializers.CharField(source='lead.email')
+    phone = serializers.CharField(source='lead.phone')
+    visa = serializers.CharField(source='lead.visa')
+    state = serializers.CharField(source='lead.state')
+    ret = serializers.CharField(source='return_type')
+    statusSince = serializers.SerializerMethodField()
+    agent = serializers.SerializerMethodField()
+    reviewCpa = serializers.SerializerMethodField()
+    execCpa = serializers.SerializerMethodField()
+    docs = CaseDocumentSerializer(many=True, read_only=True)
+    reviews = CaseReviewSerializer(many=True, read_only=True)
+    history = CaseEventSerializer(many=True, read_only=True)
+    quote = serializers.SerializerMethodField()
+    invoice = serializers.SerializerMethodField()
+    esign = serializers.SerializerMethodField()
+    filing = serializers.SerializerMethodField()
+    irs = serializers.SerializerMethodField()
+    refundSt = serializers.CharField(source='refund_status')
+    supportNote = serializers.CharField(source='support_note')
+    closedAt = serializers.SerializerMethodField()
+    linkOpened = serializers.SerializerMethodField()
+    refCode = serializers.CharField(source='ref_code')
+    ssn4 = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Case
+        fields = [
+            'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'visa', 'state', 'ret',
+            'status', 'statusSince', 'round', 'agent', 'reviewCpa', 'execCpa',
+            'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
+            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4'
+        ]
+
+    def get_statusSince(self, obj):
+        return to_ms(obj.status_since)
+
+    def get_closedAt(self, obj):
+        return to_ms(obj.closed_at)
+
+    def get_linkOpened(self, obj):
+        return to_ms(obj.link_opened)
+
+    def get_agent(self, obj):
+        return obj.agent.full_name if obj.agent else None
+
+    def get_reviewCpa(self, obj):
+        return obj.review_cpa.full_name if obj.review_cpa else None
+
+    def get_execCpa(self, obj):
+        return obj.exec_cpa.full_name if obj.exec_cpa else None
+
+    def get_ssn4(self, obj):
+        # Last 4 digits placeholder until SSN encryption phase
+        return str(hash(obj.case_id) % 9000 + 1000)
+
+    def get_quote(self, obj):
+        return None
+
+    def get_invoice(self, obj):
+        return None
+
+    def get_esign(self, obj):
+        return {'status': 'not_sent', 'contacts': []}
+
+    def get_filing(self, obj):
+        return None
+
+    def get_irs(self, obj):
+        return None

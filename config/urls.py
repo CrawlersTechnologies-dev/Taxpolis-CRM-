@@ -27,4 +27,5 @@ urlpatterns = [
     path('api/', include('work.urls')),
     path('api/', include('signin.urls')),
     path('api/', include('audit.urls')),
+    path('api/', include('cases.urls')),
 ]

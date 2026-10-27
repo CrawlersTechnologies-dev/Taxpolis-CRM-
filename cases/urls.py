@@ -1,0 +1,17 @@
+from django.urls import path
+
+from . import views
+
+urlpatterns = [
+    path('cases', views.CaseListView.as_view(), name='cases-list'),
+    path('cases/from-lead/<str:lead_id>', views.CaseFromLeadView.as_view(), name='cases-from-lead'),
+    path('cases/<str:case_id>', views.CaseDetailView.as_view(), name='case-detail'),
+    path('cases/<str:case_id>/docs', views.CaseAddDocView.as_view(), name='case-doc-add'),
+    path('cases/<str:case_id>/docs/<int:doc_id>/review', views.CaseReviewDocView.as_view(), name='case-doc-review'),
+    path('cases/<str:case_id>/docs/approve-all', views.CaseApproveAllDocsView.as_view(), name='case-docs-approve-all'),
+    path('cases/<str:case_id>/external-docs', views.CaseExternalDocsView.as_view(), name='case-external-docs'),
+    path('cases/<str:case_id>/approve', views.CaseApproveView.as_view(), name='case-approve'),
+    path('cases/<str:case_id>/return', views.CaseReturnView.as_view(), name='case-return'),
+    path('cases/<str:case_id>/resubmit', views.CaseResubmitView.as_view(), name='case-resubmit'),
+    path('cases/<str:case_id>/submit', views.CaseSubmitView.as_view(), name='case-submit'),
+]
