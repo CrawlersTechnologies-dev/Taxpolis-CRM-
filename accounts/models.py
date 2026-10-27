@@ -62,3 +62,22 @@ class Profile(models.Model):
     # (see signin/authentication.py), so it answers like a signed-in user.
     is_authenticated = True
     is_anonymous = False
+
+
+class RolePermissions(models.Model):
+    """What the Owner changed for one role on the Roles & permissions screen.
+
+    Only differences from how Taxpolis ships the role are stored (see permcatalog.defaults),
+    so a role with no row, or an empty one, behaves exactly like the shipped rules.
+    """
+
+    role = models.CharField(max_length=20, unique=True, choices=Role.choices)
+    changes = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        verbose_name_plural = 'role permissions'
+
+    def __str__(self):
+        return f'{self.get_role_display()}: {len(self.changes)} change(s)'

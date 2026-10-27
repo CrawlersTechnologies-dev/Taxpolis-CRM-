@@ -1,17 +1,14 @@
-from accounts.models import Role
+from accounts.roleperms import has
 from cases.models import Case
 from cases.permissions import visible_cases_queryset
 from leads.models import Lead
 from leads.permissions import visible_leads
 
-# Who may enter and reveal full SSN and bank details. Everyone who can see the
-# lead or case sees them masked. This list is replaced by the Roles screen's
-# "See full SSN and bank details" switch in step 1.3.
-FULL_ACCESS_ROLES = (Role.OWNER, Role.PROCESS, Role.CPA)
-
-
 def can_use_full_details(profile):
-    return profile.role in FULL_ACCESS_ROLES
+    """May enter and reveal full SSN and bank details: the Roles screen's "See full SSN and bank
+    details" switch (shipped on for Owner, Process and CPA). Everyone else who can see the lead
+    or case sees them masked."""
+    return has(profile, 'data.ssn')
 
 
 def lead_for(profile, lead_id):

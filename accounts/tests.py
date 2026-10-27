@@ -132,7 +132,7 @@ class SidebarAndScreenTests(SignedInTestCase):
     def test_every_role_has_a_home_it_can_open(self):
         from .navigation import HOME_SCREEN, can_open
         for role in Role:
-            self.assertTrue(can_open(role, HOME_SCREEN[role]), role)
+            self.assertTrue(can_open(Profile(role=role), HOME_SCREEN[role]), role)
 
 
 class TwoFactorTests(SignedInTestCase):

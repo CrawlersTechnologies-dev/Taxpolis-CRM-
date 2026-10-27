@@ -1,15 +1,17 @@
 """Who may see and do what with leads.
 
 The prototype's defaults (reference/Taxpolis-CRM-v2_6.html: permDefaults,
-leadCan, canSetStatus, leadPermText). The Roles & permissions screen will
-make these editable later; until then this table is the rule, enforced on
-the server.
+leadCan, canSetStatus, leadPermText). This table is how Taxpolis ships each
+role; the Owner's changes on the Roles & permissions screen are applied over
+it by rules_of(), and every check below goes through that, on the server.
 
 call, link, reshare and to_process are the buttons for calling (Phase H),
 document links and sending to Process (Phase D); they are listed now so the
 screens show them to the right people.
 """
 from accounts.models import Role
+from accounts.permcatalog import CHANNELS, EDITABLE_ROLES, LEAD_ACTIONS
+from accounts.roleperms import effective
 
 ALL, OWN, NONE = 'all', 'own', 'none'
 
@@ -40,8 +42,30 @@ ACTIONS = ['add', 'assign', 'edit', 'edit_id', 'status', 'remark', 'notify', 'ca
 ROW_ACTIONS = ['status', 'call', 'link', 'to_process']
 
 
+def rules_of(profile):
+    """(which leads, allowed actions) for this person: the shipped rules with the Owner's changes on top."""
+    sc, actions = LEAD_RULES.get(profile.role, (NONE, set()))
+    if profile.role not in EDITABLE_ROLES:
+        return sc, actions
+    now = effective(profile)
+    controlled = set().union(*LEAD_ACTIONS.values())
+    actions = {a for a in actions if a not in controlled}
+    for key, acts in LEAD_ACTIONS.items():
+        if now[key]:
+            actions |= acts
+    return now['lead.scope'], actions
+
+
+def channels_of(profile):
+    """The ways this person may message clients."""
+    if profile.role not in EDITABLE_ROLES:
+        return MESSAGE_CHANNELS.get(profile.role, [])
+    now = effective(profile)
+    return [name for key, name in CHANNELS.items() if now[key]]
+
+
 def scope(profile):
-    return LEAD_RULES.get(profile.role, (NONE, set()))[0]
+    return rules_of(profile)[0]
 
 
 def visible_leads(profile, queryset):
@@ -56,12 +80,12 @@ def visible_leads(profile, queryset):
 
 def can(profile, action, lead=None):
     """May this person take this action (on this lead, if given)?"""
-    sc, actions = LEAD_RULES.get(profile.role, (NONE, set()))
+    sc, actions = rules_of(profile)
     if action == 'view':
         return sc != NONE and (lead is None or sc == ALL or lead.owner_id == profile.id)
     if action == 'message':
         # Messaging clients (Phase G): roles with channels, never a do-not-call lead.
-        allowed = profile.role == Role.OWNER or bool(MESSAGE_CHANNELS.get(profile.role))
+        allowed = profile.role == Role.OWNER or bool(channels_of(profile))
         return allowed and (lead is None or (lead.status != 'dnc' and (sc == ALL or lead.owner_id == profile.id)))
     if action not in actions:
         return False
@@ -97,7 +121,7 @@ def access_text(profile):
         return ''
     if profile.role == Role.COMPLIANCE:
         return 'Read-only view of every lead.'
-    sc, actions = LEAD_RULES.get(profile.role, (NONE, set()))
+    sc, actions = rules_of(profile)
     parts = []
     if sc == ALL:
         parts.append('view every lead')
@@ -111,8 +135,8 @@ def access_text(profile):
         parts.append('re-send document links')
     if 'to_process' in actions:
         parts.append('send leads to Process')
-    if MESSAGE_CHANNELS.get(profile.role):
-        parts.append('message clients by ' + _join(MESSAGE_CHANNELS[profile.role]))
+    if channels_of(profile):
+        parts.append('message clients by ' + _join(channels_of(profile)))
     if 'remark' in actions:
         parts.append('add remarks')
     if 'notify' in actions:

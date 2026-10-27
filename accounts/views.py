@@ -4,7 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .navigation import HOME_SCREEN, SCREENS, can_open, screen_info, sidebar_for
+from .navigation import SCREENS, can_open, home_screen, screen_info, sidebar_for
 from .permissions import two_factor_done
 
 
@@ -31,8 +31,8 @@ class MeView(APIView):
             'aal': request.auth.get('aal'),
             'two_factor_done': done,
             'two_factor_required': required,
-            'home': None if required else HOME_SCREEN[profile.role],
-            'sidebar': [] if required else sidebar_for(profile.role),
+            'home': None if required else home_screen(profile),
+            'sidebar': [] if required else sidebar_for(profile),
         })
 
 
@@ -44,6 +44,6 @@ class ScreenView(APIView):
     def get(self, request, screen):
         if screen not in SCREENS:
             raise Http404
-        if not can_open(request.user.role, screen):
+        if not can_open(request.user, screen):
             raise PermissionDenied('Your role can’t open this screen.')
-        return Response(screen_info(request.user.role, screen))
+        return Response(screen_info(request.user, screen))

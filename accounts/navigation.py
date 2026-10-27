@@ -5,10 +5,11 @@ it as each role and recording its sidebar, so the order, labels, titles and
 descriptions match it exactly. Differences on purpose:
 - The prototype's Marketing role is left out (not in CLAUDE.md's role list).
 - Detail pages (one lead, case or ticket) are not sidebar screens.
-Per-role permission editing (Roles & permissions screen) comes later; until
-then these defaults are the rules, and the server enforces them.
+These are how Taxpolis ships each role. The Owner's changes on the Roles & permissions
+screen (permcatalog.py, roleperms.py) switch modules on or off over them.
 """
 from .models import Role
+from .permcatalog import EDITABLE_ROLES
 
 # Sidebar sections: key -> (label, icon, [tab screens in tab order])
 TEAMS = {
@@ -236,12 +237,55 @@ ROLE_SCREENS = {role: {s for _, screens in nav for s in screens} for role, nav i
 READ_ONLY_ROLES = {Role.COMPLIANCE}
 
 
-def can_open(role, screen):
-    return screen in ROLE_SCREENS.get(role, set())
+def nav_for(profile):
+    """This person's sidebar: the shipped one for their role, changed only where the Owner
+    switched a module on or off on the Roles & permissions screen."""
+    from .permcatalog import MODULES, defaults
+    from .roleperms import effective
+
+    base = ROLE_NAV.get(profile.role, [])
+    if profile.role == Role.OWNER or profile.role not in EDITABLE_ROLES:
+        return base
+    now, shipped = effective(profile), defaults(profile.role)
+    off, added = set(), []
+    for module, module_screens in MODULES.items():
+        key = f'mod.{module}'
+        if shipped[key] and not now[key]:
+            off.update(module_screens)
+        elif now[key] and not shipped[key]:
+            added.append(module)
+    nav = [(team, [s for s in screens if s not in off]) for team, screens in base]
+    for module in added:
+        for screen in MODULES[module]:
+            team = SCREENS[screen][0]
+            section = next((entry for entry in nav if entry[0] == team), None)
+            if section is None:
+                section = (team, [])
+                nav.append(section)
+            if screen not in section[1]:
+                section[1].append(screen)
+    return [(team, screens) for team, screens in nav if screens]
 
 
-def sidebar_for(role):
-    """Sections this role sees, in order, each with only its screens."""
+def screens_for(profile):
+    return {s for _, screens in nav_for(profile) for s in screens}
+
+
+def can_open(profile, screen):
+    return screen in screens_for(profile)
+
+
+def home_screen(profile):
+    """Where they land after sign-in: their usual home, or the first screen they can still open."""
+    home = HOME_SCREEN[profile.role]
+    if can_open(profile, home):
+        return home
+    nav = nav_for(profile)
+    return nav[0][1][0] if nav else 'home'
+
+
+def sidebar_for(profile):
+    """Sections this person sees, in order, each with only its screens."""
     return [
         {
             'key': team,
@@ -249,16 +293,18 @@ def sidebar_for(role):
             'icon': TEAMS[team][1],
             'items': [{'key': s, 'label': SCREENS[s][1]} for s in screens],
         }
-        for team, screens in ROLE_NAV.get(role, [])
+        for team, screens in nav_for(profile)
     ]
 
 
-def screen_info(role, screen):
-    """Heading, description and tabs for one screen, as this role sees it."""
+def screen_info(profile, screen):
+    """Heading, description and tabs for one screen, as this person sees it."""
+    role = profile.role
     team, _, title, lede = SCREENS[screen]
+    allowed = screens_for(profile)
     tabs = [
         {'key': s, 'label': TAB_LABELS.get(s, SCREENS[s][1])}
-        for s in TEAMS[team][2] if can_open(role, s)
+        for s in TEAMS[team][2] if s in allowed
     ]
     return {
         'screen': screen,

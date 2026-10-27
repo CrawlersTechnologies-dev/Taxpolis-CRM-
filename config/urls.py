@@ -17,12 +17,16 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
+from accounts.rolesapi import RoleResetView, RolesView, RoleView
 from accounts.views import MeView, ScreenView
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/me', MeView.as_view(), name='me'),
     path('api/screens/<slug:screen>', ScreenView.as_view(), name='screen'),
+    path('api/admin/roles', RolesView.as_view(), name='roles'),
+    path('api/admin/roles/<slug:role>', RoleView.as_view(), name='role'),
+    path('api/admin/roles/<slug:role>/reset', RoleResetView.as_view(), name='role-reset'),
     path('api/', include('leads.urls')),
     path('api/', include('work.urls')),
     path('api/', include('signin.urls')),
