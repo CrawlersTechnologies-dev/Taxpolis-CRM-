@@ -4,6 +4,8 @@ from django.utils import timezone
 from accounts.models import Profile, Role
 from leads.models import Lead, LeadSource
 from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
+from cases import services
+from work.models import Notification, Task
 
 
 class CaseModelsTest(TestCase):
@@ -13,6 +15,12 @@ class CaseModelsTest(TestCase):
         )
         self.agent = Profile.objects.create(
             email='agent@taxpolis.test', full_name='Anita Agent', role=Role.CALLER
+        )
+        self.cpa = Profile.objects.create(
+            email='cpa@taxpolis.test', full_name='Meera Rao', role=Role.CPA
+        )
+        self.process_user = Profile.objects.create(
+            email='process@taxpolis.test', full_name='Nandini Process', role=Role.PROCESS
         )
         self.source = LeadSource.objects.filter(prefix='MT').first()
         if not self.source:
@@ -97,3 +105,85 @@ class CaseModelsTest(TestCase):
         )
         self.assertEqual(case.history.count(), 1)
         self.assertEqual(case.history.first().kind, 'link')
+
+
+class CaseServicesTest(TestCase):
+    def setUp(self):
+        self.owner = Profile.objects.create(
+            email='owner2@taxpolis.test', full_name='Owner User', role=Role.OWNER
+        )
+        self.agent = Profile.objects.create(
+            email='agent2@taxpolis.test', full_name='Anita Agent', role=Role.CALLER
+        )
+        self.cpa = Profile.objects.create(
+            email='cpa2@taxpolis.test', full_name='Meera Rao', role=Role.CPA
+        )
+        self.process_user = Profile.objects.create(
+            email='process2@taxpolis.test', full_name='Nandini Process', role=Role.PROCESS
+        )
+        self.source = LeadSource.objects.filter(prefix='MT').first()
+        if not self.source:
+            self.source = LeadSource.objects.create(name='Meta Ads', prefix='MT', next_number=1000)
+        self.lead = Lead.objects.create(
+            lead_id='MT-1002',
+            name='Kavita Sharma',
+            email='kavita@example.com',
+            phone='2145550200',
+            source=self.source,
+            owner=self.agent,
+            created_by=self.owner,
+        )
+
+    def test_full_process_review_workflow(self):
+        # 1. Create case & checklist
+        case, created = services.get_or_create_case(self.lead, self.agent, 'Federal + State + FBAR')
+        self.assertTrue(created)
+        self.assertEqual(case.status, CaseStatus.LINK_SHARED)
+        self.assertTrue(case.docs.filter(name='India bank balances (FBAR)').exists())
+        self.assertEqual(case.history.first().kind, 'link')
+
+        # 2. Mark external documents received
+        services.external_documents_received(case, self.agent)
+        case.refresh_from_db()
+        self.assertEqual(case.status, CaseStatus.SUBMITTED)
+        self.assertTrue(Task.objects.filter(lead=self.lead, role=Role.PROCESS).exists())
+
+        # 3. Process review: flag one document and return case to agent
+        doc_w2 = case.docs.get(name='W-2')
+        services.review_document(case, doc_w2.id, ok=False, remark='Image cropped')
+        case = services.return_case(case, 'Please get full W-2 scan', self.process_user)
+        self.assertEqual(case.status, CaseStatus.RETURNED)
+        self.assertEqual(case.reviews.count(), 1)
+        self.assertEqual(case.reviews.first().result, 'returned')
+
+        # Verify task created for agent
+        agent_task = Task.objects.filter(lead=self.lead, assignee=self.agent, done=False).first()
+        self.assertIsNotNone(agent_task)
+        self.assertIn('Correct documents', agent_task.title)
+
+        # 4. Agent contacts client and requests resubmission
+        case = services.request_resubmission(case, 'Called client on phone', 'Phone call', self.agent)
+        self.assertEqual(case.status, CaseStatus.RESUBMISSION)
+        self.assertEqual(case.round, 2)
+        # Agent task should be completed
+        agent_task.refresh_from_db()
+        self.assertTrue(agent_task.done)
+
+        # 5. Client re-uploads and submits
+        services.review_document(case, doc_w2.id, ok=True)
+        services.approve_all_uploaded(case)
+        # Ensure remaining docs are approved
+        case.docs.filter(status=DocStatus.MISSING).update(status=DocStatus.APPROVED)
+
+        # 6. Process team approves case and assigns CPA
+        case = services.approve_case(case, self.cpa, self.process_user)
+        self.assertEqual(case.status, CaseStatus.CPA_REVIEW)
+        self.assertEqual(case.file_no, 'TP-0001')
+        self.assertEqual(case.review_cpa, self.cpa)
+
+        # CPA task and notification
+        cpa_task = Task.objects.filter(lead=self.lead, assignee=self.cpa, done=False).first()
+        self.assertIsNotNone(cpa_task)
+        self.assertIn('Prepare quotation', cpa_task.title)
+        cpa_notif = Notification.objects.filter(lead=self.lead, recipient=self.cpa).first()
+        self.assertIsNotNone(cpa_notif)

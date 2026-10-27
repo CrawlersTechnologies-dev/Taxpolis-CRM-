@@ -1,0 +1,296 @@
+import re
+from datetime import timedelta
+from django.db import transaction
+from django.utils import timezone
+
+from accounts.models import Profile, Role
+from work.models import Notification, Task
+from .models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
+
+DOC_LIBRARY = [
+    'W-2',
+    'Passport / visa (I-797)',
+    '1099-INT / 1099-DIV',
+    'India rental income statement',
+    'India bank balances (FBAR)',
+    'Business P&L',
+    '1099-NEC',
+    'Prior-year return',
+    'Health insurance form 1095-A',
+]
+
+
+def docs_for_return(return_type: str):
+    """Initial checklist of documents required based on tax return type."""
+    docs = ['W-2', 'Passport / visa (I-797)']
+    if 'FBAR' in return_type:
+        docs.append('India bank balances (FBAR)')
+    if 'Business' in return_type:
+        docs.extend(['Business P&L', '1099-NEC'])
+    docs.append('Prior-year return')
+    return docs
+
+
+@transaction.atomic
+def get_or_create_case(lead, by, return_type='Federal + State'):
+    """Finds or creates a case for a lead with its initial document checklist."""
+    if hasattr(lead, 'case'):
+        return lead.case, False
+
+    case_id = Case.allocate_case_id()
+    match = re.search(r'\d+', case_id)
+    suffix = match.group(0) if match else '1000'
+    ref_code = f'REF{suffix}'
+
+    agent = lead.owner or (by if by.role == Role.CALLER else None)
+
+    case = Case.objects.create(
+        case_id=case_id,
+        lead=lead,
+        agent=agent,
+        ref_code=ref_code,
+        return_type=return_type,
+        status=CaseStatus.LINK_SHARED,
+        status_since=timezone.now(),
+    )
+
+    # Initial checklist
+    for name in docs_for_return(return_type):
+        CaseDocument.objects.create(case=case, name=name, status=DocStatus.MISSING)
+
+    CaseEvent.objects.create(
+        case=case,
+        kind='link',
+        text=f'Document link shared with {lead.name}',
+        by=by,
+        at=timezone.now(),
+    )
+
+    return case, True
+
+
+@transaction.atomic
+def add_document_request(case, name: str, by):
+    """Add another document to the case checklist."""
+    name = name.strip()
+    doc, created = CaseDocument.objects.get_or_create(
+        case=case, name=name, defaults={'status': DocStatus.MISSING}
+    )
+    if created:
+        CaseEvent.objects.create(
+            case=case,
+            kind='docs',
+            text=f'Document requested: {name}',
+            by=by,
+            at=timezone.now(),
+        )
+    return doc
+
+
+@transaction.atomic
+def review_document(case, doc_id: int, ok: bool, remark: str = ''):
+    """Process review: approve or flag an individual document."""
+    doc = case.docs.get(pk=doc_id)
+    doc.status = DocStatus.APPROVED if ok else DocStatus.REJECTED
+    doc.remark = '' if ok else remark.strip()
+    doc.save(update_fields=['status', 'remark'])
+    return doc
+
+
+@transaction.atomic
+def approve_all_uploaded(case):
+    """Approve all documents currently in uploaded state."""
+    case.docs.filter(status=DocStatus.UPLOADED).update(status=DocStatus.APPROVED, remark='')
+
+
+@transaction.atomic
+def external_documents_received(case, by):
+    """Mark missing documents as received from WhatsApp/email/in person, and submit for review."""
+    for doc in case.docs.filter(status=DocStatus.MISSING):
+        safe_name = re.sub(r'\W+', '_', doc.name).lower() + '.pdf'
+        doc.status = DocStatus.UPLOADED
+        doc.file = safe_name
+        doc.version = max(1, doc.version + 1)
+        doc.uploaded_at = timezone.now()
+        doc.via = 'WhatsApp / email'
+        doc.save()
+
+    case.status = CaseStatus.SUBMITTED
+    case.status_since = timezone.now()
+    case.save(update_fields=['status', 'status_since'])
+
+    CaseEvent.objects.create(
+        case=case,
+        kind='submit',
+        text='Documents received from external sources; sent for review',
+        by=by,
+        at=timezone.now(),
+    )
+
+    # Task for the Process team
+    Task.objects.create(
+        title=f'Document review: {case.lead.name}',
+        role=Role.PROCESS,
+        lead=case.lead,
+        due_at=timezone.now() + timedelta(days=1),
+    )
+    return case
+
+
+@transaction.atomic
+def client_submit(case):
+    """Client pressed Submit on the upload portal."""
+    case.status = CaseStatus.SUBMITTED
+    case.status_since = timezone.now()
+    case.save(update_fields=['status', 'status_since'])
+
+    CaseEvent.objects.create(
+        case=case,
+        kind='submit',
+        text='Client submitted documents',
+        by_client=True,
+        at=timezone.now(),
+    )
+
+    Task.objects.create(
+        title=f'Document review: {case.lead.name}',
+        role=Role.PROCESS,
+        lead=case.lead,
+        due_at=timezone.now() + timedelta(days=1),
+    )
+    return case
+
+
+@transaction.atomic
+def approve_case(case, cpa: Profile, by: Profile, file_no: str = None):
+    """Process team approves all documents and forwards to CPA for quoting."""
+    if case.docs.filter(status=DocStatus.REJECTED).exists():
+        raise ValueError('Cannot approve case with flagged/rejected documents.')
+    if case.docs.filter(status=DocStatus.MISSING).exists():
+        raise ValueError('Cannot approve case with missing documents.')
+
+    file_no = (file_no or case.file_no or Case.allocate_file_no()).strip().upper()
+    conflict = Case.objects.exclude(pk=case.pk).filter(file_no=file_no).exists()
+    if conflict:
+        raise ValueError(f'File number {file_no} is already used by another file.')
+
+    case.file_no = file_no
+    case.review_cpa = cpa
+    case.status = CaseStatus.CPA_REVIEW
+    case.status_since = timezone.now()
+    case.save(update_fields=['file_no', 'review_cpa', 'status', 'status_since'])
+
+    CaseReview.objects.create(
+        case=case,
+        round=case.round,
+        by=by,
+        result='approved',
+        remarks='Documents verified.',
+        rejected_docs=[],
+        at=timezone.now(),
+    )
+
+    CaseEvent.objects.create(
+        case=case,
+        kind='review',
+        text=f'Verified by {by.full_name} and forwarded to {cpa.full_name}',
+        by=by,
+        at=timezone.now(),
+    )
+
+    # Complete Process tasks
+    Task.objects.filter(lead=case.lead, role=Role.PROCESS, done=False).update(
+        done=True, done_at=timezone.now()
+    )
+
+    # Assign task & notification to CPA
+    Task.objects.create(
+        title=f'Prepare quotation: {case.lead.name} ({case.file_no})',
+        assignee=cpa,
+        lead=case.lead,
+        due_at=timezone.now() + timedelta(days=2),
+    )
+    Notification.objects.create(
+        recipient=cpa,
+        text=f'New case assigned for quote: {case.lead.name} ({case.file_no})',
+        lead=case.lead,
+    )
+    return case
+
+
+@transaction.atomic
+def return_case(case, remarks: str, by: Profile):
+    """Process team returns case to agent with remarks about flagged documents."""
+    remarks = remarks.strip()
+    if not remarks:
+        raise ValueError('Add remarks explaining what needs to be corrected.')
+
+    rejected_docs = list(case.docs.filter(status=DocStatus.REJECTED).values_list('name', flat=True))
+    if not rejected_docs:
+        raise ValueError('Flag at least one document before returning.')
+
+    case.status = CaseStatus.RETURNED
+    case.status_since = timezone.now()
+    case.save(update_fields=['status', 'status_since'])
+
+    CaseReview.objects.create(
+        case=case,
+        round=case.round,
+        by=by,
+        result='returned',
+        remarks=remarks,
+        rejected_docs=rejected_docs,
+        at=timezone.now(),
+    )
+
+    CaseEvent.objects.create(
+        case=case,
+        kind='review',
+        text=f'Returned to agent: {remarks}',
+        by=by,
+        at=timezone.now(),
+    )
+
+    # Complete Process tasks
+    Task.objects.filter(lead=case.lead, role=Role.PROCESS, done=False).update(
+        done=True, done_at=timezone.now()
+    )
+
+    # Assign follow-up task to Agent
+    if case.agent:
+        Task.objects.create(
+            title=f'Correct documents returned by Process: {case.lead.name}',
+            assignee=case.agent,
+            lead=case.lead,
+            due_at=timezone.now() + timedelta(hours=4),
+        )
+        Notification.objects.create(
+            recipient=case.agent,
+            text=f'Case returned by Process: {case.lead.name} ({remarks})'[:300],
+            lead=case.lead,
+        )
+    return case
+
+
+@transaction.atomic
+def request_resubmission(case, note: str, channel: str, by: Profile):
+    """Agent contacted client; requests resubmission for next review round."""
+    case.round += 1
+    case.status = CaseStatus.RESUBMISSION
+    case.status_since = timezone.now()
+    case.save(update_fields=['round', 'status', 'status_since'])
+
+    CaseEvent.objects.create(
+        case=case,
+        kind='agent',
+        text=f'Client contacted by {channel}; resubmission requested · {note}',
+        by=by,
+        at=timezone.now(),
+    )
+
+    # Complete agent's return correction task
+    if case.agent:
+        Task.objects.filter(lead=case.lead, assignee=case.agent, done=False).update(
+            done=True, done_at=timezone.now()
+        )
+    return case
