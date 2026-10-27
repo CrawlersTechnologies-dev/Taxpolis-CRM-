@@ -1,0 +1,196 @@
+import re
+from django.db import models, transaction
+from django.utils import timezone
+
+from accounts.models import Profile
+
+
+class CaseStatus(models.TextChoices):
+    # From prototype: ST in people.js
+    LINK_SHARED = 'link_shared', 'Awaiting documents'
+    SUBMITTED = 'submitted', 'In process review'
+    RETURNED = 'returned', 'Returned to agent'
+    RESUBMISSION = 'resubmission', 'Awaiting resubmission'
+    CPA_REVIEW = 'cpa_review', 'CPA review & quote'
+    BILLING = 'billing', 'Billing review'
+    INVOICED = 'invoiced', 'Awaiting payment'
+    PAID = 'paid', 'Payment received'
+    IN_PROGRESS = 'in_progress', 'Filing in progress'
+    ESIGN = 'esign', 'E-signature pending'
+    VERIFIED = 'verified', 'Signature verified'
+    FILED = 'filed', 'Filed · Support to inform client'
+    CLOSED = 'closed', 'Closed'
+
+
+STATUS_STAGE_OWNER = {
+    CaseStatus.LINK_SHARED: 'agent',
+    CaseStatus.SUBMITTED: 'process',
+    CaseStatus.RETURNED: 'agent',
+    CaseStatus.RESUBMISSION: 'client',
+    CaseStatus.CPA_REVIEW: 'cpa',
+    CaseStatus.BILLING: 'billing',
+    CaseStatus.INVOICED: 'client',
+    CaseStatus.PAID: 'billing',
+    CaseStatus.IN_PROGRESS: 'cpa',
+    CaseStatus.ESIGN: 'support',
+    CaseStatus.VERIFIED: 'cpa',
+    CaseStatus.FILED: 'support',
+    CaseStatus.CLOSED: None,
+}
+
+STATUS_STEP_NUMBER = {
+    CaseStatus.LINK_SHARED: 2,
+    CaseStatus.SUBMITTED: 3,
+    CaseStatus.RETURNED: 3,
+    CaseStatus.RESUBMISSION: 2,
+    CaseStatus.CPA_REVIEW: 4,
+    CaseStatus.BILLING: 5,
+    CaseStatus.INVOICED: 6,
+    CaseStatus.PAID: 6,
+    CaseStatus.IN_PROGRESS: 7,
+    CaseStatus.ESIGN: 8,
+    CaseStatus.VERIFIED: 9,
+    CaseStatus.FILED: 10,
+    CaseStatus.CLOSED: 11,
+}
+
+
+class DocStatus(models.TextChoices):
+    MISSING = 'missing', 'Not uploaded'
+    UPLOADED = 'uploaded', 'Uploaded'
+    APPROVED = 'approved', 'Approved'
+    REJECTED = 'rejected', 'Needs correction'
+
+
+class RefundStatus(models.TextChoices):
+    REFUND = 'refund', 'Refund'
+    DUE_F = 'due_f', 'Due · Federal'
+    DUE_S = 'due_s', 'Due · State'
+    DUE_B = 'due_b', 'Due · Federal + State'
+    NIL = 'nil', 'Nil'
+
+
+class Case(models.Model):
+    """A client tax-filing case from document request through filing and closure."""
+
+    case_id = models.CharField(max_length=20, unique=True)
+    file_no = models.CharField(max_length=30, unique=True, null=True, blank=True)
+    lead = models.OneToOneField('leads.Lead', on_delete=models.PROTECT, related_name='case')
+    tax_year = models.PositiveSmallIntegerField(default=2025)
+    status = models.CharField(max_length=30, choices=CaseStatus.choices, default=CaseStatus.LINK_SHARED, db_index=True)
+    status_since = models.DateTimeField(default=timezone.now, db_index=True)
+    return_type = models.CharField(max_length=100, default='Federal + State')
+    round = models.PositiveSmallIntegerField(default=1)
+
+    agent = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='agent_cases')
+    review_cpa = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='review_cpa_cases')
+    exec_cpa = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='exec_cpa_cases')
+
+    ref_code = models.CharField(max_length=30, blank=True)
+    link_opened = models.DateTimeField(null=True, blank=True)
+    support_note = models.TextField(blank=True)
+    refund_status = models.CharField(max_length=20, choices=RefundStatus.choices, null=True, blank=True)
+
+    closed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['status_since']
+
+    def __str__(self):
+        return f'{self.case_id} ({self.lead.name})'
+
+    @property
+    def stage_owner(self):
+        return STATUS_STAGE_OWNER.get(self.status)
+
+    @property
+    def step_number(self):
+        return STATUS_STEP_NUMBER.get(self.status, 2)
+
+    @property
+    def is_open(self):
+        return self.status != CaseStatus.CLOSED
+
+    @classmethod
+    def allocate_case_id(cls):
+        """Generates the next TX-41xx ID thread-safely."""
+        with transaction.atomic():
+            last = cls.objects.select_for_update().filter(case_id__startswith='TX-').order_by('-case_id').first()
+            if not last:
+                return 'TX-4101'
+            match = re.search(r'\d+', last.case_id)
+            num = int(match.group(0)) + 1 if match else 4101
+            # Avoid any conflict if manual IDs were created
+            while cls.objects.filter(case_id=f'TX-{num}').exists():
+                num += 1
+            return f'TX-{num}'
+
+    @classmethod
+    def allocate_file_no(cls):
+        """Generates next TP-xxxx file number thread-safely."""
+        with transaction.atomic():
+            last = cls.objects.select_for_update().filter(file_no__startswith='TP-').order_by('-file_no').first()
+            if not last or not last.file_no:
+                return 'TP-0001'
+            match = re.search(r'\d+', last.file_no)
+            num = int(match.group(0)) + 1 if match else 1
+            while cls.objects.filter(file_no=f'TP-{num:04d}').exists():
+                num += 1
+            return f'TP-{num:04d}'
+
+
+class CaseDocument(models.Model):
+    """An individual checklist document requested for a case."""
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='docs')
+    name = models.CharField(max_length=150)
+    status = models.CharField(max_length=20, choices=DocStatus.choices, default=DocStatus.MISSING, db_index=True)
+    file = models.CharField(max_length=255, null=True, blank=True)
+    version = models.PositiveSmallIntegerField(default=0)
+    uploaded_at = models.DateTimeField(null=True, blank=True)
+    via = models.CharField(max_length=60, blank=True)  # e.g. "WhatsApp / email"
+    remark = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self):
+        return f'{self.case.case_id} · {self.name} ({self.status})'
+
+
+class CaseReview(models.Model):
+    """One review round by the Process team."""
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='reviews')
+    round = models.PositiveSmallIntegerField(default=1)
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    result = models.CharField(max_length=20, choices=[('approved', 'Approved'), ('returned', 'Returned')])
+    remarks = models.TextField(blank=True)
+    rejected_docs = models.JSONField(default=list, blank=True)
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['round', 'at']
+
+    def __str__(self):
+        return f'{self.case.case_id} Round {self.round}: {self.result}'
+
+
+class CaseEvent(models.Model):
+    """One event in the case timeline."""
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='history')
+    kind = models.CharField(max_length=30)  # link, submit, review, agent, quote, invoice, etc.
+    text = models.TextField()
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    by_client = models.BooleanField(default=False)
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ['at', 'id']
+
+    def __str__(self):
+        return f'{self.case.case_id}: {self.text}'

@@ -81,6 +81,7 @@ INSTALLED_APPS = [
     'work',
     'signin',
     'audit',
+    'cases',
 ]
 
 MIDDLEWARE = [
