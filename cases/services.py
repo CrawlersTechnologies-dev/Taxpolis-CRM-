@@ -1,11 +1,12 @@
 import re
 from datetime import timedelta
+from decimal import Decimal, DecimalException
 from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import Profile, Role
 from work.models import Notification, Task
-from .models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
+from .models import Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
 
 DOC_LIBRARY = [
     'W-2',
@@ -294,3 +295,62 @@ def request_resubmission(case, note: str, channel: str, by: Profile):
             done=True, done_at=timezone.now()
         )
     return case
+
+
+@transaction.atomic
+def submit_quotation(case, lines: list, note: str, by: Profile):
+    """CPA submits quotation for tax filing services, advancing case to Billing."""
+    if not lines or not isinstance(lines, list):
+        raise ValueError('Provide at least one quote service line.')
+
+    cleaned_lines = []
+    total = Decimal('0')
+    for l in lines:
+        svc = str(l.get('svc', '')).strip()
+        if not svc:
+            raise ValueError('Each line needs a service description.')
+        try:
+            amt = Decimal(str(l.get('amt', 0)))
+        except (ValueError, TypeError, DecimalException):
+            raise ValueError(f'Invalid amount for {svc}.')
+        if amt <= 0:
+            raise ValueError(f'Amount for {svc} must be greater than zero.')
+        cleaned_lines.append({'svc': svc, 'amt': float(amt)})
+        total += amt
+
+    quote, _ = CaseQuote.objects.update_or_create(
+        case=case,
+        defaults={
+            'by': by,
+            'lines': cleaned_lines,
+            'note': note.strip(),
+            'total_amount': total,
+        }
+    )
+
+    case.status = CaseStatus.BILLING
+    case.status_since = timezone.now()
+    case.save(update_fields=['status', 'status_since'])
+
+    CaseEvent.objects.create(
+        case=case,
+        kind='quote',
+        text=f'CPA quotation submitted: ${total:,.2f}',
+        by=by,
+        at=timezone.now(),
+    )
+
+    # Complete CPA quotation task
+    Task.objects.filter(lead=case.lead, assignee=by, done=False).update(
+        done=True, done_at=timezone.now()
+    )
+
+    # Create task for Billing team
+    Task.objects.create(
+        title=f'Review invoice and share link: {case.lead.name} ({case.file_no or case.case_id})',
+        role=Role.BILLING,
+        lead=case.lead,
+        due_at=timezone.now() + timedelta(days=1),
+    )
+
+    return quote

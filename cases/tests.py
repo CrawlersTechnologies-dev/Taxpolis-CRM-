@@ -198,3 +198,24 @@ class CaseServicesTest(TestCase):
         self.assertIn('Prepare quotation', cpa_task.title)
         cpa_notif = Notification.objects.filter(lead=self.lead, recipient=self.cpa).first()
         self.assertIsNotNone(cpa_notif)
+
+        # 7. CPA submits quotation
+        lines = [
+            {'svc': 'Federal 1040', 'amt': 220},
+            {'svc': 'Texas state return', 'amt': 90},
+            {'svc': 'FBAR (FinCEN 114)', 'amt': 120},
+        ]
+        quote = services.submit_quotation(case, lines, 'Standard H-1B return', self.cpa)
+        case.refresh_from_db()
+        self.assertEqual(case.status, CaseStatus.BILLING)
+        self.assertEqual(quote.total_amount, 430)
+        self.assertEqual(len(quote.lines), 3)
+
+        # CPA task is completed
+        cpa_task.refresh_from_db()
+        self.assertTrue(cpa_task.done)
+
+        # Billing task is created
+        billing_task = Task.objects.filter(lead=self.lead, role=Role.BILLING, done=False).first()
+        self.assertIsNotNone(billing_task)
+        self.assertIn('Review invoice', billing_task.title)
