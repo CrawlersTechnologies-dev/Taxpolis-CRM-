@@ -14,6 +14,7 @@ from accounts.models import Profile, Role
 from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
 from cases import services as case_services
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
+from securedata.models import ProtectedDetails
 from work.models import Notification, Task
 
 DEMO_DOMAIN = 'demo.taxpolis.test'
@@ -180,6 +181,14 @@ def seed(lead_count=120):
                 CaseDocument.objects.create(case=case, name=dname, status=DocStatus.MISSING)
             CaseEvent.objects.create(case=case, kind='link', text=f'Document link shared with {lead.name}', by=lead.owner, at=now - timedelta(days=2))
 
+    # Made-up SSNs and bank numbers (never real ones) on some of the cases, so the encrypted details can be tried.
+    protected = 0
+    for n, case in enumerate(Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).select_related('lead')[:8]):
+        ProtectedDetails.objects.create(
+            lead=case.lead, ssn=f'900700{1000 + n}', ssn_last4=str(1000 + n), bank_name='Sample Bank', bank_routing='021000021',
+            bank_account=f'00012345{1000 + n}', bank_last4=str(1000 + n))
+        protected += 1
+
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0
     for person in [p for p in real if p.role in (Role.OWNER, Role.CALLER)]:
@@ -187,5 +196,5 @@ def seed(lead_count=120):
         for lead in mine[:4]:
             Notification.objects.create(recipient=person, text=f'New lead assigned: {lead.name} (sample data)', lead=lead)
             notified += 1
-    return {'staff': len(staff), 'leads': len(created), 'tasks': Task.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(),
+    return {'staff': len(staff), 'leads': len(created), 'made-up protected details': protected, 'tasks': Task.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(),
             'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}

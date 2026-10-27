@@ -45,6 +45,11 @@ GOOGLE_CLIENT_ID = env('GOOGLE_CLIENT_ID')
 # Django's own login tokens (issued after Google + emailed code). The key lives
 # only in backend/.env; tokens last AUTH_TOKEN_HOURS.
 AUTH_TOKEN_SIGNING_KEY = env('AUTH_TOKEN_SIGNING_KEY')
+
+# Keys that encrypt SSN, bank details and salary (see securedata/crypto.py). Comma-separated, newest first.
+# They live only in backend/.env. Back them up somewhere safe: without them the protected details can never be read.
+FIELD_ENCRYPTION_KEYS = [k.strip() for k in env('FIELD_ENCRYPTION_KEYS').split(',') if k.strip()]
+
 AUTH_TOKEN_HOURS = int(env('AUTH_TOKEN_HOURS', '12'))
 
 # Email. Development prints emails in the Django terminal (console backend).
@@ -81,6 +86,7 @@ INSTALLED_APPS = [
     'work',
     'signin',
     'audit',
+    'securedata',
     'cases',
 ]
 
@@ -131,6 +137,7 @@ DATABASES = {
 # `manage.py test` uses a throwaway local SQLite database, so tests never
 # create or delete anything in the real database.
 if 'test' in sys.argv[1:2]:
+    FIELD_ENCRYPTION_KEYS = ['Gqu_WQCSvgJxXC9FF99yyxmyAsQpD1WgG6FRzib1fhw=']  # a throwaway key, used only by the tests
     DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}}
 
 
