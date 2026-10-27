@@ -14,7 +14,7 @@ class TaxpolisTokenAuthentication(authentication.BaseAuthentication):
     """Accept Django's own login token (Google + emailed code).
 
     Only tokens that name us as issuer are handled here, and they are checked
-    only with our secret key; Supabase tokens go to the Supabase check.
+    only with our secret key.
     """
 
     keyword = 'Bearer'

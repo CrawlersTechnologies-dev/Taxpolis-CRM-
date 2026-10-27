@@ -7,5 +7,5 @@ from .models import Profile
 class ProfileAdmin(admin.ModelAdmin):
     list_display = ['full_name', 'email', 'role', 'status', 'updated_at']
     list_filter = ['role', 'status']
-    search_fields = ['full_name', 'email', 'supabase_user_id', 'google_sub']
+    search_fields = ['full_name', 'email', 'google_sub']
     readonly_fields = ['google_sub', 'invited_by', 'created_at', 'updated_at']

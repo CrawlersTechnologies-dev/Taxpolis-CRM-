@@ -27,8 +27,6 @@ class Profile(models.Model):
         # Blocks sign-in without deleting the account or its history.
         DEACTIVATED = 'deactivated', 'Deactivated'
 
-    # The user's id in Supabase Auth, for the older password sign-in.
-    supabase_user_id = models.UUIDField(unique=True, null=True, blank=True)
     # Google's id for the account ("sub"), linked at the first successful
     # Google sign-in; after that only this Google account can sign in as them.
     google_sub = models.CharField(max_length=64, unique=True, null=True, blank=True)
@@ -61,6 +59,6 @@ class Profile(models.Model):
         return self.status != self.Status.DEACTIVATED
 
     # A Profile is used as DRF's request.user once its token is checked
-    # (see accounts/authentication.py), so it answers like a signed-in user.
+    # (see signin/authentication.py), so it answers like a signed-in user.
     is_authenticated = True
     is_anonymous = False

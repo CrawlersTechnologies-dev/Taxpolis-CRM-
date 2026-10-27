@@ -4,8 +4,8 @@ from rest_framework.permissions import BasePermission
 class TwoFactorForStaff(BasePermission):
     """Staff need a two-factor (aal2) token for everything except /api/me.
 
-    Supabase marks a token "aal2" only after the authenticator code is
-    verified. Clients are not covered by this rule.
+    Our login token says "aal2" only after Google sign-in and the emailed code
+    (see signin/tokens.py). Clients are not covered by this rule.
     """
 
     message = 'Two-factor sign-in is required for staff. Enter your authenticator code.'

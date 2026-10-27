@@ -1,0 +1,61 @@
+from io import StringIO
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase
+
+from accounts.models import Profile, Role
+from leads.models import Lead, LeadSource
+from work.models import Notification, Task
+
+from .core import DEMO_DOMAIN, has_demo_data
+
+
+def run(*args):
+    out = StringIO()
+    call_command('seed_demo', *args, stdout=out)
+    return out.getvalue()
+
+
+class SeedDemoTests(TestCase):
+    def setUp(self):
+        # Real rows that must survive everything the command does.
+        self.owner = Profile.objects.create(email='boss@real.com', full_name='Boss', role=Role.OWNER, status='active')
+        self.agent = Profile.objects.create(email='agent@real.com', full_name='Real Agent', role=Role.CALLER, status='active')
+        self.real_lead = Lead.objects.create(name='Real Person', phone='2145550142', email='real@person.com',
+                                             source=LeadSource.objects.get(prefix='MT'), owner=self.agent)
+
+    def test_seed_adds_marked_sample_data(self):
+        run('--leads', '40')
+        demo_leads = Lead.objects.filter(email_key__endswith='@' + DEMO_DOMAIN)
+        self.assertEqual(demo_leads.count(), 40)
+        self.assertEqual(Profile.objects.filter(email__endswith='@' + DEMO_DOMAIN).count(), 11)
+        self.assertTrue(Task.objects.exists())
+        self.assertTrue(Notification.objects.filter(recipient=self.owner).exists())
+        # The real agent was given some of the leads so a real sign-in has work to do.
+        self.assertTrue(Lead.objects.filter(owner=self.agent).exclude(pk=self.real_lead.pk).exists())
+
+    def test_seeding_twice_is_refused(self):
+        run('--leads', '10')
+        with self.assertRaises(CommandError):
+            run('--leads', '10')
+
+    def test_wipe_removes_only_the_sample_data(self):
+        run('--leads', '30')
+        run('--wipe')
+        self.assertFalse(has_demo_data())
+        self.assertEqual(Lead.objects.count(), 1)
+        self.assertTrue(Lead.objects.filter(pk=self.real_lead.pk).exists())
+        self.assertEqual(set(Profile.objects.values_list('email', flat=True)), {'boss@real.com', 'agent@real.com'})
+        self.assertEqual(Task.objects.count(), 0)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_it_can_be_wiped_and_seeded_again(self):
+        run('--leads', '12')
+        run('--wipe')
+        run('--leads', '12')
+        self.assertEqual(Lead.objects.filter(email_key__endswith='@' + DEMO_DOMAIN).count(), 12)
+
+    def test_bad_lead_count_is_refused(self):
+        with self.assertRaises(CommandError):
+            run('--leads', '0')

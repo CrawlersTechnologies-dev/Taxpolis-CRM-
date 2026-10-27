@@ -1,14 +1,12 @@
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
-from unittest import mock
 
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import Profile, Role
-from accounts.tests import TEST_KEY, make_token
+from accounts.tests import sign_in
 from work.models import Notification, Task
 
 from .models import Lead, LeadEvent, LeadSource
@@ -18,11 +16,6 @@ class LeadApiTestCase(TestCase):
     """People of each role, a few leads, and a client that signs in as anyone."""
 
     def setUp(self):
-        fake_jwks = mock.Mock()
-        fake_jwks.get_signing_key_from_jwt.return_value = SimpleNamespace(key=TEST_KEY.public_key())
-        patcher = mock.patch('accounts.authentication.jwks_client', return_value=fake_jwks)
-        patcher.start()
-        self.addCleanup(patcher.stop)
         self.client = APIClient()
         self.owner = self.person(Role.OWNER, 'Upaad')
         self.anita = self.person(Role.CALLER, 'Anita K.')
@@ -38,12 +31,10 @@ class LeadApiTestCase(TestCase):
         self.lead_new = Lead.objects.create(name='Pooja N.', phone='2485550103', source=self.mt)
 
     def person(self, role, name):
-        return Profile.objects.create(supabase_user_id=uuid.uuid4(), email=f'{uuid.uuid4().hex[:8]}@t.local',
-                                      full_name=name, role=role)
+        return Profile.objects.create(email=f'{uuid.uuid4().hex[:8]}@t.local', full_name=name, role=role)
 
     def as_(self, profile, aal='aal2'):
-        token = make_token(profile.supabase_user_id, aal=aal)
-        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {token}')
+        sign_in(self.client, profile, aal=aal)
         return self.client
 
     def ids(self, response):

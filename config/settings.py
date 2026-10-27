@@ -32,7 +32,6 @@ DEBUG = os.environ.get('DJANGO_DEBUG', 'false').lower() == 'true'
 
 ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
 
-SUPABASE_URL = os.environ['SUPABASE_URL']
 
 def env(name, default=''):
     """A setting from backend/.env; missing or empty means the default."""
@@ -117,19 +116,18 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
-# Supabase Postgres through the session pooler (see backend/.env.example).
+# PostgreSQL (see backend/.env.example).
 DATABASES = {
     'default': dj_database_url.parse(
         os.environ['DATABASE_URL'],
-        # Close the connection after every request. Supabase's session pooler allows only
-        # 15 connections, and the dev server opens one per busy thread.
+        # Close the connection after every request, so a busy dev server never piles up connections.
         conn_max_age=0,
         conn_health_checks=True,
     )
 }
 
 # `manage.py test` uses a throwaway local SQLite database, so tests never
-# create or delete anything in Supabase.
+# create or delete anything in the real database.
 if 'test' in sys.argv[1:2]:
     DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}}
 
@@ -176,14 +174,13 @@ STATIC_URL = 'static/'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
-# Django REST Framework: JSON only, every endpoint needs a valid Supabase
-# token (accounts/authentication.py) and, for staff, two-factor
+# Django REST Framework: JSON only, every endpoint needs a valid login token
+# (signin/authentication.py) and, for staff, two-factor
 # (accounts/permissions.py), unless a view opens it.
 REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'signin.authentication.TaxpolisTokenAuthentication',  # Google + emailed code
-        'accounts.authentication.SupabaseJWTAuthentication',  # older password sign-in
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',

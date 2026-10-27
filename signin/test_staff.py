@@ -18,7 +18,7 @@ class StaffApiTests(LeadApiTestCase):
         self.assertEqual((body['email'], body['status'], body['role_label'], body['invited_by']),
                          ('neha.d@example.com', 'invited', 'Support team', 'Upaad'))
         p = Profile.objects.get(email='neha.d@example.com')
-        self.assertIsNone(p.supabase_user_id)
+        self.assertIsNone(p.google_sub)
         event = AuthEvent.objects.get(kind='staff_added')
         self.assertEqual((event.email, event.detail), ('neha.d@example.com', 'Support team · added by Upaad'))
 
@@ -48,10 +48,10 @@ class StaffApiTests(LeadApiTestCase):
 
     def test_list_says_how_each_person_signs_in(self):
         self.as_(self.owner).post('/api/staff', self.new, format='json')
-        Profile.objects.filter(pk=self.dev.pk).update(google_sub='g-dev', supabase_user_id=None)
+        Profile.objects.filter(pk=self.dev.pk).update(google_sub='g-dev')
         by_email = {s['email']: s['sign_in'] for s in self.as_(self.owner).get('/api/staff').json()['staff']}
         self.assertEqual((by_email['neha.d@example.com'], by_email[self.dev.email], by_email[self.anita.email]),
-                         (None, 'google', 'password'))
+                         (None, 'google', None))
 
     def test_invited_agents_can_be_given_leads(self):
         self.as_(self.owner).post('/api/staff', dict(self.new, role='caller', email='new.agent@example.com'), format='json')

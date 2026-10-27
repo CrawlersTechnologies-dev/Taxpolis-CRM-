@@ -16,15 +16,15 @@ ISSUER = 'taxpolis'
 AUDIENCE = 'taxpolis-api'
 
 
-def issue_token(profile):
+def issue_token(profile, aal='aal2'):
     now = timezone.now()
     expires = now + timedelta(hours=settings.AUTH_TOKEN_HOURS)
     claims = {
         'iss': ISSUER, 'aud': AUDIENCE, 'sub': str(profile.id), 'jti': str(uuid.uuid4()),
         'iat': int(now.timestamp()), 'exp': int(expires.timestamp()),
         # How they proved who they are: Google, then the emailed code. Counted
-        # as the staff second step ("aal2"), like Supabase's authenticator code.
-        'amr': ['google', 'email_otp'], 'aal': 'aal2',
+        # as the staff second step ("aal2"). Tests may ask for a lower level.
+        'amr': ['google', 'email_otp'], 'aal': aal,
         # For the screen only; the server reads the role from the Profile.
         'role': profile.role,
     }

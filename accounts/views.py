@@ -9,7 +9,7 @@ from .permissions import two_factor_done
 
 
 class MeView(APIView):
-    """Who is signed in, their role and sidebar. Needs a valid Supabase token.
+    """Who is signed in, their role and sidebar. Needs a valid login token.
 
     Open before two-factor too, so the app knows to ask for the code; the
     sidebar stays empty until then.
@@ -23,8 +23,6 @@ class MeView(APIView):
         required = profile.is_staff_member and not done
         return Response({
             'profile_id': profile.id,
-            # The Supabase account id (older password sign-in); empty for Google-only staff.
-            'id': str(profile.supabase_user_id) if profile.supabase_user_id else None,
             'email': profile.email,
             'full_name': profile.full_name,
             'role': profile.role,

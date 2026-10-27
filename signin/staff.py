@@ -43,8 +43,8 @@ def staff_json(p, last_sign_in=None):
     return {
         'id': p.id, 'full_name': p.full_name, 'email': p.email, 'role': p.role, 'role_label': p.get_role_display(),
         'status': p.status, 'status_label': p.get_status_display(), 'google_linked': bool(p.google_sub),
-        # How they sign in: Google + emailed code, or the older password + authenticator app.
-        'sign_in': 'google' if p.google_sub else 'password' if p.supabase_user_id else None,
+        # How they sign in: Google + emailed code (None until their first sign-in).
+        'sign_in': 'google' if p.google_sub else None,
         'invited_by': p.invited_by.full_name if p.invited_by else None, 'created_at': p.created_at,
         'last_sign_in': last_sign_in,
     }
