@@ -11,6 +11,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import Profile, Role
+from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
+from cases import services as case_services
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
 from work.models import Notification, Task
 
@@ -45,7 +47,8 @@ def has_demo_data():
 
 @transaction.atomic
 def wipe():
-    """Remove only the demo rows. Leads go first (their events, tasks and notifications go with them)."""
+    """Remove only the demo rows. Cases, leads and demo staff."""
+    Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).delete()
     leads = Lead.objects.filter(email_key__endswith='@' + DEMO_DOMAIN).delete()[0]
     people = Profile.objects.filter(email__iendswith='@' + DEMO_DOMAIN).delete()[0]
     return {'rows removed (leads and what hangs off them)': leads, 'rows removed (demo staff and what hangs off them)': people}
@@ -101,6 +104,81 @@ def seed(lead_count=120):
         if owner_agent and status == Status.NEW:
             Task.objects.create(title=f'First call: {lead.name}', assignee=owner_agent, due_at=when + timedelta(days=1), lead=lead)
         created.append(lead)
+
+    # Seed sample cases across workflow stages for Phase D
+    interested = [l for l in created if l.status in (Status.INTERESTED, Status.CALLBACK, Status.CLIENT)][:8]
+    cpas = [p for p in staff if p.role == Role.CPA]
+    process_staff = next((p for p in staff if p.role == Role.PROCESS), staff[0])
+    return_types = ['Federal + State', 'Federal + FBAR', 'Federal + State + FATCA', 'Federal + Business']
+
+    for idx, lead in enumerate(interested):
+        case_id = f'TX-{4101 + idx}'
+        ref_code = f'REF{2101 + idx}'
+        ret = return_types[idx % len(return_types)]
+
+        if idx in (0, 1):  # Submitted for Process review
+            case = Case.objects.create(
+                case_id=case_id, lead=lead, agent=lead.owner, ref_code=ref_code,
+                return_type=ret, status=CaseStatus.SUBMITTED, round=(2 if idx == 1 else 1),
+                status_since=now - timedelta(hours=3 + idx * 8),
+            )
+            for dname in case_services.docs_for_return(ret):
+                CaseDocument.objects.create(
+                    case=case, name=dname, status=DocStatus.UPLOADED, file=f'{dname.lower().replace(" ", "_")}.pdf',
+                    version=1, uploaded_at=now - timedelta(hours=4 + idx * 8)
+                )
+            CaseEvent.objects.create(case=case, kind='submit', text='Client submitted documents', by_client=True, at=now - timedelta(hours=3 + idx * 8))
+            Task.objects.create(title=f'Document review: {lead.name}', role=Role.PROCESS, lead=lead, due_at=now + timedelta(days=1))
+        elif idx == 2:  # Returned to agent
+            case = Case.objects.create(
+                case_id=case_id, lead=lead, agent=lead.owner, ref_code=ref_code,
+                return_type=ret, status=CaseStatus.RETURNED, round=1,
+                status_since=now - timedelta(hours=14),
+            )
+            docs = case_services.docs_for_return(ret)
+            for d_idx, dname in enumerate(docs):
+                is_rej = (d_idx == 0)
+                CaseDocument.objects.create(
+                    case=case, name=dname, status=(DocStatus.REJECTED if is_rej else DocStatus.UPLOADED),
+                    file=f'{dname.lower().replace(" ", "_")}.pdf', version=1, uploaded_at=now - timedelta(days=1),
+                    remark=('Image cropped or blurry. Upload every page.' if is_rej else '')
+                )
+            CaseReview.objects.create(
+                case=case, round=1, by=process_staff, result='returned', remarks='Please get clearer scan of W-2',
+                rejected_docs=[docs[0]], at=now - timedelta(hours=14)
+            )
+            CaseEvent.objects.create(case=case, kind='review', text='Returned to agent: Please get clearer scan of W-2', by=process_staff, at=now - timedelta(hours=14))
+            if lead.owner:
+                Task.objects.create(title=f'Correct documents returned by Process: {lead.name}', assignee=lead.owner, lead=lead, due_at=now + timedelta(hours=4))
+        elif idx == 3:  # Resubmission
+            case = Case.objects.create(
+                case_id=case_id, lead=lead, agent=lead.owner, ref_code=ref_code,
+                return_type=ret, status=CaseStatus.RESUBMISSION, round=2,
+                status_since=now - timedelta(hours=6),
+            )
+            for dname in case_services.docs_for_return(ret):
+                CaseDocument.objects.create(case=case, name=dname, status=DocStatus.MISSING)
+            CaseEvent.objects.create(case=case, kind='agent', text='Client contacted by Phone call; resubmission requested', by=lead.owner, at=now - timedelta(hours=6))
+        elif idx == 4:  # CPA review
+            case = Case.objects.create(
+                case_id=case_id, file_no=f'TP-{idx + 1:04d}', lead=lead, agent=lead.owner,
+                review_cpa=cpas[0] if cpas else None, ref_code=ref_code, return_type=ret,
+                status=CaseStatus.CPA_REVIEW, round=1, status_since=now - timedelta(days=1),
+            )
+            for dname in case_services.docs_for_return(ret):
+                CaseDocument.objects.create(case=case, name=dname, status=DocStatus.APPROVED, file=f'{dname.lower().replace(" ", "_")}.pdf', version=1, uploaded_at=now - timedelta(days=2))
+            CaseReview.objects.create(case=case, round=1, by=process_staff, result='approved', remarks='Documents verified.', at=now - timedelta(days=1))
+            CaseEvent.objects.create(case=case, kind='review', text=f'Verified by {process_staff.full_name} and forwarded to {cpas[0].full_name if cpas else "CPA"}', by=process_staff, at=now - timedelta(days=1))
+            if cpas:
+                Task.objects.create(title=f'Prepare quotation: {lead.name} ({case.file_no})', assignee=cpas[0], lead=lead, due_at=now + timedelta(days=2))
+        else:  # Link shared
+            case = Case.objects.create(
+                case_id=case_id, lead=lead, agent=lead.owner, ref_code=ref_code,
+                return_type=ret, status=CaseStatus.LINK_SHARED, round=1, status_since=now - timedelta(days=2),
+            )
+            for dname in case_services.docs_for_return(ret):
+                CaseDocument.objects.create(case=case, name=dname, status=DocStatus.MISSING)
+            CaseEvent.objects.create(case=case, kind='link', text=f'Document link shared with {lead.name}', by=lead.owner, at=now - timedelta(days=2))
 
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0

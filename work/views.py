@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import Role
+from cases.models import Case, CaseReview, CaseStatus
 from leads.models import Lead, Status
 
 from .models import Notification, Task
@@ -33,15 +34,26 @@ def notification_json(n):
 
 
 def summary_cards(profile):
-    """The four cards at the top of My work, per role (the prototype's home KPIs).
-    Cards about cases, invoices, tickets and attendance stay 0 until their phase."""
+    """The four cards at the top of My work, per role (the prototype's home KPIs)."""
     if profile.role == Role.CALLER:
         mine = Lead.objects.filter(owner=profile)
-        return [['My open leads', mine.filter(status__in=OPEN_LEAD).count()],
-                ['Callbacks due', mine.filter(status=Status.CALLBACK).count()],
-                ['Awaiting documents', 0], ['Returned to me', 0]]
+        my_cases = Case.objects.filter(agent=profile)
+        return [
+            ['My open leads', mine.filter(status__in=OPEN_LEAD).count()],
+            ['Callbacks due', mine.filter(status=Status.CALLBACK).count()],
+            ['Awaiting documents', my_cases.filter(status=CaseStatus.LINK_SHARED).count()],
+            ['Returned to me', my_cases.filter(status=CaseStatus.RETURNED).count()],
+        ]
+    if profile.role == Role.PROCESS:
+        all_cases = Case.objects.all()
+        week_ago = timezone.now() - timedelta(days=7)
+        return [
+            ['To review', all_cases.filter(status=CaseStatus.SUBMITTED).count()],
+            ['Resubmissions', all_cases.filter(status=CaseStatus.SUBMITTED, round__gt=1).count()],
+            ['Returned (waiting)', all_cases.filter(status__in=[CaseStatus.RETURNED, CaseStatus.RESUBMISSION]).count()],
+            ['Approved this week', CaseReview.objects.filter(result='approved', at__gte=week_ago).count()],
+        ]
     return {
-        Role.PROCESS: [['To review', 0], ['Resubmissions', 0], ['Returned (waiting)', 0], ['Approved this week', 0]],
         Role.CPA: [['To quote', 0], ['Filing work', 0], ['Ready to close', 0], ['Closed', 0]],
         Role.BILLING: [['Invoices to review', 0], ['Awaiting payment', 0], ['Payments to confirm', 0],
                        ['Referral rewards due', 0]],
@@ -97,6 +109,14 @@ class BadgesView(APIView):
         badges = {'home': [my_tasks(me).filter(done=False).count(), '']}
         if me.role == Role.OWNER:
             badges['leads'] = [Lead.objects.filter(owner__isnull=True).count(), 'red']
+            submitted = Case.objects.filter(status=CaseStatus.SUBMITTED).count()
+            if submitted:
+                badges['cases'] = [submitted, 'red']
+                badges['review'] = [submitted, 'red']
+        elif me.role == Role.PROCESS:
+            submitted = Case.objects.filter(status=CaseStatus.SUBMITTED).count()
+            if submitted:
+                badges['review'] = [submitted, 'red']
         elif me.role == Role.CALLER:
             mine = Lead.objects.filter(owner=me)
             stale = timezone.now() - timedelta(hours=24)
@@ -104,5 +124,8 @@ class BadgesView(APIView):
                                            Q(status=Status.NEW, last_touch_at__lt=stale)).count(), 'red']
             badges['dialer'] = [mine.filter(status=Status.CALLBACK,
                                             callback_at__lt=timezone.now() + timedelta(hours=1)).count(), 'red']
+            returned_cases = Case.objects.filter(agent=me, status=CaseStatus.RETURNED).count()
+            if returned_cases:
+                badges['cases'] = [returned_cases, 'red']
         # Only counters above zero are shown.
         return Response({k: v for k, v in badges.items() if v[0]})

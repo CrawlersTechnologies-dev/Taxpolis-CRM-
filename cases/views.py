@@ -65,6 +65,17 @@ class CaseDetailView(APIView):
         return Response(CaseDetailSerializer(case).data)
 
 
+class CaseMetaView(APIView):
+    """Metadata needed for case workflows (active CPAs, doc library)."""
+
+    def get(self, request):
+        cpas = Profile.objects.filter(role=Role.CPA).exclude(status=Profile.Status.DEACTIVATED)
+        return Response({
+            'cpas': [{'id': c.id, 'name': c.full_name} for c in cpas],
+            'doc_library': services.DOC_LIBRARY,
+        })
+
+
 class CaseFromLeadView(APIView):
     """Create or retrieve a case directly from a Lead."""
 

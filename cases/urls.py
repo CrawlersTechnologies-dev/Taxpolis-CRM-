@@ -4,6 +4,7 @@ from . import views
 
 urlpatterns = [
     path('cases', views.CaseListView.as_view(), name='cases-list'),
+    path('cases/meta', views.CaseMetaView.as_view(), name='cases-meta'),
     path('cases/from-lead/<str:lead_id>', views.CaseFromLeadView.as_view(), name='cases-from-lead'),
     path('cases/<str:case_id>', views.CaseDetailView.as_view(), name='case-detail'),
     path('cases/<str:case_id>/docs', views.CaseAddDocView.as_view(), name='case-doc-add'),
