@@ -10,6 +10,8 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from audit import core as audit
+
 from . import importer, services
 from .models import US_STATES, Lead, LeadSource, Status, Visa
 from .permissions import access_text, actions_for, can, scope, visible_leads
@@ -25,6 +27,10 @@ PAGE_SIZES = [25, 50, 100]
 def require(profile, action, lead=None):
     if not can(profile, action, lead):
         raise PermissionDenied('Your role can’t do this.')
+
+
+def about(lead):
+    return f'{lead.lead_id} · {lead.name}'
 
 
 def get_lead(request, lead_id):
@@ -121,6 +127,7 @@ class LeadListView(APIView):
             lead = services.create_lead(request.user, dict(s.validated_data))
         except services.DuplicateLead as err:
             return duplicate_response(err)
+        audit.record(request, 'lead.create', 'Added a lead', about(lead))
         lead = get_lead(request, lead.lead_id)
         return Response(LeadDetailSerializer(lead, context={'request': request}).data, status=http.HTTP_201_CREATED)
 
@@ -130,6 +137,7 @@ class LeadDetailView(APIView):
 
     def get(self, request, lead_id):
         lead = get_lead(request, lead_id)
+        audit.record(request, 'lead.view', 'Viewed a lead', about(lead))
         return Response(LeadDetailSerializer(lead, context={'request': request}).data)
 
     def patch(self, request, lead_id):
@@ -141,6 +149,7 @@ class LeadDetailView(APIView):
             services.update_details(lead, request.user, dict(s.validated_data))
         except services.DuplicateLead as err:
             return duplicate_response(err)
+        audit.record(request, 'lead.edit', 'Edited lead details', about(lead))
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
 
 
@@ -152,6 +161,7 @@ class LeadStatusView(APIView):
         s.is_valid(raise_exception=True)
         services.set_status(lead, request.user, s.validated_data['status'], s.validated_data.get('callback_at'),
                             s.validated_data.get('note', ''))
+        audit.record(request, 'lead.status', 'Changed lead status', f"{about(lead)} → {s.validated_data['status']}")
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
 
 
@@ -162,6 +172,7 @@ class LeadRemarkView(APIView):
         s = TextSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         services.add_remark(lead, request.user, s.validated_data['text'])
+        audit.record(request, 'lead.remark', 'Added a remark', about(lead))
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
 
 
@@ -174,6 +185,7 @@ class LeadNotifyView(APIView):
         s = TextSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         services.notify_agent(lead, request.user, s.validated_data['text'])
+        audit.record(request, 'lead.notify', 'Notified the lead’s agent', about(lead))
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
 
 
@@ -189,6 +201,7 @@ class LeadSecondAgentView(APIView):
         if agent and agent.id == lead.owner_id:
             raise ValidationError({'agent': 'Pick someone other than the main agent.'})
         services.set_second_agent(lead, request.user, agent)
+        audit.record(request, 'lead.second_agent', 'Changed the second agent', f"{about(lead)} → {agent.full_name if agent else 'none'}")
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
 
 
@@ -200,7 +213,9 @@ class LeadIdView(APIView):
         require(request.user, 'edit_id', lead)
         s = LeadIdSerializer(data=request.data)
         s.is_valid(raise_exception=True)
+        old_id = lead.lead_id
         services.change_lead_id(lead, request.user, s.validated_data['lead_id'])
+        audit.record(request, 'lead.id_change', 'Changed a lead ID', f"{old_id} → {s.validated_data['lead_id']}")
         return Response(LeadDetailSerializer(get_lead(request, s.validated_data['lead_id']),
                                              context={'request': request}).data)
 
@@ -219,6 +234,7 @@ class LeadAssignView(APIView):
             return Response({'detail': f'Not found: {", ".join(missing[:10])}'}, status=http.HTTP_404_NOT_FOUND)
         agent = s.validated_data['agent']
         changed = services.assign(leads, agent, request.user)
+        audit.record(request, 'lead.assign', 'Assigned leads', f'{changed} lead(s) → {agent.full_name}')
         return Response({'assigned': changed, 'agent': person(agent)})
 
 
@@ -272,6 +288,7 @@ class LeadImportView(APIView):
             result = importer.run_import(uploaded_file(request), request.user, assign_to, split)
         except importer.CsvProblem as err:
             return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'lead.import', 'Imported leads from a CSV file', f"{result['imported']} added, {result['skipped']} skipped")
         return Response(result, status=http.HTTP_201_CREATED)
 
 

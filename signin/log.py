@@ -1,16 +1,33 @@
+from audit import core as audit
+
 from .models import AuthEvent
 
+client_ip = audit.client_ip
 
-def client_ip(request):
-    """The caller's IP address. Behind a proxy later, this needs the proxy's
-    forwarded-for header, trusted only from that proxy."""
-    return request.META.get('REMOTE_ADDR') or None
+# The sign-in events that also go into the audit log: code, what it says, and its result.
+AUDITED = {
+    AuthEvent.Kind.SIGNED_IN: ('login.ok', 'Signed in', 'ok'),
+    AuthEvent.Kind.GOOGLE_REJECTED: ('login.blocked', 'Sign-in refused (Google account not on the team list)', 'blocked'),
+    AuthEvent.Kind.OTP_LOCKED: ('login.locked', 'Too many wrong codes · sign-in locked', 'blocked'),
+    AuthEvent.Kind.RATE_LIMITED: ('login.limited', 'Too many code requests · blocked', 'blocked'),
+    AuthEvent.Kind.STAFF_ADDED: ('staff.add', 'Staff added', 'ok'),
+}
 
 
 def log_event(request, kind, email='', profile=None, detail=''):
-    """Write one line to the sign-in log. Pass no codes, tokens or passwords."""
-    return AuthEvent.objects.create(
+    """Write one line to the sign-in log (and, for the important ones, the audit log).
+    Pass no codes, tokens or passwords."""
+    event = AuthEvent.objects.create(
         kind=kind, email=(email or '').strip().lower(), profile=profile, detail=detail[:300],
         ip=client_ip(request) if request else None,
         user_agent=(request.META.get('HTTP_USER_AGENT', '') if request else '')[:300],
     )
+    if kind in AUDITED:
+        action, text, result = AUDITED[kind]
+        if kind == AuthEvent.Kind.STAFF_ADDED:
+            # The person who added them is the actor; the new person goes in the record.
+            audit.record(request, action, text, f'{event.email} · {detail}' if detail else event.email, result)
+        else:
+            who = profile.full_name if profile else event.email
+            audit.record(request, action, text, event.email if profile else '', result, user=profile, label=who)
+    return event

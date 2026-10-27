@@ -80,6 +80,7 @@ INSTALLED_APPS = [
     'leads',
     'work',
     'signin',
+    'audit',
 ]
 
 MIDDLEWARE = [
