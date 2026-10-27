@@ -3,7 +3,7 @@ from django.utils import timezone
 
 from accounts.models import Profile, Role
 from leads.models import Lead, LeadSource
-from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
+from cases.models import Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
 from cases import services
 from work.models import Notification, Task
 
@@ -105,6 +105,17 @@ class CaseModelsTest(TestCase):
         )
         self.assertEqual(case.history.count(), 1)
         self.assertEqual(case.history.first().kind, 'link')
+
+        # Quote record
+        quote = CaseQuote.objects.create(
+            case=case,
+            by=self.cpa,
+            lines=[{'svc': 'Federal 1040', 'amt': 220}, {'svc': 'State return', 'amt': 90}],
+            note='Standard return',
+            total_amount=310,
+        )
+        self.assertEqual(case.quote.total_amount, 310)
+        self.assertEqual(len(case.quote.lines), 2)
 
 
 class CaseServicesTest(TestCase):

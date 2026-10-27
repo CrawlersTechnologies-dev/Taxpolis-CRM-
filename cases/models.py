@@ -194,3 +194,21 @@ class CaseEvent(models.Model):
 
     def __str__(self):
         return f'{self.case.case_id}: {self.text}'
+
+
+class CaseQuote(models.Model):
+    """Quotation prepared by the CPA detailing service lines and fee estimate."""
+
+    case = models.OneToOneField(Case, on_delete=models.CASCADE, related_name='quote')
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    lines = models.JSONField(default=list)  # list of {'svc': str, 'amt': float/int}
+    note = models.TextField(blank=True)
+    total_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.case.case_id} Quote: ${self.total_amount}'

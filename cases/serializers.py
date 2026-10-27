@@ -114,7 +114,14 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         return str(hash(obj.case_id) % 9000 + 1000)
 
     def get_quote(self, obj):
-        return None
+        if not hasattr(obj, 'quote') or not obj.quote:
+            return None
+        return {
+            'lines': obj.quote.lines,
+            'note': obj.quote.note,
+            'by': obj.quote.by.full_name if obj.quote.by else 'CPA',
+            'total': float(obj.quote.total_amount),
+        }
 
     def get_invoice(self, obj):
         return None
