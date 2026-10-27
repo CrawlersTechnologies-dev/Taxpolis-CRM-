@@ -200,3 +200,23 @@ class CaseSubmitView(APIView):
         services.client_submit(case)
         audit.record(request, 'case.submit', 'Documents submitted for review', case.case_id)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
+class CaseQuoteView(APIView):
+    """CPA submits fee quotation, advancing case to Billing."""
+
+    def post(self, request, case_id):
+        case = get_case(request, case_id)
+        if not can_act_on_case(request.user, case):
+            raise PermissionDenied('Your role cannot quote this case.')
+
+        lines = request.data.get('lines', [])
+        note = request.data.get('note', '')
+
+        try:
+            quote = services.submit_quotation(case, lines, note, request.user)
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+
+        audit.record(request, 'case.quote', f'Submitted quotation (${quote.total_amount:,.2f})', case.case_id)
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)

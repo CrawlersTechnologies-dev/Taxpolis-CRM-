@@ -130,3 +130,18 @@ class CaseApiTestCase(TestCase):
         self.assertEqual(r_appr.json()['status'], 'cpa_review')
         self.assertEqual(r_appr.json()['fileNo'], 'TP-0042')
         self.assertEqual(r_appr.json()['reviewCpa'], 'Meera Rao')
+
+        # 7. CPA submits quotation
+        lines = [
+            {'svc': 'Federal 1040', 'amt': 220},
+            {'svc': 'Texas state return', 'amt': 90},
+        ]
+        r_quote = self.as_(self.cpa).post(
+            f'/api/cases/{self.case_a.case_id}/quote',
+            {'lines': lines, 'note': 'H-1B first year'},
+            format='json'
+        )
+        self.assertEqual(r_quote.status_code, 200)
+        self.assertEqual(r_quote.json()['status'], 'billing')
+        self.assertEqual(r_quote.json()['quote']['total'], 310.0)
+        self.assertEqual(len(r_quote.json()['quote']['lines']), 2)
