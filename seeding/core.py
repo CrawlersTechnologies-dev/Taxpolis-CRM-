@@ -14,7 +14,7 @@ from accounts.models import Profile, Role
 from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
 from cases import services as case_services
 from compliance.models import Incident, Warning
-from hr.models import Attendance, Employee, LeaveRequest, PunchRequest
+from hr.models import Advance, Appraisal, Attendance, Employee, Letter, LeaveRequest, PunchRequest
 from datetime import datetime, time as dtime
 from zoneinfo import ZoneInfo
 from chat.models import Channel, Member, Message
@@ -430,6 +430,22 @@ def seed(lead_count=120):
         LeaveRequest.objects.create(profile=team[3].profile, kind='Sick', from_date=today_ist - timedelta(days=6), to_date=today_ist - timedelta(days=5), days=2, reason='Fever',
                                     status='approved', decided_by=team[0].profile, decided_at=now - timedelta(days=6))
         PunchRequest.objects.create(profile=team[0].profile, date=today_ist - timedelta(days=3), kind='out', at_time=dtime(3, 30), reason='Forgot to clock out')
+
+    if len(team) >= 4:
+        nxt = f'{today_ist.year + (today_ist.month == 12)}-{today_ist.month % 12 + 1:02d}'
+        Advance.objects.create(employee=team[1], amount='8000', reason='Rent deposit', installments=2, start_month=nxt)
+        Advance.objects.create(employee=team[2], amount='12000', reason='Medical expense', installments=3, start_month=nxt, status='Approved', decided_by=team[0].profile, decided_at=now - timedelta(days=2))
+        Letter.objects.create(kind='warning', employee=team[1], level='First', reason='Repeated late clock-in (6 times this month) and assigned leads left untouched for over 24 hours.',
+                              status='Sent', created_by=team[0].profile, sent_at=now - timedelta(days=1))
+        Letter.objects.create(kind='appointment', employee=team[2], status='Signed', created_by=team[0].profile, sent_at=now - timedelta(days=70), viewed_at=now - timedelta(days=70), signed_at=now - timedelta(days=69))
+        Letter.objects.create(kind='offer', cand_name='Rohit Patil', cand_email='rohit.patil@example.com', cand_designation='Document process executive', amount='31000',
+                              join_on=today_ist + timedelta(days=20), status='Sent', created_by=team[0].profile, sent_at=now - timedelta(days=6), expires_at=now + timedelta(days=1))
+        Letter.objects.create(kind='offer', cand_name='Neha Kulkarni', cand_email='neha.k@example.com', cand_designation='Client support executive', amount='30000',
+                              join_on=today_ist + timedelta(days=5), status='Accepted', created_by=team[0].profile, sent_at=now - timedelta(days=12), signed_at=now - timedelta(days=10))
+        cycle = f'Annual appraisal {today_ist.year}'
+        for i, e in enumerate(team):
+            Appraisal.objects.create(employee=e, cycle=cycle, status=['Manager review', 'Self review done', 'Not started', 'Not started'][i % 4],
+                                     self_rating=(3 + i % 3) if i % 4 < 2 else None, manager_rating=4 if i % 4 == 0 else None)
 
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0

@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 
 from audit import core as audit
 
-from . import calc
+from . import advances, calc
 from .models import Employee, Payslip, BreakPolicy
 from .views import get_employee, require_manager
 
@@ -45,7 +45,7 @@ def compute(employee, month, now, policy):
     lop_amt = round(g / 30 * lop)
     brk_amt = round(b['beyond'] * g / (26 * 9 * 60)) if policy.mode == 'deduct' else 0
     pf, pt = min(1800, round(basic * 0.12)), (200 if g > 15000 else 0)
-    adv = 0  # salary advances are added in the next HR step
+    adv = advances.due(employee, month)
     return {'gross': g, 'basic': basic, 'hra': hra, 'special': g - basic - hra, 'lop': lop, 'lop_amt': lop_amt, 'brk_over': b['beyond'],
             'brk_amt': brk_amt, 'pf': pf, 'pt': pt, 'adv': adv, 'days': 30 - lop, 'net': g - lop_amt - brk_amt - pf - pt - adv}
 

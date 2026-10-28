@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import leave, payroll, shifts, views
+from . import advances, appraisals, leave, letters, myhr, payroll, shifts, views
 
 urlpatterns = [
     path('hr/employees', views.EmployeeListView.as_view(), name='hr-employees'),
@@ -19,6 +19,19 @@ urlpatterns = [
     path('hr/shifts', shifts.ShiftsView.as_view(), name='hr-shifts'),
     path('hr/me/punch', shifts.PunchRequestView.as_view(), name='hr-punch'),
     path('hr/punch/<int:pk>/decide', shifts.PunchDecideView.as_view(), name='hr-punch-decide'),
+    path('hr/advances', advances.AdvancesView.as_view(), name='hr-advances'),
+    path('hr/advances/<int:pk>/decide', advances.AdvanceDecideView.as_view(), name='hr-advance-decide'),
+    path('hr/me/advance', advances.MyAdvanceView.as_view(), name='hr-me-advance'),
+    path('hr/appraisals', appraisals.AppraisalsView.as_view(), name='hr-appraisals'),
+    path('hr/appraisals/<str:emp_id>/rate', appraisals.RateView.as_view(), name='hr-appraisal-rate'),
+    path('hr/me/appraisal', appraisals.SelfReviewView.as_view(), name='hr-me-appraisal'),
+    path('hr/letters', letters.LettersView.as_view(), name='hr-letters'),
+    path('hr/letters/<int:pk>', letters.LetterView.as_view(), name='hr-letter'),
+    path('hr/letters/<int:pk>/send', letters.SendLetterView.as_view(), name='hr-letter-send'),
+    path('hr/letters/<int:pk>/offer', letters.ResolveOfferView.as_view(), name='hr-letter-offer'),
+    path('hr/letters/<int:pk>/sign', letters.SignLetterView.as_view(), name='hr-letter-sign'),
+    path('hr/me/hr', myhr.MyHrView.as_view(), name='hr-me-hr'),
+    path('hr/me/payslip/<str:month>', myhr.MyPayslipView.as_view(), name='hr-me-payslip'),
     path('hr/payroll', payroll.PayrollView.as_view(), name='hr-payroll'),
     path('hr/payroll/send', payroll.SendView.as_view(), name='hr-payroll-send'),
     path('hr/payroll/<str:emp_id>/<str:month>', payroll.SlipView.as_view(), name='hr-slip'),

@@ -135,3 +135,78 @@ class Payslip(models.Model):
     class Meta:
         ordering = ['-month']
         constraints = [models.UniqueConstraint(fields=['employee', 'month'], name='one_payslip_per_month')]
+
+
+ADVANCE_STATUSES = ['Requested', 'Approved', 'Rejected']
+APPRAISAL_STATES = ['Not started', 'Self review done', 'Manager review', 'Letter sent']
+INCREMENT_BY_RATING = {5: 15, 4: 10, 3: 7, 2: 3, 1: 0}
+LETTER_TYPES = {'offer': 'Offer letter', 'appointment': 'Appointment letter', 'warning': 'Warning letter', 'appraisal': 'Appraisal & increment letter',
+                'showcause': 'Show-cause notice', 'relieving': 'Relieving & experience letter'}
+SIGNED_TYPES = ('offer', 'appointment')  # the others are only acknowledged
+
+
+class Advance(models.Model):
+    """Salary paid early and taken back in equal parts from the next payslips."""
+
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='advances')
+    amount = EncryptedTextField()  # rupees
+    reason = models.CharField(max_length=300)
+    installments = models.PositiveSmallIntegerField(default=2)
+    start_month = models.CharField(max_length=7)  # first month it is taken back
+    status = models.CharField(max_length=10, default='Requested', db_index=True)
+    requested_at = models.DateTimeField(default=timezone.now)
+    decided_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-requested_at', '-id']
+
+    @property
+    def rupees(self):
+        return int(self.amount)
+
+
+class Appraisal(models.Model):
+    """One person's review for one yearly cycle."""
+
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='appraisals')
+    cycle = models.CharField(max_length=40)
+    self_rating = models.PositiveSmallIntegerField(null=True, blank=True)
+    self_comment = models.CharField(max_length=500, blank=True)
+    manager_rating = models.PositiveSmallIntegerField(null=True, blank=True)
+    status = models.CharField(max_length=20, default='Not started')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['employee', 'cycle'], name='one_appraisal_per_cycle')]
+
+
+class Letter(models.Model):
+    """An offer, appointment, warning, appraisal, show-cause or relieving letter."""
+
+    kind = models.CharField(max_length=12)
+    employee = models.ForeignKey(Employee, null=True, blank=True, on_delete=models.CASCADE, related_name='letters')
+    cand_name = models.CharField(max_length=150, blank=True)   # offers go to a candidate who is not on the team yet
+    cand_email = models.EmailField(blank=True)
+    cand_designation = models.CharField(max_length=60, blank=True)
+    amount = EncryptedTextField(null=True, blank=True)  # offer: monthly gross; appraisal: the new monthly gross
+    join_on = models.DateField(null=True, blank=True)
+    level = models.CharField(max_length=10, blank=True)
+    reason = models.TextField(blank=True)
+    increment = models.PositiveSmallIntegerField(null=True, blank=True)
+    effective = models.DateField(null=True, blank=True)
+    last_day = models.DateField(null=True, blank=True)
+    note = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=14, default='Draft', db_index=True)
+    created_by = models.ForeignKey(Profile, null=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(default=timezone.now)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    viewed_at = models.DateTimeField(null=True, blank=True)
+    signed_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    @property
+    def letter_id(self):
+        return f'HRL-{self.pk:03d}'
