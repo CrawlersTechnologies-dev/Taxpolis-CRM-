@@ -7,6 +7,8 @@ client_ip = audit.client_ip
 # The sign-in events that also go into the audit log: code, what it says, and its result.
 AUDITED = {
     AuthEvent.Kind.SIGNED_IN: ('login.ok', 'Signed in', 'ok'),
+    AuthEvent.Kind.CLIENT_SIGNED_IN: ('client.login', 'Client signed in to the portal', 'ok'),
+    AuthEvent.Kind.CLIENT_LOCKED: ('client.locked', 'Client portal sign-in locked after wrong codes', 'blocked'),
     AuthEvent.Kind.GOOGLE_REJECTED: ('login.blocked', 'Sign-in refused (Google account not on the team list)', 'blocked'),
     AuthEvent.Kind.OTP_LOCKED: ('login.locked', 'Too many wrong codes · sign-in locked', 'blocked'),
     AuthEvent.Kind.RATE_LIMITED: ('login.limited', 'Too many code requests · blocked', 'blocked'),

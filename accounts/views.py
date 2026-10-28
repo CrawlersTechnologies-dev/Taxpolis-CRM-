@@ -41,6 +41,8 @@ class ScreenView(APIView):
     The server refuses screens the role may not open, whatever the browser's
     sidebar shows. Each screen's data comes with its phase."""
 
+    allow_clients = True  # the screen list is checked per role, so a client only gets the portal
+
     def get(self, request, screen):
         if screen not in SCREENS:
             raise Http404

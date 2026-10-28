@@ -1,0 +1,62 @@
+from rest_framework import serializers, status as http
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from signin.tokens import issue_token
+
+from . import auth
+
+SENT = {'status': 'sent', 'detail': 'If that email belongs to a Taxpolis client, we have sent a sign-in code and link.'}
+
+
+class RequestSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+
+
+class VerifySerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254, required=False)
+    code = serializers.RegexField(r'^\d{6}$', required=False, error_messages={'invalid': 'Enter the 6-digit code.'})
+    token = serializers.CharField(max_length=200, required=False)
+
+    def validate(self, data):
+        if not data.get('token') and not (data.get('email') and data.get('code')):
+            raise serializers.ValidationError('Enter your email and the 6-digit code.')
+        return data
+
+
+class RequestCodeView(APIView):
+    """Step 1: the client types their email. The answer is the same for everyone."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        s = RequestSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        try:
+            auth.request_code(request, s.validated_data['email'])
+        except auth.Throttled as err:
+            return Response({'detail': str(err), 'retry_after': err.retry_after}, status=http.HTTP_429_TOO_MANY_REQUESTS)
+        return Response(SENT)
+
+
+class VerifyView(APIView):
+    """Step 2: the 6-digit code (with the email) or the link's token. Issues the client's login token."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        s = VerifySerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        try:
+            profile = auth.verify_link(request, d['token']) if d.get('token') else auth.verify_code(request, d['email'], d['code'])
+        except auth.Refused as err:
+            body = {'detail': str(err)}
+            if err.tries_left is not None:
+                body['tries_left'] = err.tries_left
+            return Response(body, status=err.http_status)
+        token, expires = issue_token(profile, aal='aal1', amr=['email_otp'])
+        return Response({'token': token, 'expires_at': expires, 'role': profile.role})

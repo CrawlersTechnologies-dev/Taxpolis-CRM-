@@ -47,6 +47,12 @@ class AuthEvent(models.Model):
         RATE_LIMITED = 'rate_limited', 'Too many requests'
         SIGNED_IN = 'signed_in', 'Signed in'
         STAFF_ADDED = 'staff_added', 'Staff member added'
+        # The client portal's own sign-in (an emailed code or link, no Google). Kept apart from the staff kinds.
+        CLIENT_REQUEST = 'client_request', 'Client asked for a sign-in code'
+        CLIENT_CODE_SENT = 'client_code_sent', 'Client code emailed'
+        CLIENT_CODE_WRONG = 'client_code_wrong', 'Client wrong code'
+        CLIENT_LOCKED = 'client_locked', 'Client locked after wrong codes'
+        CLIENT_SIGNED_IN = 'client_signed_in', 'Client signed in'
 
     kind = models.CharField(max_length=30, choices=Kind.choices, db_index=True)
     email = models.EmailField(blank=True, db_index=True)

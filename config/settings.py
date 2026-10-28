@@ -64,6 +64,8 @@ EMAIL_TIMEOUT = 15
 # WhatsApp Business (Meta Cloud API): both are chosen in Meta's app dashboard. Until they are set, the webhook is off.
 WHATSAPP_APP_SECRET = env('WHATSAPP_APP_SECRET')
 WHATSAPP_VERIFY_TOKEN = env('WHATSAPP_VERIFY_TOKEN')
+# Where the client portal lives; the emailed sign-in link points here.
+PORTAL_URL = env('PORTAL_URL', 'http://localhost:5180').rstrip('/')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'Taxpolis <no-reply@taxpolis.local>')
 
 # Browser apps allowed to call this API (the React dev server by default).
@@ -95,6 +97,7 @@ INSTALLED_APPS = [
     'compliance',
     'ownerdesk',
     'hr',
+    'portal',
     'messaging',
     'esign',
     'chat',
@@ -204,5 +207,6 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
         'accounts.permissions.TwoFactorForStaff',
+        'accounts.permissions.ClientsOnlyWhereAllowed',
     ],
 }

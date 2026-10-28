@@ -16,7 +16,7 @@ ISSUER = 'taxpolis'
 AUDIENCE = 'taxpolis-api'
 
 
-def issue_token(profile, aal='aal2'):
+def issue_token(profile, aal='aal2', amr=None):
     now = timezone.now()
     expires = now + timedelta(hours=settings.AUTH_TOKEN_HOURS)
     claims = {
@@ -24,7 +24,7 @@ def issue_token(profile, aal='aal2'):
         'iat': int(now.timestamp()), 'exp': int(expires.timestamp()),
         # How they proved who they are: Google, then the emailed code. Counted
         # as the staff second step ("aal2"). Tests may ask for a lower level.
-        'amr': ['google', 'email_otp'], 'aal': aal,
+        'amr': amr or ['google', 'email_otp'], 'aal': aal,
         # For the screen only; the server reads the role from the Profile.
         'role': profile.role,
     }
