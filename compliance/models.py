@@ -58,3 +58,30 @@ class Incident(models.Model):
         if not self.incident_id:
             self.incident_id = f'INC-{30 + self.pk}'
             super().save(update_fields=['incident_id'])
+
+
+class ScanRule(models.Model):
+    """A risky phrase Compliance watches for in what staff write. pattern is a regular expression, matched without regard to case."""
+
+    label = models.CharField(max_length=80)
+    pattern = models.CharField(max_length=300)
+    severity = models.CharField(max_length=10, default='High')
+    text_only = models.BooleanField(default=False)  # True: only chat-style channels, not email or calls
+    off = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['id']
+
+
+class Review(models.Model):
+    """Compliance verdict on one email or call note. kind + ref say which one."""
+
+    kind = models.CharField(max_length=10)
+    ref = models.PositiveBigIntegerField()
+    status = models.CharField(max_length=10)  # 'violation' or 'clean'
+    note = models.CharField(max_length=300, blank=True)
+    by = models.ForeignKey(Profile, null=True, on_delete=models.SET_NULL, related_name='+')
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        unique_together = [('kind', 'ref')]

@@ -372,6 +372,11 @@ def seed(lead_count=120):
             (boss[0], 'Great week on calls. Can you help Vikram with the callback list today?', 8 * 60),
             (callers[0], 'Yes, will do.', 8 * 60 - 10)])
 
+    risky = [l for l in created if l.owner_id][:2]
+    if len(risky) == 2:
+        ClientMessage.objects.create(lead=risky[0], channel='email', direction='out', subject='Your refund', by=risky[0].owner, at=now - timedelta(days=1),
+                                     body='Hi, we guarantee a 100% refund this year. Act now, today only!', delivery='sent')
+        LeadEvent.objects.create(lead=risky[1], kind='remark', by=risky[1].owner, text='Client offered to pay me directly on PayPal, said I could waive the fee.')
     cmp_p = next((p for p in staff if p.role == Role.COMPLIANCE), None)
     if cmp_p and len(callers) > 1:
         w = Warning.objects.create(person=callers[-1], severity='Warning', category='Risky language', issued_by=cmp_p,
