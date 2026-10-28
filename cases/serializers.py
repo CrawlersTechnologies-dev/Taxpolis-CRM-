@@ -11,10 +11,14 @@ def to_ms(dt):
 class CaseDocumentSerializer(serializers.ModelSerializer):
     t = serializers.SerializerMethodField()
     ver = serializers.IntegerField(source='version')
+    stored = serializers.SerializerMethodField()  # true when the file itself is kept, so the screen can offer a download
 
     class Meta:
         model = CaseDocument
-        fields = ['id', 'name', 'status', 'file', 'ver', 't', 'via', 'remark']
+        fields = ['id', 'name', 'status', 'file', 'ver', 't', 'via', 'remark', 'stored']
+
+    def get_stored(self, obj):
+        return obj.stored_files.exists()
 
     def get_t(self, obj):
         return to_ms(obj.uploaded_at)

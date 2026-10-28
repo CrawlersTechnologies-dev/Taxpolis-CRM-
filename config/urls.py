@@ -38,6 +38,7 @@ urlpatterns = [
     path('api/', include('ownerdesk.urls')),
     path('api/', include('hr.urls')),
     path('api/', include('portal.urls')),
+    path('api/', include('doclinks.urls')),
     path('api/', include('messaging.urls')),
     path('api/', include('esign.urls')),
     path('api/', include('chat.urls')),

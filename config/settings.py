@@ -65,6 +65,8 @@ EMAIL_TIMEOUT = 15
 WHATSAPP_APP_SECRET = env('WHATSAPP_APP_SECRET')
 WHATSAPP_VERIFY_TOKEN = env('WHATSAPP_VERIFY_TOKEN')
 # Where the client portal lives; the emailed sign-in link points here.
+# Uploaded client documents are kept here, each one encrypted. Never inside a web-served folder; back it up with the encryption key.
+PRIVATE_FILES_DIR = Path(env('PRIVATE_FILES_DIR', str(BASE_DIR / 'private_files')))
 PORTAL_URL = env('PORTAL_URL', 'http://localhost:5180').rstrip('/')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'Taxpolis <no-reply@taxpolis.local>')
 
@@ -98,6 +100,7 @@ INSTALLED_APPS = [
     'ownerdesk',
     'hr',
     'portal',
+    'doclinks',
     'messaging',
     'esign',
     'chat',
@@ -209,4 +212,6 @@ REST_FRAMEWORK = {
         'accounts.permissions.TwoFactorForStaff',
         'accounts.permissions.ClientsOnlyWhereAllowed',
     ],
+    # Only views that name a throttle scope are limited (the public upload page).
+    'DEFAULT_THROTTLE_RATES': {'upload_page': '300/hour', 'upload_file': '60/hour'},
 }

@@ -49,6 +49,18 @@ def decrypt(stored):
         raise DecryptionError('A protected value could not be decrypted (wrong key, or it was changed).') from None
 
 
+def encrypt_bytes(data):
+    """Encrypt a file's bytes. The result is what goes to disk."""
+    return _current().encrypt(data)
+
+
+def decrypt_bytes(blob):
+    try:
+        return _current().decrypt(blob)
+    except InvalidToken:
+        raise DecryptionError('A stored file could not be decrypted (wrong key, or it was changed).') from None
+
+
 def rotate(stored):
     """The same value, re-encrypted with the newest key."""
     if not is_encrypted(stored):
