@@ -92,6 +92,7 @@ INSTALLED_APPS = [
     'securedata',
     'cases',
     'tickets',
+    'compliance',
     'messaging',
     'esign',
     'chat',

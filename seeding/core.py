@@ -13,6 +13,7 @@ from django.utils import timezone
 from accounts.models import Profile, Role
 from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
 from cases import services as case_services
+from compliance.models import Warning
 from chat.models import Channel, Member, Message
 from esign.models import SignatureContact, SignatureRequest
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
@@ -369,6 +370,15 @@ def seed(lead_count=120):
         chat('dm', [boss[0], callers[0]], boss[0], ago(days=10), [
             (boss[0], 'Great week on calls. Can you help Vikram with the callback list today?', 8 * 60),
             (callers[0], 'Yes, will do.', 8 * 60 - 10)])
+
+    cmp_p = next((p for p in staff if p.role == Role.COMPLIANCE), None)
+    if cmp_p and len(callers) > 1:
+        w = Warning.objects.create(person=callers[-1], severity='Warning', category='Risky language', issued_by=cmp_p,
+                                   reason='Promised a guaranteed refund to a client on a recorded call.', acknowledged_at=ago(days=8),
+                                   reply='Understood, will not repeat. Did the refresher module.')
+        Warning.objects.filter(pk=w.pk).update(created_at=ago(days=9))
+        Warning.objects.create(person=callers[0], severity='Notice', category='Untouched leads', issued_by=cmp_p,
+                               reason='Several assigned leads have not been called within 24 hours. Please clear them today.')
 
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0
