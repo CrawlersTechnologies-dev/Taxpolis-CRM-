@@ -1,9 +1,13 @@
 from django.urls import path
 
-from . import warnings
+from . import incidents, warnings
 
 urlpatterns = [
     path('compliance/warnings', warnings.WarningListView.as_view(), name='cmp-warnings'),
     path('compliance/warnings/mine', warnings.MyWarningsView.as_view(), name='cmp-warnings-mine'),
     path('compliance/warnings/<str:warning_id>/ack', warnings.AcknowledgeView.as_view(), name='cmp-warning-ack'),
+]
+urlpatterns += [
+    path('compliance/incidents', incidents.IncidentListView.as_view(), name='cmp-incidents'),
+    path('compliance/incidents/<str:incident_id>/status', incidents.IncidentStatusView.as_view(), name='cmp-incident-status'),
 ]

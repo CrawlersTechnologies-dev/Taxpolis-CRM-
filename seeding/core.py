@@ -13,7 +13,7 @@ from django.utils import timezone
 from accounts.models import Profile, Role
 from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
 from cases import services as case_services
-from compliance.models import Warning
+from compliance.models import Incident, Warning
 from chat.models import Channel, Member, Message
 from esign.models import SignatureContact, SignatureRequest
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
@@ -62,6 +62,7 @@ def wipe():
     # Templates and articles made by demo staff (their rows would otherwise be left behind without an author).
     MessageTemplate.objects.filter(created_by__email__iendswith='@' + DEMO_DOMAIN).delete()
     Article.objects.filter(created_by__email__iendswith='@' + DEMO_DOMAIN).delete()
+    Incident.objects.filter(owner__email__iendswith='@' + DEMO_DOMAIN).delete()
     leads = Lead.objects.filter(email_key__endswith='@' + DEMO_DOMAIN).delete()[0]
     people = Profile.objects.filter(email__iendswith='@' + DEMO_DOMAIN).delete()[0]
     return {'rows removed (leads and what hangs off them)': leads, 'rows removed (demo staff and what hangs off them)': people}
@@ -379,6 +380,13 @@ def seed(lead_count=120):
         Warning.objects.filter(pk=w.pk).update(created_at=ago(days=9))
         Warning.objects.create(person=callers[0], severity='Notice', category='Untouched leads', issued_by=cmp_p,
                                reason='Several assigned leads have not been called within 24 hours. Please clear them today.')
+
+    if cmp_p:
+        for cat, notes, status, days in [('Complaint: service', 'Client says they were called 4 times in one day.', 'Investigating', 6),
+                                         ('Suspicious access', 'Sign-in from Lagos on a new device.', 'Open', 1),
+                                         ('Data breach (suspected)', 'SSN sent over WhatsApp. Message deleted, agent warned.', 'Resolved', 12)]:
+            i = Incident.objects.create(category=cat, notes=notes, status=status, owner=cmp_p, opened_by=cmp_p)
+            Incident.objects.filter(pk=i.pk).update(created_at=ago(days=days))
 
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0

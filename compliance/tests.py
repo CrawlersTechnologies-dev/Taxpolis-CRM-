@@ -58,3 +58,30 @@ class WarningTests(LeadApiTestCase):
         r = self.issue(self.compliance, self.anita, 'Final warning')
         self.assertTrue(r.json()['alerted'])
         self.assertTrue(AuditEntry.objects.filter(action='compliance.warning.repeat').exists())
+
+
+class IncidentTests(LeadApiTestCase):
+    def log(self, who, **extra):
+        data = {'category': 'Suspicious access', 'notes': 'Sign-in from a new country.', 'owner_id': self.compliance.id, **extra}
+        return self.as_(who).post('/api/compliance/incidents', data, format='json')
+
+    def test_log_list_and_change_status(self):
+        r = self.log(self.compliance)
+        self.assertEqual(r.status_code, 201, r.content)
+        iid = r.json()['id']
+        self.assertEqual(self.as_(self.owner).get('/api/compliance/incidents').json()['incidents'][0]['id'], iid)
+        r = self.as_(self.compliance).post(f'/api/compliance/incidents/{iid}/status', {'status': 'Resolved'}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertIsNotNone(r.json()['closed_at'])
+        r = self.as_(self.compliance).post(f'/api/compliance/incidents/{iid}/status', {'status': 'Investigating'}, format='json')
+        self.assertIsNone(r.json()['closed_at'])
+        self.assertTrue(AuditEntry.objects.filter(action='compliance.incident').exists())
+        self.assertEqual(AuditEntry.objects.filter(action='compliance.incident.status').count(), 2)
+
+    def test_others_refused_and_bad_input(self):
+        for who in (self.anita, self.support, self.cpa):
+            self.assertEqual(self.log(who).status_code, 403)
+            self.assertEqual(self.as_(who).get('/api/compliance/incidents').status_code, 403)
+        self.assertEqual(self.log(self.compliance, owner_id=self.anita.id).status_code, 400)
+        self.assertEqual(self.log(self.compliance, category='Nonsense').status_code, 400)
+        self.assertEqual(self.as_(self.compliance).post('/api/compliance/incidents/INC-999/status', {'status': 'Closed'}, format='json').status_code, 404)
