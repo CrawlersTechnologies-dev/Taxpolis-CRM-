@@ -36,4 +36,5 @@ urlpatterns = [
     path('api/', include('tickets.urls')),
     path('api/', include('messaging.urls')),
     path('api/', include('esign.urls')),
+    path('api/', include('chat.urls')),
 ]

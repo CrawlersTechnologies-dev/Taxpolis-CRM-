@@ -93,7 +93,7 @@ CATALOG = [
         ('dl.edit', 'Edit links', '', None, False),
         ('dl.delete', 'Delete links', '', None, False),
     ]),
-    ('Team chat', '', [('chat.groups', 'Create group chats', '', None, False)]),
+    ('Team chat', '', [('chat.groups', 'Create group chats', '', None, True)]),
     ('Sensitive data', '', [('data.ssn', 'See full SSN and bank details', '', None, True)]),
 ]
 

@@ -13,6 +13,7 @@ from django.utils import timezone
 from accounts.models import Profile, Role
 from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
 from cases import services as case_services
+from chat.models import Channel, Member, Message
 from esign.models import SignatureContact, SignatureRequest
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
 from securedata.models import ProtectedDetails
@@ -53,6 +54,8 @@ def has_demo_data():
 def wipe():
     """Remove only the demo rows. Cases, leads and demo staff."""
     Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).delete()
+    # Any chat with a demo person in it (the real Owner's chats with real colleagues are left alone).
+    Channel.objects.filter(members__profile__email__iendswith='@' + DEMO_DOMAIN).distinct().delete()
     # Templates and articles made by demo staff (their rows would otherwise be left behind without an author).
     MessageTemplate.objects.filter(created_by__email__iendswith='@' + DEMO_DOMAIN).delete()
     Article.objects.filter(created_by__email__iendswith='@' + DEMO_DOMAIN).delete()
@@ -314,6 +317,53 @@ def seed(lead_count=120):
         if idx < len(created):
             talk(created[idx], channel, 'out', body, minutes_ago, subject=subject)
 
+    # Team chat: groups and direct messages among the demo team (and the real Owner and agents, so a real sign-in sees chats).
+    callers = [p for p in staff if p.role == Role.CALLER]
+    process_p = next(p for p in staff if p.role == Role.PROCESS)
+    billing_p = next(p for p in staff if p.role == Role.BILLING)
+    support_p = next(p for p in staff if p.role == Role.SUPPORT)
+    boss = [owner] if owner else []
+    everyone = boss + real_agents + callers + [process_p, billing_p, support_p]
+    sample_cases = list(Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).order_by('case_id')[:6])
+    ref = lambda i: sample_cases[i % len(sample_cases)].case_id if sample_cases else 'TX-4101'
+    ago = lambda **kw: now - timedelta(**kw)
+
+    def chat(kind, members, by, created, lines, name='', unread_for=None):
+        members = list(dict.fromkeys(members))
+        key = '-'.join(str(i) for i in sorted(m.pk for m in members)) if kind == 'dm' else None
+        channel = Channel.objects.create(kind=kind, name=name, dm_key=key, created_by=by, created_at=created)
+        for person in members:
+            Member.objects.create(channel=channel, profile=person, joined_at=created, last_read_at=ago(hours=5) if person == unread_for else now)
+        if kind == 'group':
+            Message.objects.create(channel=channel, by=None, text=f'{by.full_name} created the group', at=created)
+        for person, text, minutes in lines:
+            Message.objects.create(channel=channel, by=person, text=text, at=ago(minutes=minutes))
+        return channel
+
+    chat('group', everyone, boss[0] if boss else support_p, ago(days=30), [
+        (boss[0] if boss else support_p, 'Morning team. Target this week: 40 document links shared and every invoice older than 7 days followed up.', 26 * 60),
+        (support_p, 'E-sign volume is up. If a client asks about Form 8879, send them to Support.', 4 * 60)], name='All staff', unread_for=callers[0])
+    chat('group', boss + real_agents + callers, boss[0] if boss else callers[0], ago(days=30), [
+        (callers[1], f'Client on {ref(2)} asked for a callback tomorrow 10 AM CT. Logged it.', 6 * 60),
+        (callers[0], f'Nice. I have another client interested, sending the link after the call tonight.', 150),
+        (boss[0] if boss else callers[2], 'Good. Keep calls inside 8 AM to 9 PM local time for each client.', 120)], name='Agents')
+    chat('group', boss + callers + [process_p], process_p, ago(days=20), [
+        (process_p, f'Returned {ref(2)}: W-2 is blurry. Agent please ask for a clear copy.', 20 * 60),
+        (callers[1], 'On it, calling now.', 19 * 60)], name='Agents + Process')
+    chat('group', boss + [billing_p, support_p], billing_p, ago(days=15), [
+        (billing_p, f'The client on {ref(3)} says they will pay by Friday. If they contact Support, please remind them.', 2 * 24 * 60),
+        (support_p, f'Client on {ref(4)} still has not signed. Sent an SMS today.', 5 * 60)], name='Billing + Support')
+    chat('dm', [callers[0], process_p], callers[0], ago(days=10), [
+        (callers[0], f'Hi Nandini, the client on {ref(1)} will share the W-2 on WhatsApp.', 100),
+        (process_p, 'Sure. Please also attach the passport page with the visa stamp.', 95)])
+    chat('dm', [billing_p, support_p], billing_p, ago(days=5), [
+        (support_p, 'Does the last client need anything else after payment?', 180),
+        (billing_p, 'No, payment confirmed. CPA assigned.', 168)])
+    if boss:
+        chat('dm', [boss[0], callers[0]], boss[0], ago(days=10), [
+            (boss[0], 'Great week on calls. Can you help Vikram with the callback list today?', 8 * 60),
+            (callers[0], 'Yes, will do.', 8 * 60 - 10)])
+
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0
     for person in [p for p in real if p.role in (Role.OWNER, Role.CALLER)]:
@@ -322,4 +372,4 @@ def seed(lead_count=120):
             Notification.objects.create(recipient=person, text=f'New lead assigned: {lead.name} (sample data)', lead=lead)
             notified += 1
     return {'staff': len(staff), 'leads': len(created), 'made-up protected details': protected, 'tasks': Task.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(),
-            'late-stage cases': len(free_leads), 'messages': ClientMessage.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'templates': len(templates), 'articles': len(articles), 'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}
+            'late-stage cases': len(free_leads), 'chats': Channel.objects.filter(members__profile__email__iendswith='@' + DEMO_DOMAIN).distinct().count(), 'messages': ClientMessage.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'templates': len(templates), 'articles': len(articles), 'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}

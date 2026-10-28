@@ -91,6 +91,7 @@ INSTALLED_APPS = [
     'tickets',
     'messaging',
     'esign',
+    'chat',
 ]
 
 MIDDLEWARE = [
