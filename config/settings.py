@@ -61,6 +61,9 @@ EMAIL_HOST_USER = env('EMAIL_HOST_USER')
 EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD')
 EMAIL_USE_TLS = env('EMAIL_USE_TLS', 'true').lower() == 'true'
 EMAIL_TIMEOUT = 15
+# WhatsApp Business (Meta Cloud API): both are chosen in Meta's app dashboard. Until they are set, the webhook is off.
+WHATSAPP_APP_SECRET = env('WHATSAPP_APP_SECRET')
+WHATSAPP_VERIFY_TOKEN = env('WHATSAPP_VERIFY_TOKEN')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'Taxpolis <no-reply@taxpolis.local>')
 
 # Browser apps allowed to call this API (the React dev server by default).

@@ -17,11 +17,12 @@ from chat.models import Channel, Member, Message
 from esign.models import SignatureContact, SignatureRequest
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
 from securedata.models import ProtectedDetails
-from messaging.models import Article, ClientMessage, MessageTemplate
+from messaging.models import Article, ClientMessage, MessageTemplate, StrayMessage
 from tickets.models import Ticket, TicketMessage
 from work.models import Notification, Task
 
 DEMO_DOMAIN = 'demo.taxpolis.test'
+STRAY_PREFIX = '155501'  # fictional 555-01xx numbers, so a wipe finds exactly the sample unknown WhatsApp numbers
 
 STAFF = [
     ('Anita K.', Role.CALLER), ('Rahul M.', Role.CALLER), ('Priya S.', Role.CALLER), ('Vikram D.', Role.CALLER),
@@ -54,6 +55,7 @@ def has_demo_data():
 def wipe():
     """Remove only the demo rows. Cases, leads and demo staff."""
     Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).delete()
+    StrayMessage.objects.filter(phone__startswith=STRAY_PREFIX).delete()  # sample unknown WhatsApp numbers
     # Any chat with a demo person in it (the real Owner's chats with real colleagues are left alone).
     Channel.objects.filter(members__profile__email__iendswith='@' + DEMO_DOMAIN).distinct().delete()
     # Templates and articles made by demo staff (their rows would otherwise be left behind without an author).
@@ -316,6 +318,10 @@ def seed(lead_count=120):
     ]:
         if idx < len(created):
             talk(created[idx], channel, 'out', body, minutes_ago, subject=subject)
+
+    # WhatsApp messages from numbers that match no lead, for the inbox's "Unknown" list (made-up).
+    StrayMessage.objects.create(phone=STRAY_PREFIX + '00111', phone_key=(STRAY_PREFIX + '00111')[-10:], profile_name='Rahul Verma', body='Do you file for F1 students?', at=now - timedelta(days=3))
+    StrayMessage.objects.create(phone=STRAY_PREFIX + '00222', phone_key=(STRAY_PREFIX + '00222')[-10:], profile_name='', body='Hi, someone gave me this number. How much do you charge for an FBAR?', at=now - timedelta(hours=2))
 
     # Team chat: groups and direct messages among the demo team (and the real Owner and agents, so a real sign-in sees chats).
     callers = [p for p in staff if p.role == Role.CALLER]

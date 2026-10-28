@@ -85,8 +85,25 @@ class ClientMessage(models.Model):
     delivery = models.CharField(max_length=10, choices=Delivery.choices, default=Delivery.SENT)
     error = models.CharField(max_length=300, blank=True)
     seen = models.BooleanField(default=True)  # received messages start unseen until staff open the conversation
+    external_id = models.CharField(max_length=200, null=True, blank=True, unique=True)  # the provider's id, so a retry isn't saved twice
     at = models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:
         ordering = ['at', 'id']
         indexes = [models.Index(fields=['lead', 'at'])]
+
+
+class StrayMessage(models.Model):
+    """A WhatsApp message from a number that matches no lead. Staff link the number to a lead, which moves these
+    messages onto that lead's timeline."""
+
+    phone = models.CharField(max_length=30)  # digits as WhatsApp sends them, e.g. 16505551234
+    phone_key = models.CharField(max_length=10, db_index=True)  # last 10 digits, like Lead.phone_key
+    profile_name = models.CharField(max_length=150, blank=True)  # the name on their WhatsApp profile
+    body = models.TextField()
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+    seen = models.BooleanField(default=False)
+    external_id = models.CharField(max_length=200, null=True, blank=True, unique=True)
+
+    class Meta:
+        ordering = ['at', 'id']
