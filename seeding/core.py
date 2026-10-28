@@ -14,7 +14,7 @@ from accounts.models import Profile, Role
 from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
 from cases import services as case_services
 from compliance.models import Incident, Warning
-from hr.models import Attendance, Employee
+from hr.models import Attendance, Employee, LeaveRequest, PunchRequest
 from datetime import datetime, time as dtime
 from zoneinfo import ZoneInfo
 from chat.models import Channel, Member, Message
@@ -421,6 +421,15 @@ def seed(lead_count=120):
             row = Attendance.objects.create(profile=person, date=today_ist, clock_in=opened, late_minutes=25 if i % 5 == 3 else 0)
             if i % 5 == 2:
                 Attendance.objects.filter(pk=row.pk).update(break_started=now - timedelta(minutes=9), break_kind='Tea', break_minutes=22)
+
+    team = list(Employee.objects.filter(profile__in=staff).select_related('profile').order_by('emp_id'))
+    if len(team) >= 4:
+        monday = today_ist + timedelta(days=(7 - today_ist.weekday()) % 7 + 7)
+        LeaveRequest.objects.create(profile=team[1].profile, kind='Casual', from_date=monday + timedelta(days=2), to_date=monday + timedelta(days=3), days=2, reason='Family function')
+        LeaveRequest.objects.create(profile=team[2].profile, kind='Earned', from_date=monday + timedelta(days=9), to_date=monday + timedelta(days=13), days=5, reason='Trip to hometown')
+        LeaveRequest.objects.create(profile=team[3].profile, kind='Sick', from_date=today_ist - timedelta(days=6), to_date=today_ist - timedelta(days=5), days=2, reason='Fever',
+                                    status='approved', decided_by=team[0].profile, decided_at=now - timedelta(days=6))
+        PunchRequest.objects.create(profile=team[0].profile, date=today_ist - timedelta(days=3), kind='out', at_time=dtime(3, 30), reason='Forgot to clock out')
 
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0

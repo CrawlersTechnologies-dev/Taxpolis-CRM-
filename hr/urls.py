@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import leave, shifts, views
 
 urlpatterns = [
     path('hr/employees', views.EmployeeListView.as_view(), name='hr-employees'),
@@ -14,4 +14,9 @@ urlpatterns = [
     path('hr/me/clock-out', views.ClockOutView.as_view(), name='hr-clock-out'),
     path('hr/me/break/start', views.BreakStartView.as_view(), name='hr-break-start'),
     path('hr/me/break/end', views.BreakEndView.as_view(), name='hr-break-end'),
+    path('hr/leave', leave.LeaveView.as_view(), name='hr-leave'),
+    path('hr/leave/<int:pk>/decide', leave.LeaveDecideView.as_view(), name='hr-leave-decide'),
+    path('hr/shifts', shifts.ShiftsView.as_view(), name='hr-shifts'),
+    path('hr/me/punch', shifts.PunchRequestView.as_view(), name='hr-punch'),
+    path('hr/punch/<int:pk>/decide', shifts.PunchDecideView.as_view(), name='hr-punch-decide'),
 ]

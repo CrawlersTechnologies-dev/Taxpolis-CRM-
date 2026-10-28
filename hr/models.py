@@ -68,3 +68,55 @@ class Attendance(models.Model):
     class Meta:
         ordering = ['-date']
         constraints = [models.UniqueConstraint(fields=['profile', 'date'], name='one_attendance_per_day')]
+
+
+LEAVE_QUOTA = {'Casual': 12, 'Sick': 8, 'Earned': 15}  # days per calendar year
+TEAMS = ['Calling agents', 'Document process', 'Billing', 'Support', 'CPA', 'HR and admin']
+TEAM_OF = {'Calling agent': 'Calling agents', 'Document process executive': 'Document process', 'Billing executive': 'Billing',
+           'Client support executive': 'Support', 'Tax preparer (CPA)': 'CPA', 'Compliance officer': 'HR and admin', 'HR executive': 'HR and admin'}
+
+
+class ShiftTeam(models.Model):
+    """When one team works, in India time. Anyone without their own shift start uses their team's."""
+
+    team = models.CharField(max_length=30, unique=True)
+    start = models.TimeField()
+    end = models.TimeField()
+    days = models.CharField(max_length=30, default='Mon-Fri')
+
+    class Meta:
+        ordering = ['id']
+
+
+class LeaveRequest(models.Model):
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name='leave_requests')
+    kind = models.CharField(max_length=10)  # Casual, Sick or Earned
+    from_date = models.DateField()
+    to_date = models.DateField()
+    half = models.BooleanField(default=False)
+    days = models.DecimalField(max_digits=4, decimal_places=1)
+    reason = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=10, default='pending', db_index=True)  # pending, approved, rejected
+    decided_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+
+class PunchRequest(models.Model):
+    """A request to fix a missed clock-in or clock-out."""
+
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name='punch_requests')
+    date = models.DateField()
+    kind = models.CharField(max_length=10)  # 'in' or 'out'
+    at_time = models.TimeField()  # India time
+    reason = models.CharField(max_length=300)
+    status = models.CharField(max_length=10, default='pending', db_index=True)
+    decided_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    decided_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-created_at', '-id']

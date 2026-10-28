@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from django.utils import timezone
 
-from .models import Attendance, BreakPolicy
+from .models import TEAM_OF, Attendance, BreakPolicy, ShiftTeam
 
 IST = ZoneInfo('Asia/Kolkata')
 GRACE = 10  # minutes after the shift start before someone counts as late
@@ -23,13 +23,27 @@ def current_month(now=None):
     return month_key(ist(now or timezone.now()))
 
 
+def effective_start(employee):
+    """Their own shift start, or their team's."""
+    if not employee:
+        return None
+    if employee.shift_start:
+        return employee.shift_start
+    team = ShiftTeam.objects.filter(team=TEAM_OF.get(employee.designation, '')).first()
+    return team.start if team else None
+
+
+def late_minutes_at(employee, when):
+    return shift_day_and_late(employee, when)[1]
+
+
 def shift_day_and_late(employee, now):
     """The shift day a clock-in belongs to, and how many minutes late it is.
 
     With a shift start set, the nearest occurrence of that time (within 12 hours) is the shift, so a night shift
     that starts at 6:30 PM and runs past midnight stays on one day."""
     local = ist(now)
-    start = employee.shift_start if employee else None
+    start = effective_start(employee)
     if not start:
         return local.date(), 0
     candidates = [datetime.combine(local.date() + timedelta(days=d), start, tzinfo=IST) for d in (-1, 0, 1)]
@@ -83,7 +97,7 @@ def live_status(employee, now):
         return ('late' if open_row.late_minutes else 'online'), open_row
     if Attendance.objects.filter(profile=employee.profile, date=today).exists():
         return 'off', None
-    start = employee.shift_start
+    start = effective_start(employee)
     local = ist(now)
     if start and local.weekday() != 6 and local >= datetime.combine(local.date(), start, tzinfo=IST) + timedelta(minutes=60):
         return 'absent', None
