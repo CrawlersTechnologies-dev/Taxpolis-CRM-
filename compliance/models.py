@@ -85,3 +85,12 @@ class Review(models.Model):
 
     class Meta:
         unique_together = [('kind', 'ref')]
+
+
+class SigninReview(models.Model):
+    """Compliance's decision on one flagged sign-in (an AuthEvent): confirmed fine, or escalated into an incident."""
+
+    event = models.OneToOneField('signin.AuthEvent', on_delete=models.CASCADE, related_name='review')
+    result = models.CharField(max_length=40)
+    by = models.ForeignKey(Profile, null=True, on_delete=models.SET_NULL, related_name='+')
+    at = models.DateTimeField(default=timezone.now)
