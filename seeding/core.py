@@ -15,6 +15,7 @@ from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, 
 from cases import services as case_services
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
 from securedata.models import ProtectedDetails
+from messaging.models import Article, MessageTemplate
 from tickets.models import Ticket, TicketMessage
 from work.models import Notification, Task
 
@@ -51,6 +52,9 @@ def has_demo_data():
 def wipe():
     """Remove only the demo rows. Cases, leads and demo staff."""
     Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).delete()
+    # Templates and articles made by demo staff (their rows would otherwise be left behind without an author).
+    MessageTemplate.objects.filter(created_by__email__iendswith='@' + DEMO_DOMAIN).delete()
+    Article.objects.filter(created_by__email__iendswith='@' + DEMO_DOMAIN).delete()
     leads = Lead.objects.filter(email_key__endswith='@' + DEMO_DOMAIN).delete()[0]
     people = Profile.objects.filter(email__iendswith='@' + DEMO_DOMAIN).delete()[0]
     return {'rows removed (leads and what hangs off them)': leads, 'rows removed (demo staff and what hangs off them)': people}
@@ -220,6 +224,34 @@ def seed(lead_count=120):
         if reply:
             TicketMessage.objects.create(ticket=ticket, kind=TicketMessage.Kind.AGENT, by=owner, text=reply, at=opened + timedelta(minutes=30))
 
+    # Message templates and Knowledge-base articles (made-up text), written by the demo Support person.
+    templates = [  # name, channel, category, teams, subject, body, status, approval, uses
+        ('First contact', 'whatsapp', 'Introduction', ['caller', 'support'], '', 'Hi {{first_name}}, this is {{sender_name}} from {{company}}. We file US tax returns for H1B, green card and NRI clients, including FBAR and India income. Is now a good time for a quick call?', 'active', 'approved', 42),
+        ('Missed call follow-up', 'sms', 'Follow-up', ['caller'], '', 'Hi {{first_name}}, {{sender_name}} from {{company}} tried calling about your {{tax_year}} US tax return. Reply with a good time to call back.', 'active', None, 18),
+        ('Upload your documents', 'email', 'Documents', ['caller', 'support', 'process'], 'Upload your tax documents', 'Hi {{first_name}},\n\nThanks for choosing {{company}} for your {{tax_year}} US tax return. Please upload your documents using your secure link:\n{{doc_link}}\n\nIt takes about 5 minutes. Your agent {{agent_name}} is here if you have questions.\n\nTeam {{company}}', 'active', None, 35),
+        ('Document link (WhatsApp)', 'whatsapp', 'Documents', ['caller', 'support'], '', 'Hi {{first_name}}, here is your secure link to upload your tax documents: {{doc_link}} · Please avoid sending your SSN on WhatsApp.', 'active', 'approved', 27),
+        ('Documents need correction', 'email', 'Documents', ['process', 'caller'], 'Some documents need to be uploaded again', 'Hi {{first_name}},\n\nWe reviewed your documents and a few need to be uploaded again. Please use the same link:\n{{doc_link}}\n\nThank you,\n{{sender_name}}, {{company}}', 'active', None, 9),
+        ('Invoice ready', 'email', 'Invoice & payment', ['billing'], 'Your Taxpolis invoice is ready', 'Hi {{first_name}},\n\nYour invoice for the {{tax_year}} tax return is ready. Amount due: {{invoice_amount}}.\nYou can pay securely from your client portal.\n\n{{sender_name}}, Billing · {{company}}', 'active', None, 21),
+        ('Payment reminder', 'whatsapp', 'Invoice & payment', ['billing'], '', 'Hi {{first_name}}, a reminder that your invoice of {{invoice_amount}} is pending. Pay from your client portal so the CPA can start your return.', 'active', 'pending', 6),
+        ('Sign your return', 'sms', 'E-signature', ['support'], '', 'Hi {{first_name}}, your {{tax_year}} return is ready to sign. Check your email from {{company}} and sign Form 8879 today.', 'active', None, 11),
+        ('Holiday hours', 'email', 'Support', ['support'], 'Holiday hours', 'Hi {{first_name}},\n\nOur office is closed for the holiday. We reply to all messages the next working day.\n\n{{company}} Support', 'draft', None, 0),
+    ]
+    for name, channel, category, teams, subject, body, status, approval, uses in templates:
+        MessageTemplate.objects.create(name=name, channel=channel, category=category, teams=teams, subject=subject, body=body,
+                                       status=status, approval=approval, uses=uses, created_by=support)
+    articles = [  # title, answer, also in Hindi, times used
+        ('Where is my refund?', 'Federal refunds usually arrive 2–3 weeks after the IRS accepts your return. Check status on the IRS "Where’s My Refund?" page with your SSN, filing status and exact refund amount.', True, 41),
+        ('How to e-sign Form 8879', 'Open the email from Taxpolis titled "Sign your return", press Review and sign, check the details, and type your full name. It takes about two minutes.', True, 33),
+        ('What is FBAR?', 'If your total foreign account balance went over $10,000 at any time in the year, you must file FinCEN 114 (FBAR). This includes NRE and NRO accounts in India.', True, 27),
+        ('Documents needed for H1B filing', 'W-2, passport and visa (I-797), prior-year return, 1099-INT/DIV if any, and India bank balances if you hold accounts there.', False, 24),
+        ('Payment options from India', 'You can pay by bank transfer, Wise, Razorpay or Zelle. Share the transfer reference with your agent so Billing can confirm it quickly.', True, 19),
+        ('What is FATCA 8938?', 'Form 8938 reports specified foreign financial assets above set limits. We check this for every client with foreign accounts.', False, 11),
+        ('How long does filing take?', 'Once documents are approved and the invoice is paid, most returns are filed within 3 working days.', True, 16),
+        ('Amending a return', 'If you need to correct a filed return, we prepare Form 1040-X. Send the original return and any IRS letter, and a CPA will quote the amendment.', False, 7),
+    ]
+    for title, body, hindi, uses in articles:
+        Article.objects.create(title=title, body=body, hindi=hindi, uses=uses, created_by=support)
+
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0
     for person in [p for p in real if p.role in (Role.OWNER, Role.CALLER)]:
@@ -228,4 +260,4 @@ def seed(lead_count=120):
             Notification.objects.create(recipient=person, text=f'New lead assigned: {lead.name} (sample data)', lead=lead)
             notified += 1
     return {'staff': len(staff), 'leads': len(created), 'made-up protected details': protected, 'tasks': Task.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(),
-            'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}
+            'templates': len(templates), 'articles': len(articles), 'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}

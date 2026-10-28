@@ -1,0 +1,63 @@
+from django.db import models
+from django.utils import timezone
+
+from accounts.models import Profile
+
+CHANNELS = {'email': 'Email', 'whatsapp': 'WhatsApp', 'sms': 'SMS'}
+CATEGORIES = ['Introduction', 'Follow-up', 'Documents', 'Invoice & payment', 'E-signature', 'Reminder', 'Support']
+# Teams a template can be made for (their Profile roles), as on the prototype's Templates screen.
+TEAMS = {'caller': 'Agents', 'support': 'Support', 'process': 'Process', 'billing': 'Billing'}
+# {{name}} values a message can use; filled in when it is sent.
+PLACEHOLDERS = ['first_name', 'full_name', 'agent_name', 'sender_name', 'doc_link', 'invoice_amount', 'tax_year', 'company']
+
+
+class MessageTemplate(models.Model):
+    """A reusable email, WhatsApp or SMS message, and which teams may use it."""
+
+    class Status(models.TextChoices):
+        ACTIVE = 'active', 'Active'
+        DRAFT = 'draft', 'Draft'
+
+    class Approval(models.TextChoices):
+        PENDING = 'pending', 'Awaiting WhatsApp approval'
+        APPROVED = 'approved', 'Approved'
+
+    name = models.CharField(max_length=120)
+    channel = models.CharField(max_length=10, choices=list(CHANNELS.items()))
+    category = models.CharField(max_length=30)
+    teams = models.JSONField(default=list)
+    subject = models.CharField(max_length=200, blank=True)
+    body = models.TextField()
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE, db_index=True)
+    # WhatsApp only: Meta must approve a template before it can be sent.
+    approval = models.CharField(max_length=10, choices=Approval.choices, null=True, blank=True)
+    uses = models.PositiveIntegerField(default=0)
+    created_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-updated_at', '-id']
+
+    @property
+    def code(self):
+        return f'TPL-{self.pk}'
+
+    def __str__(self):
+        return self.name
+
+
+class Article(models.Model):
+    """A Knowledge-base answer that Support can read, search and paste into a reply."""
+
+    title = models.CharField(max_length=200)
+    body = models.TextField()
+    hindi = models.BooleanField(default=False)  # also available in Hindi
+    uses = models.PositiveIntegerField(default=0)
+    created_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-uses', 'title']
+
+    def __str__(self):
+        return self.title

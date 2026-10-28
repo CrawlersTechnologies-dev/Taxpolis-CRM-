@@ -84,8 +84,8 @@ CATALOG = [
         ('comm.sms', 'SMS', '', None, True),
     ]),
     ('Templates', '', [
-        ('tpl.use', 'Use templates', '', None, False),
-        ('tpl.manage', 'Create, edit and delete templates', '', None, False),
+        ('tpl.use', 'Use templates', '', None, True),
+        ('tpl.manage', 'Create, edit and delete templates', '', None, True),
     ]),
     ('Document links', '', [
         ('dl.view', 'View all document links', '', None, False),
