@@ -14,6 +14,9 @@ from accounts.models import Profile, Role
 from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
 from cases import services as case_services
 from compliance.models import Incident, Warning
+from hr.models import Attendance, Employee
+from datetime import datetime, time as dtime
+from zoneinfo import ZoneInfo
 from chat.models import Channel, Member, Message
 from esign.models import SignatureContact, SignatureRequest
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
@@ -392,6 +395,32 @@ def seed(lead_count=120):
                                          ('Data breach (suspected)', 'SSN sent over WhatsApp. Message deleted, agent warned.', 'Resolved', 12)]:
             i = Incident.objects.create(category=cat, notes=notes, status=status, owner=cmp_p, opened_by=cmp_p)
             Incident.objects.filter(pk=i.pk).update(created_at=ago(days=days))
+
+    # HR: an employee record for every sample staff member, a month of attendance and today's live board.
+    designation = {Role.CALLER: 'Calling agent', Role.PROCESS: 'Document process executive', Role.BILLING: 'Billing executive',
+                   Role.SUPPORT: 'Client support executive', Role.CPA: 'Tax preparer (CPA)', Role.COMPLIANCE: 'Compliance officer', Role.HR: 'HR executive'}
+    gross = {Role.CALLER: 28000, Role.PROCESS: 34000, Role.BILLING: 36000, Role.SUPPORT: 33000, Role.CPA: 74000, Role.COMPLIANCE: 48000, Role.HR: 40000}
+    ist = ZoneInfo('Asia/Kolkata')
+    today_ist = now.astimezone(ist).date()
+    for i, person in enumerate(p for p in staff if p.role in designation):
+        night = person.role in (Role.CALLER, Role.PROCESS, Role.SUPPORT, Role.CPA)
+        start = dtime(18, 30) if night else dtime(9, 30)
+        emp = Employee.objects.create(profile=person, designation=designation[person.role], status='Probation' if i == 3 else 'Active',
+                                      join_date=today_ist - timedelta(days=60 + i * 45), gross=str(gross[person.role] + i * 500),
+                                      bank_name=['HDFC', 'SBI', 'ICICI', 'Axis', 'Kotak'][i % 5], bank_last4=str(4821 + i * 137)[-4:], shift_start=start)
+        for back in range(1, 29):
+            day = today_ist - timedelta(days=back)
+            if day.weekday() == 6 or (back + i) % 11 == 0:
+                continue
+            late = 20 if (back + i) % 7 == 0 else 0
+            clock_in = datetime.combine(day, start, tzinfo=ist) + timedelta(minutes=late + (i * 3) % 8)
+            brk = 52 + (i * 5 + back * 3) % 14 + (45 if back < 8 and i % 4 == 0 else 0)
+            Attendance.objects.create(profile=person, date=day, clock_in=clock_in, clock_out=clock_in + timedelta(minutes=540), late_minutes=late, break_minutes=brk)
+        if i % 5 != 4:  # most people are clocked in right now; the rest show as not in yet
+            opened = now - timedelta(minutes=95 + i * 7)
+            row = Attendance.objects.create(profile=person, date=today_ist, clock_in=opened, late_minutes=25 if i % 5 == 3 else 0)
+            if i % 5 == 2:
+                Attendance.objects.filter(pk=row.pk).update(break_started=now - timedelta(minutes=9), break_kind='Tea', break_minutes=22)
 
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0

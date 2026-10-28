@@ -1,0 +1,126 @@
+from datetime import date, datetime, time, timedelta
+
+from django.db import connection
+from django.utils import timezone
+
+from accounts.models import Role
+from audit.models import AuditEntry
+from leads.test_api import LeadApiTestCase
+from work.models import Notification
+
+from . import calc
+from .models import Attendance, BreakPolicy, Employee
+
+
+class HrTestCase(LeadApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.hr_person = self.person(Role.HR, 'Hema R.')
+        self.emp = Employee.objects.create(profile=self.anita, designation='Calling agent', status='Active', join_date=date(2025, 1, 3), gross='30000')
+
+    def mgr(self, method, path, data=None, who=None):
+        return getattr(self.as_(who or self.hr_person), method)('/api/hr/' + path, data, format='json')
+
+
+class EmployeeTests(HrTestCase):
+    def test_gross_is_stored_encrypted(self):
+        with connection.cursor() as c:
+            c.execute('select gross from hr_employee where id = %s', [self.emp.pk])
+            stored = c.fetchone()[0]
+        self.assertNotIn('30000', stored)
+        self.assertEqual(Employee.objects.get(pk=self.emp.pk).gross_amount, 30000)
+
+    def test_list_setup_and_edit(self):
+        d = self.mgr('get', 'employees').json()
+        self.assertEqual([e['name'] for e in d['employees']], ['Anita K.'])
+        self.assertIn('Dev S.', [p['name'] for p in d['not_set_up']])
+        r = self.mgr('post', 'employees', {'profile_id': self.dev.pk, 'designation': 'Calling agent', 'join_date': '2026-02-01', 'gross': 28000, 'shift_start': '18:30'})
+        self.assertEqual(r.status_code, 201, r.content)
+        eid = r.json()['id']
+        self.assertEqual(self.mgr('post', 'employees', {'profile_id': self.dev.pk, 'designation': 'Calling agent', 'join_date': '2026-02-01', 'gross': 1}).status_code, 400)
+        r = self.mgr('patch', f'employees/{eid}', {'gross': 31000, 'status': 'Active'})
+        self.assertEqual(r.json()['gross'], 31000)
+        self.assertEqual(AuditEntry.objects.filter(action='hr.employee.edit').count(), 1)
+        self.assertNotIn('31000', AuditEntry.objects.get(action='hr.employee.edit').record)
+
+    def test_salary_view_is_audited_and_others_refused(self):
+        self.mgr('get', f'employees/{self.emp.emp_id}')
+        self.assertTrue(AuditEntry.objects.filter(action='hr.salary.view').exists())
+        for who in (self.anita, self.support, self.compliance):
+            self.assertEqual(self.mgr('get', 'employees', who=who).status_code, 403)
+            self.assertEqual(self.mgr('get', f'employees/{self.emp.emp_id}', who=who).status_code, 403)
+            self.assertEqual(self.mgr('get', 'live', who=who).status_code, 403)
+
+
+class AttendanceTests(HrTestCase):
+    def test_clock_in_break_clock_out(self):
+        r = self.mgr('post', 'me/clock-in', who=self.anita)
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.json()['status'], 'online')
+        self.assertEqual(self.mgr('post', 'me/clock-in', who=self.anita).status_code, 400)
+        self.assertEqual(self.mgr('post', 'me/break/start', {'kind': 'Nap'}, who=self.anita).status_code, 400)
+        self.assertEqual(self.mgr('post', 'me/break/start', {'kind': 'Lunch'}, who=self.anita).json()['status'], 'break')
+        Attendance.objects.update(break_started=timezone.now() - timedelta(minutes=25))
+        s = self.mgr('post', 'me/break/end', who=self.anita).json()
+        self.assertEqual((s['status'], s['break_minutes']), ('online', 25))
+        s = self.mgr('post', 'me/clock-out', who=self.anita).json()
+        self.assertEqual(s['status'], 'off')
+        self.assertEqual(self.mgr('post', 'me/clock-in', who=self.anita).status_code, 400)  # one shift per day
+
+    def test_needs_an_employee_record(self):
+        self.assertEqual(self.mgr('post', 'me/clock-in', who=self.dev).status_code, 400)
+
+    def test_late_is_counted_from_the_shift_start_with_grace(self):
+        self.emp.shift_start = time(9, 30)
+        self.emp.save()
+        ist = calc.IST
+        now = datetime.combine(date(2026, 3, 4), time(9, 55), tzinfo=ist)
+        day, late = calc.shift_day_and_late(self.emp, now)
+        self.assertEqual((day, late), (date(2026, 3, 4), 15))
+        self.assertEqual(calc.shift_day_and_late(self.emp, datetime.combine(date(2026, 3, 4), time(9, 38), tzinfo=ist))[1], 0)
+        self.emp.shift_start = time(18, 30)  # a night shift that goes past midnight stays on the day it started
+        past_midnight = datetime.combine(date(2026, 3, 5), time(0, 20), tzinfo=ist)
+        self.assertEqual(calc.shift_day_and_late(self.emp, past_midnight)[0], date(2026, 3, 4))
+
+    def test_forgotten_clock_out_is_closed_next_day(self):
+        old = timezone.now() - timedelta(hours=30)
+        Attendance.objects.create(profile=self.anita, date=calc.ist(old).date(), clock_in=old)
+        self.assertEqual(self.mgr('post', 'me/clock-in', who=self.anita).status_code, 201)
+        self.assertTrue(Attendance.objects.get(date=calc.ist(old).date()).auto_closed)
+
+
+class BreakTests(HrTestCase):
+    def day(self, offset, minutes):
+        d = datetime.combine(calc.ist(timezone.now()).date().replace(day=offset + 1), time(9, 0), tzinfo=calc.IST)  # always inside this month
+        Attendance.objects.create(profile=self.anita, date=d.date(), clock_in=d, clock_out=d + timedelta(hours=9), break_minutes=minutes)
+
+    def test_extra_minutes_allowance_and_loss_of_pay(self):
+        BreakPolicy.objects.update_or_create(pk=1, defaults={'daily': 60, 'extra': 30, 'mode': 'lop', 'block': 30})
+        for i, m in enumerate((90, 100, 50)):
+            self.day(i, m)
+        month = calc.month_key(calc.ist(timezone.now()))
+        b = calc.break_month(Employee.objects.get(pk=self.emp.pk), month=month)
+        self.assertEqual((b['over'], b['allow'], b['beyond']), (70, 30, 40))
+        self.assertEqual((b['lop'], b['penalty']), (1.0, 1000))
+
+    def test_policy_and_allowance_changes_are_audited(self):
+        r = self.mgr('put', 'breaks', {'daily': 45, 'extra': 90, 'mode': 'deduct', 'block': 60})
+        self.assertEqual(r.json()['extra'], 90)
+        self.assertEqual(self.mgr('put', 'breaks', {'daily': 45, 'extra': 90, 'mode': 'x', 'block': 60}).status_code, 400)
+        self.assertEqual(self.mgr('put', f'employees/{self.emp.emp_id}/break-allowance', {'minutes': 200}).status_code, 204)
+        self.assertEqual(Employee.objects.get(pk=self.emp.pk).break_extra, 200)
+        self.mgr('put', f'employees/{self.emp.emp_id}/break-allowance', {'minutes': 90})  # equal to the default removes the custom value
+        self.assertIsNone(Employee.objects.get(pk=self.emp.pk).break_extra)
+        self.assertEqual(AuditEntry.objects.filter(action__startswith='hr.breaks').count(), 3)
+
+    def test_notify_puts_a_notification_on_their_bell(self):
+        self.mgr('post', f'employees/{self.emp.emp_id}/break-notify')
+        self.assertTrue(Notification.objects.filter(recipient=self.anita, text__startswith='Break reminder').exists())
+
+
+class LiveBoardTests(HrTestCase):
+    def test_counts_by_status(self):
+        self.mgr('post', 'me/clock-in', who=self.anita)
+        d = self.mgr('get', 'live').json()
+        self.assertEqual(d['rows'][0]['status'], 'online')
+        self.assertEqual(d['counts']['online'], 1)
