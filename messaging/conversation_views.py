@@ -1,0 +1,109 @@
+from django.db.models import Count, Max, Q
+from django.http import Http404
+from rest_framework import serializers, status as http
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.roleperms import has
+from audit import core as audit
+from leads.models import Lead
+from leads.permissions import can, visible_leads
+
+from . import conversations, services
+from .models import CHANNELS, ClientMessage, MessageTemplate
+from .views import template_json
+
+
+def message_json(m):
+    return {'id': m.pk, 'channel': m.channel, 'direction': m.direction, 'subject': m.subject, 'body': m.body,
+            'by': m.by.full_name if m.by else None, 'template': m.template_name, 'delivery': m.delivery, 'error': m.error,
+            'seen': m.seen, 'at': m.at}
+
+
+def get_lead(request, lead_id):
+    """The lead, if this person may open its conversation; otherwise not found (we don't say whether it exists)."""
+    if not has(request.user, 'mod.comms'):
+        raise PermissionDenied('Your role can’t open Conversations.')
+    lead = Lead.objects.select_related('owner').filter(lead_id=lead_id.upper()).first()
+    if not lead or not conversations.can_read(request.user, lead):
+        raise Http404
+    return lead
+
+
+class SendSerializer(serializers.Serializer):
+    channel = serializers.CharField(max_length=10)
+    subject = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    body = serializers.CharField(allow_blank=True, max_length=4000)
+    template_id = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=20)
+
+
+class ConversationListView(APIView):
+    """Clients this person may see who have messages, newest first."""
+
+    def get(self, request):
+        if not has(request.user, 'mod.comms'):
+            raise PermissionDenied('Your role can’t open Conversations.')
+        leads = visible_leads(request.user, Lead.objects.all()).filter(messages__isnull=False)
+        q = request.query_params.get('q', '').strip()
+        if q:
+            leads = leads.filter(Q(name__icontains=q) | Q(lead_id__icontains=q))
+        channel = request.query_params.get('channel', '')
+        if channel in CHANNELS:
+            leads = leads.filter(messages__channel=channel)
+        leads = leads.annotate(last_at=Max('messages__at'), unseen=Count('messages', filter=Q(messages__direction='in', messages__seen=False), distinct=True)) \
+            .order_by('-last_at')[:200]
+        rows = list(leads)
+        last = {}
+        for m in ClientMessage.objects.filter(lead__in=rows).order_by('-at', '-id'):
+            last.setdefault(m.lead_id, m)
+        return Response({'conversations': [{
+            'lead_id': l.lead_id, 'name': l.name, 'unseen': l.unseen,
+            'last': {'channel': last[l.pk].channel, 'direction': last[l.pk].direction, 'preview': (last[l.pk].subject or last[l.pk].body)[:80], 'at': last[l.pk].at},
+        } for l in rows], 'can_send': any(conversations.allowed_channels(request.user))})
+
+
+class ConversationView(APIView):
+    def get(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        user = request.user
+        status = services.channel_status()
+        try:
+            case = {'case_id': lead.case.case_id, 'status': lead.case.status}
+        except Exception:
+            case = None
+        sendable = can(user, 'message', lead)
+        channels = {c: {'reason': conversations.channel_block(user, lead, c, status)} for c in CHANNELS}
+        templates = [template_json(t, status) for t in services.visible_templates(user, MessageTemplate.objects.all())
+                     if t.status == 'active' and (t.channel != 'whatsapp' or t.approval == 'approved')]
+        audit.record(request, 'conversation.view', 'Viewed a client conversation', f'{lead.lead_id} · {lead.name}')
+        return Response({
+            'lead': {'lead_id': lead.lead_id, 'name': lead.name, 'status': lead.status, 'agent': lead.owner.full_name if lead.owner else None,
+                     'phone': lead.phone, 'email': lead.email,
+                     'consent': {'call': lead.consent_call, 'whatsapp': lead.consent_whatsapp, 'sms': lead.consent_sms}},
+            'case': case, 'messages': [message_json(m) for m in lead.messages.select_related('by')],
+            'can_send': sendable and any(not v['reason'] for v in channels.values()),
+            'read_only_reason': '' if sendable else ('This client asked not to be contacted.' if lead.status == 'dnc' else 'Read-only view.'),
+            'channels': channels, 'templates': templates if sendable else [],
+            'variables': conversations.variables_for(user, lead),
+        })
+
+
+class ConversationSendView(APIView):
+    def post(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        s = SendSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        m = conversations.send(request, request.user, lead, d['channel'], d.get('subject'), d['body'], d.get('template_id'))
+        return Response(message_json(m), status=http.HTTP_201_CREATED)
+
+
+class ConversationReadView(APIView):
+    """Mark the client's received messages as seen."""
+
+    def post(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        if request.user.role != 'compliance':  # reading as Compliance doesn't clear the team's unread count
+            lead.messages.filter(direction='in', seen=False).update(seen=True)
+        return Response(status=http.HTTP_204_NO_CONTENT)

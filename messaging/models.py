@@ -61,3 +61,32 @@ class Article(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class ClientMessage(models.Model):
+    """One email, WhatsApp or SMS between Taxpolis and a client, kept on the client's timeline."""
+
+    class Direction(models.TextChoices):
+        OUT = 'out', 'Sent'
+        IN = 'in', 'Received'
+
+    class Delivery(models.TextChoices):
+        SENT = 'sent', 'Sent'
+        FAILED = 'failed', 'Not delivered'
+        RECEIVED = 'received', 'Received'
+
+    lead = models.ForeignKey('leads.Lead', on_delete=models.CASCADE, related_name='messages')
+    channel = models.CharField(max_length=10, choices=list(CHANNELS.items()))
+    direction = models.CharField(max_length=3, choices=Direction.choices)
+    subject = models.CharField(max_length=200, blank=True)
+    body = models.TextField()
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    template_name = models.CharField(max_length=120, blank=True)
+    delivery = models.CharField(max_length=10, choices=Delivery.choices, default=Delivery.SENT)
+    error = models.CharField(max_length=300, blank=True)
+    seen = models.BooleanField(default=True)  # received messages start unseen until staff open the conversation
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ['at', 'id']
+        indexes = [models.Index(fields=['lead', 'at'])]

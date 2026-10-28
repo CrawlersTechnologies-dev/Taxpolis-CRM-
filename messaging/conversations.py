@@ -1,0 +1,129 @@
+"""Client conversations: who may read a client's messages, and the rules for sending one.
+
+Rules, all checked here on the server (the screen only shows what is allowed):
+- the sender's role must be allowed to message clients, on that channel (Roles & permissions screen);
+- never to a lead who asked not to be contacted, and never without that channel's consent;
+- the channel must really be connected (today only email is);
+- no SSNs or account numbers, and no unfilled {{placeholders}};
+- every send is audit-logged, without the message text.
+"""
+import re
+
+from django.conf import settings
+from django.core.mail import EmailMessage
+from rest_framework.exceptions import PermissionDenied, ValidationError
+
+from accounts.models import Role
+from accounts.roleperms import has
+from audit import core as audit
+from leads.permissions import can, channels_of, visible_leads
+from securedata.scan import sensitive_kind
+
+from . import services
+from .models import CHANNELS, ClientMessage, MessageTemplate
+
+_TOKEN = re.compile(r'\{\{\s*(\w+)\s*\}\}')
+
+
+def can_read(profile, lead):
+    """Open a client's conversation: the Communication module, for a lead this person may see."""
+    return has(profile, 'mod.comms') and visible_leads(profile, type(lead).objects.filter(pk=lead.pk)).exists()
+
+
+def allowed_channels(profile):
+    """Channel keys this role may use with clients."""
+    if profile.role == Role.OWNER:
+        return list(CHANNELS)
+    allowed = {name.lower() for name in channels_of(profile)}
+    return [key for key in CHANNELS if key in allowed]
+
+
+def channel_block(profile, lead, channel, status=None):
+    """Why this channel can't be used for this client right now, or '' if it can."""
+    status = status or services.channel_status()
+    if channel not in allowed_channels(profile):
+        return 'Your role can’t use this channel'
+    if not status[channel]['connected']:
+        return 'Not connected'
+    if channel == 'email' and not lead.email:
+        return 'No email address'
+    if channel == 'whatsapp' and not lead.consent_whatsapp:
+        return 'No WhatsApp consent'
+    if channel == 'sms' and not lead.consent_sms:
+        return 'No SMS consent'
+    return ''
+
+
+def variables_for(profile, lead):
+    """Values for {{placeholders}} we can fill. Document links and invoice amounts arrive with their own screens."""
+    try:
+        year = lead.case.tax_year
+    except Exception:
+        year = 2025
+    return {
+        'first_name': (lead.name.split() or [''])[0], 'full_name': lead.name, 'agent_name': lead.owner.full_name if lead.owner else '',
+        'sender_name': profile.full_name, 'tax_year': str(year), 'company': 'Taxpolis',
+    }
+
+
+def deliver_email(lead, subject, body):
+    """Send one email through the configured mail account. Raises if it can't be delivered."""
+    EmailMessage(subject=subject, body=body, from_email=settings.DEFAULT_FROM_EMAIL, to=[lead.email]).send(fail_silently=False)
+
+
+def about(lead, channel):
+    return f'{lead.lead_id} · {lead.name} · {CHANNELS[channel]}'
+
+
+def send(request, by, lead, channel, subject, body, template_id=None):
+    if not can(by, 'message', lead):
+        raise PermissionDenied('You can’t message this client.')
+    if channel not in CHANNELS:
+        raise ValidationError('Choose a channel.')
+    reason = channel_block(by, lead, channel)
+    if reason:
+        raise ValidationError(f'{CHANNELS[channel]} isn’t available for this client: {reason.lower()}.')
+    subject, body = (subject or '').strip(), (body or '').strip()
+    if not body:
+        raise ValidationError('Write a message or pick a template.')
+    if channel == 'email' and not subject:
+        raise ValidationError('Add a subject.')
+    if channel != 'email':
+        subject = ''
+    left = sorted({m for m in _TOKEN.findall(subject + ' ' + body)})
+    if left:
+        raise ValidationError('Fill in the placeholders before sending: ' + ', '.join('{{' + m + '}}' for m in left))
+    kind = sensitive_kind(subject + ' ' + body)
+    if kind:
+        raise ValidationError(f'The message seems to contain a {kind}. Remove it: never send SSNs or account numbers.')
+
+    template = None
+    if template_id:
+        code = str(template_id).upper().removeprefix('TPL-')
+        template = next((t for t in services.visible_templates(by, MessageTemplate.objects.filter(pk=code if code.isdigit() else 0))), None)
+        if not template or template.channel != channel or template.status != 'active' \
+                or (channel == 'whatsapp' and template.approval != 'approved'):
+            raise ValidationError('That template can’t be used here.')
+
+    message = ClientMessage(lead=lead, channel=channel, direction='out', subject=subject, body=body, by=by,
+                            template_name=template.name if template else '')
+    try:
+        if channel == 'email':
+            deliver_email(lead, subject, body)
+    except Exception as error:  # the mail server refused or couldn't be reached
+        message.delivery, message.error = ClientMessage.Delivery.FAILED, str(error)[:300]
+    message.save()
+    if message.delivery == ClientMessage.Delivery.FAILED:
+        audit.record(request, 'message.send', 'Message not delivered', about(lead, channel), result='alert')
+        raise ValidationError('The email could not be delivered. It is saved on the timeline as not delivered.')
+    if template:
+        MessageTemplate.objects.filter(pk=template.pk).update(uses=template.uses + 1)
+    audit.record(request, 'message.send', 'Sent a message to a client', about(lead, channel))
+    return message
+
+
+def record_inbound(lead, channel, body, subject='', at=None):
+    """A message from the client (called by the WhatsApp and SMS connections when they exist)."""
+    extra = {'at': at} if at else {}
+    return ClientMessage.objects.create(lead=lead, channel=channel, direction='in', subject=subject, body=body,
+                                        delivery=ClientMessage.Delivery.RECEIVED, seen=False, **extra)

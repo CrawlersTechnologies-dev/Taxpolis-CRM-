@@ -15,7 +15,7 @@ from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, 
 from cases import services as case_services
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
 from securedata.models import ProtectedDetails
-from messaging.models import Article, MessageTemplate
+from messaging.models import Article, ClientMessage, MessageTemplate
 from tickets.models import Ticket, TicketMessage
 from work.models import Notification, Task
 
@@ -252,6 +252,33 @@ def seed(lead_count=120):
     for title, body, hindi, uses in articles:
         Article.objects.create(title=title, body=body, hindi=hindi, uses=uses, created_by=support)
 
+    # Sample conversations on the first twelve demo leads (made-up text; a few break the rules, for Compliance to find later).
+    def talk(lead, channel, direction, body, minutes_ago, subject='', template='', seen=True):
+        ClientMessage.objects.create(
+            lead=lead, channel=channel, direction=direction, subject=subject, body=body, template_name=template, seen=seen,
+            by=lead.owner if direction == 'out' else None, at=now - timedelta(minutes=minutes_ago),
+            delivery='sent' if direction == 'out' else 'received')
+    for i, lead in enumerate(created[:12]):
+        first = lead.name.split()[0]
+        agent_name = lead.owner.full_name if lead.owner else 'Taxpolis'
+        day = 3 * 24 * 60 - i * 30
+        talk(lead, 'whatsapp', 'out', f'Hi {first}, this is {agent_name} from Taxpolis. We file US tax returns for NRIs. Is now a good time for a quick call?', day, template='First contact')
+        talk(lead, 'whatsapp', 'in', 'Yes, call me after 6 PM please.' if i % 2 else 'Can you send details on the pricing?', day - 50)
+        if i % 3 == 0:
+            talk(lead, 'email', 'out', f'Hi {first},\n\nThanks for choosing Taxpolis. Please upload your documents using your secure link.\n\nTeam Taxpolis', 2 * 24 * 60, subject='Upload your tax documents', template='Upload your documents')
+        if i % 4 == 1:
+            talk(lead, 'sms', 'out', f'Hi {first}, we tried calling about your 2025 US tax return. Reply with a good time to call back.', 20 * 60, template='Missed call follow-up')
+        if i % 5 == 0:
+            talk(lead, 'whatsapp', 'in', 'Thanks, I will upload tonight.', 90, seen=False)
+    for idx, channel, body, minutes_ago, subject in [
+        (3, 'whatsapp', 'Don’t worry, we guarantee a bigger refund than anyone else. Send me your SSN here and I will start today.', 5 * 60, ''),
+        (6, 'sms', 'Last chance, act now! Pay me directly on PayPal and I will waive the fee.', 30 * 60, ''),
+        (9, 'email', 'We offer free filing for first-time clients, no fee at all.', 2 * 24 * 60, 'Your offer'),
+        (1, 'whatsapp', 'Why are you so useless at sending documents? Do it today.', 50, ''),
+    ]:
+        if idx < len(created):
+            talk(created[idx], channel, 'out', body, minutes_ago, subject=subject)
+
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0
     for person in [p for p in real if p.role in (Role.OWNER, Role.CALLER)]:
@@ -260,4 +287,4 @@ def seed(lead_count=120):
             Notification.objects.create(recipient=person, text=f'New lead assigned: {lead.name} (sample data)', lead=lead)
             notified += 1
     return {'staff': len(staff), 'leads': len(created), 'made-up protected details': protected, 'tasks': Task.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(),
-            'templates': len(templates), 'articles': len(articles), 'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}
+            'messages': ClientMessage.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'templates': len(templates), 'articles': len(articles), 'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}
