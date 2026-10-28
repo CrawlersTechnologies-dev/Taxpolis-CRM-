@@ -93,6 +93,7 @@ INSTALLED_APPS = [
     'cases',
     'tickets',
     'compliance',
+    'ownerdesk',
     'messaging',
     'esign',
     'chat',
