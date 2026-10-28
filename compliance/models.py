@@ -3,7 +3,7 @@ from django.utils import timezone
 
 from accounts.models import Profile
 
-CATEGORIES = ['Risky language', 'Untouched leads', 'Late response', 'Data handling', 'Attendance', 'Other']
+CATEGORIES = ['Risky language', 'Untouched leads', 'Missed call backs', 'No response to client', 'Late response', 'Data handling', 'Attendance', 'Other']
 
 
 class Warning(models.Model):
