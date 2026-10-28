@@ -15,6 +15,7 @@ from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, 
 from cases import services as case_services
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
 from securedata.models import ProtectedDetails
+from tickets.models import Ticket, TicketMessage
 from work.models import Notification, Task
 
 DEMO_DOMAIN = 'demo.taxpolis.test'
@@ -189,6 +190,36 @@ def seed(lead_count=120):
             bank_account=f'00012345{1000 + n}', bank_last4=str(1000 + n))
         protected += 1
 
+    # Support tickets across channels, priorities and sources, some answered and some closed (made-up).
+    support = next(p for p in staff if p.role == Role.SUPPORT)
+    billing = next(p for p in staff if p.role == Role.BILLING)
+    agent = next(p for p in staff if p.role == Role.CALLER)
+    cpa = next(p for p in staff if p.role == Role.CPA)
+    ticket_leads = [c.lead for c in Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).select_related('lead')[:10]]
+    specs = [  # subject, channel, category, priority, hours ago, first answer after (min), closed, raised by, owner, client's words, our reply
+        ('Where is my refund?', 'WhatsApp', 'Refund status', 'High', 6, 15, False, None, support, 'Hi, I filed 3 weeks ago. Any update on my federal refund?', None),
+        ('IRS notice CP2000 received', 'Email', 'IRS notice', 'Urgent', 2, None, False, None, support, 'I got a letter from the IRS about unreported income. What should I do?', None),
+        ('Cannot upload W-2', 'Portal', 'Document issue', 'Normal', 20, 45, False, None, support, 'The upload button keeps spinning for my W-2 PDF.', 'Please try a smaller file or send it on WhatsApp and we will attach it.'),
+        ('Invoice amount question', 'Call', 'Billing', 'Normal', 30, 60, False, billing, billing, 'Client asked why the FBAR fee is added to the invoice.', None),
+        ('Need copy of filed return', 'Email', 'Other', 'Normal', 70, 20, True, None, support, 'Please send me a copy of my filed 2025 return.', 'Done. The copy is in your portal under Documents.'),
+        ('State refund delay', 'WhatsApp', 'Refund status', 'Normal', 100, 20, True, None, support, 'My state refund has not arrived.', 'The state shows it as processed. Expect it within 5 working days.'),
+        ('Change bank account for refund', 'Portal', 'Billing', 'High', 5, None, False, agent, None, 'Client wants to change the refund account before filing.', None),
+        ('Update mailing address', 'Email', 'Other', 'Normal', 12, 90, False, None, support, 'I moved last month. Please update my address for the IRS.', None),
+        ('Form 8879 not received', 'Email', 'Document issue', 'High', 7, None, False, cpa, support, 'Client says the signature email never arrived.', None),
+        ('FBAR question', 'Call', 'Other', 'Normal', 150, 20, True, None, support, 'Do I need to report my NRE account?', 'Yes. We have added FBAR to your return.'),
+    ]
+    for lead, (subject, channel, category, priority, hours, answer, closed, by, owner, words, reply) in zip(ticket_leads, specs):
+        opened = now - timedelta(hours=hours)
+        source = {None: Ticket.Source.CLIENT, billing: Ticket.Source.BILLING, agent: Ticket.Source.AGENT, cpa: Ticket.Source.CPA}[by]
+        ticket = Ticket.objects.create(
+            lead=lead, subject=subject, channel=channel, category=category, priority=priority, owner=owner, source=source, raised_by=by,
+            created_at=opened, first_response_at=opened + timedelta(minutes=answer) if answer else None,
+            status=Ticket.Status.CLOSED if closed else Ticket.Status.OPEN, closed_at=now - timedelta(hours=hours - 1) if closed else None,
+            csat=5 if closed else None, csat_sent=closed)
+        TicketMessage.objects.create(ticket=ticket, kind=TicketMessage.Kind.CLIENT, text=words, at=opened)
+        if reply:
+            TicketMessage.objects.create(ticket=ticket, kind=TicketMessage.Kind.AGENT, by=owner, text=reply, at=opened + timedelta(minutes=30))
+
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0
     for person in [p for p in real if p.role in (Role.OWNER, Role.CALLER)]:
@@ -197,4 +228,4 @@ def seed(lead_count=120):
             Notification.objects.create(recipient=person, text=f'New lead assigned: {lead.name} (sample data)', lead=lead)
             notified += 1
     return {'staff': len(staff), 'leads': len(created), 'made-up protected details': protected, 'tasks': Task.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(),
-            'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}
+            'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}

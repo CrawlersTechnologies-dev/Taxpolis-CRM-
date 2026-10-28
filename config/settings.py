@@ -88,6 +88,7 @@ INSTALLED_APPS = [
     'audit',
     'securedata',
     'cases',
+    'tickets',
 ]
 
 MIDDLEWARE = [
