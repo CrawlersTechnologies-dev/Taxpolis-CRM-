@@ -120,3 +120,18 @@ class PunchRequest(models.Model):
 
     class Meta:
         ordering = ['-created_at', '-id']
+
+
+class Payslip(models.Model):
+    """A payslip that has been sent. The figures are frozen at that moment and stored encrypted."""
+
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='payslips')
+    month = models.CharField(max_length=7)  # 2026-09
+    data = EncryptedTextField()  # JSON of every figure on the slip
+    sent_at = models.DateTimeField(default=timezone.now)
+    sent_by = models.ForeignKey(Profile, null=True, on_delete=models.SET_NULL, related_name='+')
+    viewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-month']
+        constraints = [models.UniqueConstraint(fields=['employee', 'month'], name='one_payslip_per_month')]
