@@ -1,0 +1,92 @@
+from audit.models import AuditEntry
+from cases.models import Case, CaseDocument
+from leads.models import Lead
+from leads.test_api import LeadApiTestCase
+from messaging.models import ClientMessage
+from securedata.models import ProtectedDetails
+from tickets.models import Ticket, TicketMessage
+from accounts.models import Role
+
+
+class PortalDataTests(LeadApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.case = Case.objects.create(case_id='TX-9200', lead=self.lead_a, ref_code='abc', status='link_shared')
+        CaseDocument.objects.create(case=self.case, name='W-2', status='approved')
+        CaseDocument.objects.create(case=self.case, name='Passport', status='missing', remark='Photo is blurry')
+        # a different client with their own case
+        self.other_lead = Lead.objects.create(name='Other Person', phone='4155550199', email='other@x.com', source=self.mt)
+        self.other_case = Case.objects.create(case_id='TX-9201', lead=self.other_lead, ref_code='xyz')
+        self.imran = self.person(Role.CLIENT, 'Imran Das')
+        Lead.objects.filter(pk=self.lead_a.pk).update(email='imran@x.com', email_key='imran@x.com')
+        self.imran.email = 'imran@x.com'
+        self.imran.save()
+        self.api = self.as_(self.imran, aal='aal1')
+
+    def test_a_client_sees_only_their_own_case(self):
+        d = self.api.get('/api/portal/case').json()
+        self.assertEqual([c['id'] for c in d['cases']], ['TX-9200'])
+        c = d['cases'][0]
+        self.assertEqual((c['step'], c['docs_missing'], c['headline']), (0, 1, 'Upload your documents'))
+        self.assertEqual([x['label'] for x in c['docs']], ['Approved', 'Re-send needed'])
+        self.assertNotIn('file', c['docs'][0])
+        self.assertNotIn('TX-9201', str(d))
+
+    def test_emails_from_taxpolis_are_the_clients_own_sent_emails_only(self):
+        ClientMessage.objects.create(lead=self.lead_a, channel='email', direction='out', subject='Your link', body='Hello', delivery='sent', by=self.anita)
+        ClientMessage.objects.create(lead=self.lead_a, channel='whatsapp', direction='out', body='wa text', delivery='sent', by=self.anita)
+        ClientMessage.objects.create(lead=self.lead_a, channel='email', direction='in', subject='From client', body='x')
+        ClientMessage.objects.create(lead=self.other_lead, channel='email', direction='out', subject='Not yours', body='x', delivery='sent', by=self.anita)
+        emails = self.api.get('/api/portal/case').json()['emails']
+        self.assertEqual([e['subject'] for e in emails], ['Your link'])
+
+    def test_details_show_only_last_four_digits(self):
+        ProtectedDetails.objects.create(lead=self.lead_a, ssn='123456789', ssn_last4='6789', bank_name='Chase', bank_account='000111222333', bank_last4='2333')
+        d = self.api.get('/api/portal/details').json()['people'][0]
+        self.assertEqual((d['ssn_last4'], d['bank_last4'], d['bank_name']), ('6789', '2333', 'Chase'))
+        self.assertNotIn('123456789', str(d))
+        self.assertNotIn('000111222333', str(d))
+
+    def test_raise_a_ticket_reply_and_see_staff_answers_but_not_internal_lines(self):
+        r = self.api.post('/api/portal/tickets', {'category': 'Refund status', 'message': 'Where is my refund? It has been a month.'}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        tid = r.json()['id']
+        t = Ticket.objects.get(ticket_id=tid)
+        self.assertEqual((t.source, t.channel, t.lead_id, t.owner_id), ('client', 'Portal', self.lead_a.pk, None))
+        TicketMessage.objects.create(ticket=t, kind='agent', by=self.support, text='Looking into it now.')
+        TicketMessage.objects.create(ticket=t, kind='sys', text='Converted to a task for the CPA team')
+        d = self.api.get('/api/portal/tickets').json()['tickets'][0]
+        self.assertEqual([m['from'] for m in d['messages']], ['you', 'taxpolis'])
+        self.assertEqual(d['status'], 'replied')
+        self.assertEqual(self.api.post(f'/api/portal/tickets/{tid}/reply', {'text': 'Thank you, please keep me posted.'}, format='json').status_code, 200)
+        t.status = 'closed'
+        t.save()
+        self.assertEqual(self.api.post(f'/api/portal/tickets/{tid}/reply', {'text': 'One more question please.'}, format='json').status_code, 400)
+        self.assertTrue(AuditEntry.objects.filter(action='portal.ticket').exists())
+
+    def test_ticket_input_is_checked(self):
+        post = lambda **d: self.api.post('/api/portal/tickets', d, format='json')
+        self.assertEqual(post(category='Nonsense', message='This is long enough text').status_code, 400)
+        self.assertEqual(post(category='Billing', message='short').status_code, 400)
+        self.assertEqual(post(category='Billing', message='My SSN is 123-45-6789 please check').status_code, 400)
+        for _ in range(5):
+            self.assertEqual(post(category='Billing', message='Please explain the invoice amount').status_code, 201)
+        self.assertEqual(post(category='Billing', message='Please explain the invoice amount').status_code, 400)  # too many in an hour
+
+    def test_one_client_cannot_touch_anothers_tickets(self):
+        t = Ticket.objects.create(lead=self.other_lead, subject='Theirs', source='client', channel='Portal')
+        TicketMessage.objects.create(ticket=t, kind='client', text='private question')
+        self.assertEqual(self.api.get('/api/portal/tickets').json()['tickets'], [])
+        self.assertEqual(self.api.post(f'/api/portal/tickets/{t.ticket_id}/reply', {'text': 'Trying to reply to it'}, format='json').status_code, 404)
+
+    def test_the_client_menu_has_only_real_screens(self):
+        self.assertEqual(self.api.get('/api/screens/pprev').status_code, 403)
+        self.assertEqual(self.api.get('/api/screens/myrefs').status_code, 403)
+        for ok in ('portal', 'pdetails', 'phelp'):
+            self.assertEqual(self.api.get('/api/screens/' + ok).status_code, 200, ok)
+
+    def test_staff_are_refused_by_the_portal_apis(self):
+        # as_() reuses one test client, so this signs in as the agent from here on
+        staff = self.as_(self.anita)
+        for path in ('/api/portal/case', '/api/portal/tickets', '/api/portal/details'):
+            self.assertEqual(staff.get(path).status_code, 403, path)

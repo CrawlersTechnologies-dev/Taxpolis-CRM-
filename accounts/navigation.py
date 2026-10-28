@@ -222,7 +222,8 @@ ROLE_NAV = {
                 'myhr', 'hrme', 'leave', 'liveboard', 'shifts']),
     ],
     Role.CLIENT: [
-        ('portal', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs', 'ptools']),
+        # Previous years, referrals and tax tools join this list as they are built; until then a client sees only real screens.
+        ('portal', ['portal', 'pdetails', 'phelp']),
     ],
 }
 
