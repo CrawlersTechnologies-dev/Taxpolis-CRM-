@@ -51,7 +51,7 @@ def build(now):
     rows = []
     for e in events:
         who = e.profile.full_name if e.profile else e.email
-        row = {'id': e.pk, 'at': e.at, 'person': who, 'role': e.profile.role if e.profile else None, 'email': e.email, 'ok': e.kind == OK_KIND,
+        row = {'id': e.pk, 'at': e.at, 'person_id': e.profile_id, 'person': who, 'role': e.profile.role if e.profile else None, 'email': e.email, 'ok': e.kind == OK_KIND,
                'what': e.get_kind_display(), 'ip': e.ip, 'device': device(e.user_agent), 'flags': [], 'review': None}
         if e.kind == OK_KIND and e.profile_id:
             dev, ip = row['device'], e.ip

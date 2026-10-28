@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import archive, incidents, review, signins, warnings, watch
+from . import archive, incidents, overview, review, signins, warnings, watch
 
 urlpatterns = [
     path('compliance/warnings', warnings.WarningListView.as_view(), name='cmp-warnings'),
@@ -23,4 +23,8 @@ urlpatterns += [
 urlpatterns += [
     path('compliance/signins', signins.SigninListView.as_view(), name='cmp-signins'),
     path('compliance/signins/<int:event_id>/review', signins.SigninReviewView.as_view(), name='cmp-signin-review'),
+]
+urlpatterns += [
+    path('compliance/agents', overview.AgentActivityView.as_view(), name='cmp-agents'),
+    path('compliance/overview', overview.OverviewView.as_view(), name='cmp-overview'),
 ]

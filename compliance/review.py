@@ -31,10 +31,10 @@ def items(rule_list):
     out = []
     for m in ClientMessage.objects.filter(channel='email', direction='out', at__gte=since).select_related('lead', 'by').order_by('-at')[:LIMIT]:
         text = (m.subject + ' - ' if m.subject else '') + m.body
-        out.append({'kind': 'email', 'ref': m.pk, 'at': m.at, 'by': m.by.full_name if m.by else 'System', 'lead_id': m.lead.lead_id,
+        out.append({'kind': 'email', 'ref': m.pk, 'at': m.at, 'by_id': m.by_id, 'by': m.by.full_name if m.by else 'System', 'lead_id': m.lead.lead_id,
                     'lead': m.lead.name, 'text': text, **hit_fields(rule_list, 'email', text)})
     for e in LeadEvent.objects.filter(kind='remark', at__gte=since).select_related('lead', 'by').order_by('-at')[:LIMIT]:
-        out.append({'kind': 'note', 'ref': e.pk, 'at': e.at, 'by': e.by.full_name if e.by else 'System', 'lead_id': e.lead.lead_id,
+        out.append({'kind': 'note', 'ref': e.pk, 'at': e.at, 'by_id': e.by_id, 'by': e.by.full_name if e.by else 'System', 'lead_id': e.lead.lead_id,
                     'lead': e.lead.name, 'text': e.text, **hit_fields(rule_list, 'call', e.text)})
     out.sort(key=lambda i: i['at'], reverse=True)
     out = out[:LIMIT]
