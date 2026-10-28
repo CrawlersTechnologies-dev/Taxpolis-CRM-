@@ -35,4 +35,5 @@ urlpatterns = [
     path('api/', include('securedata.urls')),
     path('api/', include('tickets.urls')),
     path('api/', include('messaging.urls')),
+    path('api/', include('esign.urls')),
 ]

@@ -90,6 +90,7 @@ INSTALLED_APPS = [
     'cases',
     'tickets',
     'messaging',
+    'esign',
 ]
 
 MIDDLEWARE = [

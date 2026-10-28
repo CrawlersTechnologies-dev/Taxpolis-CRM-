@@ -127,7 +127,16 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         return None
 
     def get_esign(self, obj):
-        return {'status': 'not_sent', 'contacts': []}
+        sig = getattr(obj, 'signature', None)  # the esign app's request, if the CPA has sent one
+        if not sig:
+            return {'status': 'not_sent', 'contacts': []}
+        return {
+            'status': 'sent' if sig.status == 'sent' else 'signed', 'verified': sig.status == 'verified',
+            'sentAt': to_ms(sig.sent_at), 'signedAt': to_ms(sig.signed_at), 'sig': sig.signed_name or None,
+            'via': sig.received_via,
+            'contacts': [{'channel': c.channel, 'note': c.note, 't': to_ms(c.at), 'by': c.by.full_name if c.by else None}
+                         for c in sig.contacts.all()],
+        }
 
     def get_filing(self, obj):
         return None

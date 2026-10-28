@@ -13,6 +13,7 @@ from django.utils import timezone
 from accounts.models import Profile, Role
 from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
 from cases import services as case_services
+from esign.models import SignatureContact, SignatureRequest
 from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
 from securedata.models import ProtectedDetails
 from messaging.models import Article, ClientMessage, MessageTemplate
@@ -194,6 +195,40 @@ def seed(lead_count=120):
             bank_account=f'00012345{1000 + n}', bank_last4=str(1000 + n))
         protected += 1
 
+    # Cases late in the workflow, so the E-signature screen and the CPA's filing step have something to show (made-up).
+    free_leads = [l for l in created if not Case.objects.filter(lead=l).exists()][:4]
+    support_person = next(p for p in staff if p.role == Role.SUPPORT)
+    late = [  # status, hours in stage, signature request status or None
+        (CaseStatus.IN_PROGRESS, 20, None), (CaseStatus.ESIGN, 30, 'sent'), (CaseStatus.ESIGN, 80, 'signed'), (CaseStatus.VERIFIED, 10, 'verified'),
+    ]
+    for n, (lead, (status, hours, sig_status)) in enumerate(zip(free_leads, late)):
+        cpa_person = cpas[n % len(cpas)] if cpas else None
+        case = Case.objects.create(
+            case_id=f'TX-{4201 + n}', file_no=f'TP-{101 + n:04d}', lead=lead, agent=lead.owner, review_cpa=cpa_person, exec_cpa=cpa_person,
+            ref_code=f'REF{2201 + n}', return_type='Federal + State', status=status, status_since=now - timedelta(hours=hours),
+            support_note='Ask the client to check email and sign Form 8879 today.' if sig_status else '')
+        for dname in case_services.docs_for_return('Federal + State'):
+            CaseDocument.objects.create(case=case, name=dname, status=DocStatus.APPROVED, file=f'{dname.lower().replace(" ", "_")}.pdf', version=1, uploaded_at=now - timedelta(days=6))
+        CaseEvent.objects.create(case=case, kind='paid', text='Payment received; assigned for filing', by=cpa_person, at=now - timedelta(hours=hours + 24))
+        if not sig_status:
+            continue
+        sent = now - timedelta(hours=hours)
+        sig = SignatureRequest.objects.create(
+            case=case, status=sig_status, work_summary='Return prepared, reviewed and ready to e-file. Form 8879 generated.', sent_at=sent, sent_by=cpa_person,
+            signed_at=sent + timedelta(hours=20) if sig_status != 'sent' else None, signed_name=lead.name if sig_status != 'sent' else '',
+            received_via='Email' if sig_status != 'sent' else '', recorded_by=support_person if sig_status != 'sent' else None,
+            verified_at=now - timedelta(hours=hours - 4) if sig_status == 'verified' else None, verified_by=support_person if sig_status == 'verified' else None)
+        CaseEvent.objects.create(case=case, kind='esign', text='Filing work complete; waiting for the client’s signature', by=cpa_person, at=sent)
+        if sig_status == 'sent':
+            SignatureContact.objects.create(request=sig, channel='Phone call', note='Asked to check the inbox and sign today', by=support_person, at=sent + timedelta(hours=3))
+        if sig_status in ('signed', 'verified'):
+            CaseEvent.objects.create(case=case, kind='esign', text=f'{lead.name} signed Form 8879 (received by email)', by=support_person, at=sig.signed_at)
+        if sig_status == 'verified':
+            CaseEvent.objects.create(case=case, kind='esign', text='Signature verified by support', by=support_person, at=sig.verified_at)
+        else:
+            Task.objects.create(title=f'Get signature: {lead.name} ({case.file_no})' if sig_status == 'sent' else f'Verify signature: {lead.name} ({case.file_no})',
+                                role=Role.SUPPORT, lead=lead, due_at=now + timedelta(days=1))
+
     # Support tickets across channels, priorities and sources, some answered and some closed (made-up).
     support = next(p for p in staff if p.role == Role.SUPPORT)
     billing = next(p for p in staff if p.role == Role.BILLING)
@@ -287,4 +322,4 @@ def seed(lead_count=120):
             Notification.objects.create(recipient=person, text=f'New lead assigned: {lead.name} (sample data)', lead=lead)
             notified += 1
     return {'staff': len(staff), 'leads': len(created), 'made-up protected details': protected, 'tasks': Task.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(),
-            'messages': ClientMessage.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'templates': len(templates), 'articles': len(articles), 'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}
+            'late-stage cases': len(free_leads), 'messages': ClientMessage.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'templates': len(templates), 'articles': len(articles), 'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}
