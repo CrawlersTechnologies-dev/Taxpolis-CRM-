@@ -52,6 +52,9 @@ FIELD_ENCRYPTION_KEYS = [k.strip() for k in env('FIELD_ENCRYPTION_KEYS').split('
 
 AUTH_TOKEN_HOURS = int(env('AUTH_TOKEN_HOURS', '12'))
 
+# Testing aid (Owner can open the app as a sample person). Off unless DEBUG and this are both true.
+DEV_VIEW_AS = env('DEV_VIEW_AS', 'false').lower() == 'true'
+
 # Email. Development prints emails in the Django terminal (console backend).
 # A real provider is chosen later by setting these in backend/.env; no code change.
 EMAIL_BACKEND = env('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
@@ -104,6 +107,7 @@ INSTALLED_APPS = [
     'messaging',
     'esign',
     'chat',
+    'devtools',
 ]
 
 MIDDLEWARE = [
