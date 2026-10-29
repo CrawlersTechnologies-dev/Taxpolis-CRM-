@@ -1,8 +1,9 @@
 from django.urls import path
 
-from . import referrals, views
+from . import dialer, referrals, views
 
 urlpatterns = [
+    path('billing/dialer', dialer.DialerView.as_view(), name='billing-dialer'),
     path('billing/referrals', referrals.ReferralsView.as_view(), name='billing-referrals'),
     path('billing/referrals/pay', referrals.PayReferrerView.as_view(), name='billing-referrals-pay'),
     path('leads/<str:lead_id>/referral', referrals.LeadReferralView.as_view(), name='lead-referral'),

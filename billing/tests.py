@@ -321,3 +321,61 @@ class ReferralTests(BillingTestCase):
         self.assertEqual(self.req(self.billing, 'put', '/api/billing/referrals', {'amount': -5}).status_code, 400)
         self.assertEqual(self.req(self.billing, 'put', '/api/billing/referrals', {'amount': 'abc'}).status_code, 400)
         self.assertEqual(self.req(self.owner, 'put', '/api/billing/referrals', {'amount': 60, 'commission': 12}).json(), {'amount': 60.0, 'commission': 12.0})
+
+
+class DialerTests(BillingTestCase):
+    def get(self, who, qs=''):
+        return self.client.get('/api/billing/dialer' + qs, HTTP_AUTHORIZATION='Bearer ' + issue_token(who)[0])
+
+    def log(self, who, **body):
+        body.setdefault('case', self.case.case_id)
+        return self.client.post('/api/billing/dialer', body, format='json', HTTP_AUTHORIZATION='Bearer ' + issue_token(who)[0])
+
+    def test_queue_lists_estimate_then_payment_cases_with_reasons(self):
+        d = self.get(self.billing).json()
+        self.assertEqual([(r['case_id'], r['status']) for r in d['queue']], [(self.case.case_id, 'billing')])
+        self.assertEqual(d['queue'][0]['fee'], 200.0)
+        self.assertTrue(d['queue'][0]['why'].startswith('Discuss the estimate'))
+        self.invoice(20)
+        d = self.get(self.billing, '?set=pay').json()
+        self.assertEqual((d['queue'][0]['why'], d['queue'][0]['balance']), ('Payment pending $180.00', 180.0))
+        self.assertEqual(self.get(self.billing, '?set=est').json()['queue'], [])
+        self.assertEqual(d['counts'], {'all': 1, 'est': 0, 'pay': 1, 'bank': 1})
+
+    def test_clients_who_refused_calls_or_are_dnc_never_appear(self):
+        self.lead.consent_call = False
+        self.lead.save()
+        self.assertEqual(self.get(self.billing).json()['queue'], [])
+        self.lead.consent_call, self.lead.status = True, 'dnc'
+        self.lead.save()
+        self.assertEqual(self.get(self.billing).json()['queue'], [])
+
+    def test_paid_case_with_bank_details_on_file_leaves_the_all_list(self):
+        from securedata.models import ProtectedDetails
+        self.invoice()
+        self.call(self.billing, 'payments', {'amount': 200, 'method': 'Zelle'})
+        self.assertEqual(len(self.get(self.billing).json()['queue']), 1)  # paid, bank details missing
+        ProtectedDetails.objects.create(lead=self.lead, bank_name='Sample Bank', bank_last4='1234')
+        self.assertEqual(self.get(self.billing).json()['queue'], [])
+
+    def test_logging_a_call_goes_to_the_back_of_the_queue_and_into_history_and_audit(self):
+        other_lead = Lead.objects.create(lead_id='MT-1600', name='Second Client', email='second@example.com', phone='2145550300',
+                                         source=self.lead.source, owner=self.agent, created_by=self.owner)
+        second, _ = case_services.get_or_create_case(other_lead, self.agent, '1040')
+        case_services.submit_quotation(second, [{'svc': 'Federal 1040', 'amt': 100}], '', self.cpa)
+        first_in_line = self.get(self.billing).json()['queue'][0]['case_id']
+        r = self.log(self.billing, case=first_in_line, outcome='Call back later', notes='Busy until 6', duration=75)
+        self.assertEqual(r.status_code, 200, r.content)
+        q = self.get(self.billing).json()['queue']
+        self.assertNotEqual(q[0]['case_id'], first_in_line)
+        self.assertEqual(q[-1]['last_call']['outcome'], 'Call back later')
+        self.assertTrue(Case.objects.get(case_id=first_in_line).history.filter(kind='call', text__contains='Call back later').exists())
+        self.assertTrue(AuditEntry.objects.filter(action='billing.call').exists())
+
+    def test_only_billing_and_owner_and_valid_outcomes(self):
+        for who in (self.agent, self.cpa):
+            self.assertEqual(self.get(who).status_code, 403)
+            self.assertEqual(self.log(who, outcome='No answer').status_code, 403)
+        self.assertEqual(self.log(self.billing, outcome='Made up').status_code, 400)
+        self.assertEqual(self.log(self.billing, outcome='No answer', duration='abc').status_code, 200)
+        self.assertEqual(self.get(self.owner).status_code, 200)

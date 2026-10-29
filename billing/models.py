@@ -77,3 +77,17 @@ class Referral(models.Model):
     paid_at = models.DateTimeField(null=True, blank=True)
     paid_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # the reward at the time it was paid
     paid_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+
+class BillingCall(models.Model):
+    """A call Billing made (or tried) to a client about the estimate, a payment or bank details. Logged by hand after the call."""
+
+    case = models.ForeignKey('cases.Case', on_delete=models.CASCADE, related_name='billing_calls')
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    outcome = models.CharField(max_length=60)
+    notes = models.TextField(blank=True)
+    duration = models.PositiveIntegerField(default=0)  # seconds, 0 when not known
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-at', '-id']
