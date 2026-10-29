@@ -3,6 +3,7 @@ import uuid
 from django.db import models
 
 from accounts.models import Profile
+from securedata.fields import EncryptedTextField
 
 
 class EmailCode(models.Model):
@@ -53,6 +54,13 @@ class AuthEvent(models.Model):
         CLIENT_CODE_WRONG = 'client_code_wrong', 'Client wrong code'
         CLIENT_LOCKED = 'client_locked', 'Client locked after wrong codes'
         CLIENT_SIGNED_IN = 'client_signed_in', 'Client signed in'
+        # The authenticator-app step after Google and the emailed code.
+        TOTP_OK = 'totp_ok', 'Authenticator code accepted'
+        TOTP_WRONG = 'totp_wrong', 'Wrong authenticator code'
+        TOTP_LOCKED = 'totp_locked', 'Locked after wrong authenticator codes'
+        TOTP_ENROLLED = 'totp_enrolled', 'Authenticator app set up'
+        TOTP_RESET = 'totp_reset', 'Authenticator app reset by the Owner'
+        RECOVERY_USED = 'recovery_used', 'Recovery code used'
 
     kind = models.CharField(max_length=30, choices=Kind.choices, db_index=True)
     email = models.EmailField(blank=True, db_index=True)
@@ -67,3 +75,31 @@ class AuthEvent(models.Model):
 
     def __str__(self):
         return f'{self.at:%Y-%m-%d %H:%M} {self.get_kind_display()} {self.email}'
+
+
+class TotpDevice(models.Model):
+    """A staff member's authenticator app. The secret is stored encrypted; it is confirmed once they type a first correct code."""
+
+    profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name='totp')
+    secret = EncryptedTextField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    last_step = models.BigIntegerField(default=0)  # the newest 30-second step already used, so one code can't be used twice
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class RecoveryCode(models.Model):
+    """A single-use backup code for when the phone is lost. Only a keyed hash is stored."""
+
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name='+')
+    code_hash = models.CharField(max_length=64)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+
+class SecuritySetting(models.Model):
+    """Rules the Owner sets for everyone (the row with id 1)."""
+
+    require_totp = models.BooleanField(default=False)
+
+    @classmethod
+    def get(cls):
+        return cls.objects.get_or_create(pk=1)[0]

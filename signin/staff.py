@@ -46,7 +46,7 @@ def staff_json(p, last_sign_in=None):
         # How they sign in: Google + emailed code (None until their first sign-in).
         'sign_in': 'google' if p.google_sub else None,
         'invited_by': p.invited_by.full_name if p.invited_by else None, 'created_at': p.created_at,
-        'last_sign_in': last_sign_in,
+        'last_sign_in': last_sign_in, 'authenticator': hasattr(p, 'totp') and p.totp.confirmed_at is not None,
     }
 
 
@@ -56,7 +56,7 @@ class StaffView(APIView):
     def get(self, request):
         last = dict(AuthEvent.objects.filter(kind=AuthEvent.Kind.SIGNED_IN, profile__isnull=False)
                     .values_list('profile').annotate(at=Max('at')))
-        people = Profile.objects.filter(~Q(role=Role.CLIENT)).select_related('invited_by').order_by('status', 'full_name')
+        people = Profile.objects.filter(~Q(role=Role.CLIENT)).select_related('invited_by', 'totp').order_by('status', 'full_name')
         return Response({
             'staff': [staff_json(p, last.get(p.id)) for p in people],
             'roles': [{'key': r.value, 'label': r.label} for r in STAFF_ROLES],

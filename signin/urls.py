@@ -1,10 +1,19 @@
 from django.urls import path
 
-from . import staff, views
+from . import staff, totp_views, views
 
 urlpatterns = [
     path('staff', staff.StaffView.as_view(), name='staff'),
     path('auth/google', views.GoogleSignInView.as_view(), name='auth-google'),
     path('auth/verify-otp/', views.VerifyCodeView.as_view(), name='auth-verify-otp'),
     path('auth/resend-otp/', views.ResendCodeView.as_view(), name='auth-resend-otp'),
+    path('auth/totp/verify', totp_views.VerifyTotpView.as_view(), name='auth-totp-verify'),
+    path('auth/totp/setup', totp_views.SetupTotpView.as_view(), name='auth-totp-setup'),
+    path('auth/totp/confirm', totp_views.ConfirmTotpView.as_view(), name='auth-totp-confirm'),
+    path('me/security', totp_views.SecurityView.as_view(), name='me-security'),
+    path('me/security/setup', totp_views.SecuritySetupView.as_view(), name='me-security-setup'),
+    path('me/security/confirm', totp_views.SecurityConfirmView.as_view(), name='me-security-confirm'),
+    path('me/security/recovery-codes', totp_views.NewRecoveryCodesView.as_view(), name='me-recovery-codes'),
+    path('admin/security', totp_views.PolicyView.as_view(), name='admin-security'),
+    path('staff/<int:profile_id>/reset-totp', totp_views.ResetTotpView.as_view(), name='staff-reset-totp'),
 ]

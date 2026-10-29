@@ -26,7 +26,7 @@ WINDOW = timedelta(days=30)
 LIMIT = 100
 OK_KIND = AuthEvent.Kind.SIGNED_IN
 FAILED_KINDS = [AuthEvent.Kind.GOOGLE_REJECTED, AuthEvent.Kind.OTP_WRONG, AuthEvent.Kind.OTP_EXPIRED,
-                AuthEvent.Kind.OTP_LOCKED, AuthEvent.Kind.RATE_LIMITED]
+                AuthEvent.Kind.OTP_LOCKED, AuthEvent.Kind.RATE_LIMITED, AuthEvent.Kind.TOTP_WRONG, AuthEvent.Kind.TOTP_LOCKED]
 FAILED_BEFORE = 3  # this many failures in the hour before a success is worth a look
 
 

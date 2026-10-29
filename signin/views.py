@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Profile, Role
 
-from . import codes
+from . import codes, totp_views
 from .google import GoogleTokenError, verify_google_token
 from .log import log_event
 from .models import AuthEvent
@@ -108,6 +108,9 @@ class VerifyCodeView(APIView):
         if problem:
             return problem_response(problem)
         profile = record.profile
+        more = totp_views.next_step(profile)  # an authenticator code (or first-time setup) comes before the login token
+        if more:
+            return Response(more)
         token, expires = issue_token(profile)
         log_event(request, AuthEvent.Kind.SIGNED_IN, email=profile.email, profile=profile,
                   detail='Google + emailed code')

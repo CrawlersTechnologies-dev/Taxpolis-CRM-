@@ -13,6 +13,9 @@ AUDITED = {
     AuthEvent.Kind.OTP_LOCKED: ('login.locked', 'Too many wrong codes · sign-in locked', 'blocked'),
     AuthEvent.Kind.RATE_LIMITED: ('login.limited', 'Too many code requests · blocked', 'blocked'),
     AuthEvent.Kind.STAFF_ADDED: ('staff.add', 'Staff added', 'ok'),
+    AuthEvent.Kind.TOTP_ENROLLED: ('login.totp.on', 'Set up an authenticator app', 'ok'),
+    AuthEvent.Kind.TOTP_LOCKED: ('login.totp.locked', 'Too many wrong authenticator codes · sign-in locked', 'blocked'),
+    AuthEvent.Kind.RECOVERY_USED: ('login.recovery', 'Signed in with a recovery code', 'alert'),
 }
 
 
