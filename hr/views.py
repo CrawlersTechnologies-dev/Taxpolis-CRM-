@@ -13,9 +13,12 @@ from audit import core as audit
 from work.models import Notification
 
 from . import calc
-from .models import BREAK_KINDS, DESIGNATIONS, STATUSES, Attendance, BreakPolicy, Employee
+from .models import BREAK_KINDS, DESIGNATIONS, STATUSES, TEAM_OF, Attendance, BreakPolicy, Employee, PunchRequest, ShiftTeam
 
 DAY = timedelta(days=1)
+SHORT_DAY_MINUTES = 8 * 60
+DEFAULT_DESIGNATION = {Role.CALLER: 'Calling agent', Role.PROCESS: 'Document process executive', Role.BILLING: 'Billing executive', Role.SUPPORT: 'Client support executive',
+                       Role.CPA: 'Tax preparer (CPA)', Role.COMPLIANCE: 'Compliance officer', Role.HR: 'HR executive', Role.OWNER: 'Owner'}
 
 
 def require_manager(user):
@@ -28,7 +31,8 @@ def own_employee(user):
         raise PermissionDenied('Your role can’t use attendance.')
     e = Employee.objects.filter(profile=user).first()
     if not e:
-        raise ValidationError('HR has not set up your employee record yet.')
+        # Everyone on the team can clock in. HR adds the salary and other details later; until then there is no payslip for them.
+        e = Employee.objects.create(profile=user, designation=DEFAULT_DESIGNATION.get(user.role, 'Executive'), status='Active', join_date=timezone.localdate())
     return e
 
 
@@ -205,6 +209,25 @@ class LiveBoardView(APIView):
 
 # ---- my attendance ----
 
+def shift_text(e):
+    start = calc.effective_start(e)
+    if not start:
+        return None
+    team = ShiftTeam.objects.filter(team=TEAM_OF.get(e.designation, '')).first()
+    fmt = lambda t: t.strftime('%I:%M %p').lstrip('0')
+    return f'{fmt(start)} - {fmt(team.end)}' if team and not e.shift_start else fmt(start)
+
+
+def recent_days(e, now):
+    pending = set(PunchRequest.objects.filter(profile=e.profile, status='pending').values_list('date', flat=True))
+    out = []
+    for r in Attendance.objects.filter(profile=e.profile)[:14]:
+        worked = calc.worked_minutes(r, now)
+        out.append({'date': r.date, 'in': r.clock_in, 'out': r.clock_out, 'break': calc.day_break(r, now), 'worked': worked, 'late': r.late_minutes,
+                    'short': bool(r.clock_out) and worked < SHORT_DAY_MINUTES, 'note': r.note, 'correction_pending': r.date in pending})
+    return out
+
+
 def my_state(e, now):
     status, row = calc.live_status(e, now)
     month = calc.current_month(now)
@@ -215,7 +238,8 @@ def my_state(e, now):
         'status': status, 'clock_in': row.clock_in if row else None, 'break_kind': row.break_kind if row and row.break_started else None,
         'break_started': row.break_started if row else None, 'break_minutes': calc.day_break(row, now) if row else 0,
         'worked_minutes': calc.worked_minutes(row, now) if row else 0,
-        'shift_start': e.shift_start.strftime('%H:%M') if e.shift_start else None,
+        'shift_start': e.shift_start.strftime('%H:%M') if e.shift_start else None, 'shift': shift_text(e),
+        'late_minutes': row.late_minutes if row else 0, 'recent': recent_days(e, now),
         'month': month, 'days': [{'date': r.date, 'late': r.late_minutes > 0, 'worked': calc.worked_minutes(r, now)} for r in rows],
         'break': {k: b[k] for k in ('used', 'over', 'allow', 'left', 'beyond', 'lop')},
         'policy': policy_json(p), 'today': calc.ist(now).date(),
@@ -267,8 +291,17 @@ class ClockOutView(APIView):
         now = timezone.now()
         row = open_row(request.user)
         end_break(row, now)
+        worked = calc.worked_minutes(Attendance(clock_in=row.clock_in, clock_out=now, break_minutes=row.break_minutes), now)
+        reason = (request.data.get('reason') or '').strip()[:300]
+        if worked < SHORT_DAY_MINUTES and not reason:
+            raise ValidationError('That’s shorter than your 8-hour shift. Add a reason so your manager knows.')
         row.clock_out = now
+        row.note = reason if worked < SHORT_DAY_MINUTES else ''
         row.save()
+        if row.note:
+            for hr_person in Profile.objects.filter(role__in=[Role.HR, Role.OWNER], status='active').exclude(pk=request.user.pk):
+                Notification.objects.create(recipient=hr_person, text=f'{request.user.full_name} clocked out early: {row.note}'[:300])
+            audit.record(request, 'hr.clock.early', 'Clocked out early', f'{e.emp_id} · {worked // 60}h {worked % 60:02d}m worked')
         return Response(my_state(e, now))
 
 

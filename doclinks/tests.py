@@ -163,3 +163,54 @@ class DocLinkTests(LeadApiTestCase):
         t = self.token(self.make()['url'])
         codes = {self.public.get('/api/upload/' + t).status_code for _ in range(305)}
         self.assertIn(429, codes)
+
+
+@override_settings(PRIVATE_FILES_DIR=Path(tempfile.mkdtemp(prefix='tx-private-')))
+class GenerateLinkFlowTests(LeadApiTestCase):
+    """The prototype's flow: pick the documents, make the case and link, then share it and see who sent it how."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.api = self.as_(self.anita)
+
+    def test_the_agent_chooses_the_documents_and_the_case_gets_exactly_those(self):
+        r = self.api.post(f'/api/cases/from-lead/{self.lead_a.lead_id}', {'return_type': '1040 + FBAR', 'docs': ['W-2', ' 1099-B  brokerage ', 'w-2', 'Child care receipts', '']}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        case = Case.objects.get(lead=self.lead_a)
+        self.assertEqual(list(case.docs.values_list('name', flat=True)), ['W-2', '1099-B brokerage', 'Child care receipts'])
+        self.assertEqual(case.return_type, '1040 + FBAR')
+
+    def test_no_documents_chosen_is_refused_and_no_choice_keeps_the_usual_list(self):
+        self.assertEqual(self.api.post(f'/api/cases/from-lead/{self.lead_a.lead_id}', {'docs': []}, format='json').status_code, 400)
+        self.assertEqual(self.api.post(f'/api/cases/from-lead/{self.lead_a.lead_id}', {'docs': 'W-2'}, format='json').status_code, 400)
+        self.assertFalse(Case.objects.exists())
+        self.assertEqual(self.api.post(f'/api/cases/from-lead/{self.lead_a.lead_id}', {}, format='json').status_code, 201)
+        self.assertIn('W-2', Case.objects.get().docs.values_list('name', flat=True))
+
+    def test_the_link_answer_has_what_the_share_window_needs(self):
+        case_id = self.api.post(f'/api/cases/from-lead/{self.lead_a.lead_id}', {'docs': ['W-2']}, format='json').json()['id']
+        d = self.api.post(f'/api/cases/{case_id}/doc-link', {}, format='json').json()
+        self.assertEqual((d['client_name'], d['agent_name'], d['client_email']), ('Imran Das', 'Anita K.', 'imran@x.com'))
+        self.assertTrue(d['client_phone'])
+        self.assertEqual(d['shares'], [])
+
+    def test_sharing_is_noted_on_the_case_with_who_and_how(self):
+        case_id = self.api.post(f'/api/cases/from-lead/{self.lead_a.lead_id}', {'docs': ['W-2']}, format='json').json()['id']
+        made = self.api.post(f'/api/cases/{case_id}/doc-link', {}, format='json').json()
+        self.assertEqual(self.api.post(f'/api/cases/{case_id}/doc-link/shared', {'channel': 'Fax'}, format='json').status_code, 400)
+        r = self.api.post(f'/api/cases/{case_id}/doc-link/shared', {'channel': 'WhatsApp'}, format='json')
+        self.assertEqual(r.json()['shares'], ['Link sent by WhatsApp · Anita K.'])
+        self.assertEqual(self.api.post(f'/api/cases/{case_id}/doc-link/shared', {'channel': 'Copy'}, format='json').json()['shares'], ['Link sent by WhatsApp · Anita K.'])  # copying is not sending
+        r = self.api.post(f'/api/cases/{case_id}/doc-link/email', {'url': made['url']}, format='json')
+        self.assertEqual(r.json()['shares'], ['Link sent by WhatsApp · Anita K.', 'Link sent by Email · Anita K.'])
+        self.assertEqual(self.api.get(f'/api/cases/{case_id}/doc-link').json()['shares'][-1], 'Link sent by Email · Anita K.')
+        self.assertTrue(AuditEntry.objects.filter(action='doclink.shared').exists())
+        self.assertEqual(self.as_(self.dev).post(f'/api/cases/{case_id}/doc-link/shared', {'channel': 'SMS'}, format='json').status_code, 404)
+
+    def test_the_lead_page_knows_its_case_and_how_many_documents_are_in(self):
+        self.assertIsNone(self.api.get(f'/api/leads/{self.lead_a.lead_id}').json()['case'])
+        case_id = self.api.post(f'/api/cases/from-lead/{self.lead_a.lead_id}', {'docs': ['W-2', 'Passport']}, format='json').json()['id']
+        CaseDocument.objects.filter(case__case_id=case_id, name='W-2').update(status='uploaded')
+        c = self.api.get(f'/api/leads/{self.lead_a.lead_id}').json()['case']
+        self.assertEqual(c, {'id': case_id, 'status': 'link_shared', 'collecting': True, 'docs_total': 2, 'docs_uploaded': 1})

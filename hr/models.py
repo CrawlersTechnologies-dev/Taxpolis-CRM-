@@ -64,6 +64,7 @@ class Attendance(models.Model):
     break_kind = models.CharField(max_length=10, blank=True)
     break_started = models.DateTimeField(null=True, blank=True)
     auto_closed = models.BooleanField(default=False)  # they forgot to clock out and the system closed the day
+    note = models.CharField(max_length=300, blank=True)  # why they clocked out early
 
     class Meta:
         ordering = ['-date']

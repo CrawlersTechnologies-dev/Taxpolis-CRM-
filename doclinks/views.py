@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Role
 from audit import core as audit
-from cases.models import CaseDocument
+from cases.models import CaseDocument, CaseEvent
 from cases.permissions import visible_cases_queryset
 from cases.views import get_case
 from leads.permissions import can
@@ -95,11 +95,15 @@ class UploadSubmitView(PublicView):
 
 # ---- staff: make, send and turn off the link ----
 
+def shares_of(case):
+    return [e.text for e in case.history.filter(kind='link', text__startswith='Link sent by').order_by('at')][-6:]
+
+
 def link_status(case):
     link = services.current(case)
     if not link:
-        return {'exists': False}
-    return {'exists': True, 'live': link.live, 'created_at': link.created_at, 'expires_at': link.expires_at, 'opens': link.opens,
+        return {'exists': False, 'shares': shares_of(case)}
+    return {'exists': True, 'shares': shares_of(case), 'live': link.live, 'created_at': link.created_at, 'expires_at': link.expires_at, 'opens': link.opens,
             'first_opened_at': link.first_opened_at, 'last_opened_at': link.last_opened_at, 'revoked': link.revoked_at is not None}
 
 
@@ -120,7 +124,9 @@ class StaffLinkView(APIView):
         if not services.can_upload(case):
             raise ValidationError('This case is past the upload stage, so a document link isn’t needed.')
         link, url = services.create_link(case, request.user, request)
-        return Response({**link_status(case), 'url': url, 'client_email': case.lead.email}, status=http.HTTP_201_CREATED)
+        agent = (case.agent.full_name if case.agent else request.user.full_name)
+        return Response({**link_status(case), 'url': url, 'client_email': case.lead.email, 'client_name': case.lead.name, 'client_phone': case.lead.phone,
+                         'agent_name': agent}, status=http.HTTP_201_CREATED)
 
     def delete(self, request, case_id):
         case = get_case(request, case_id)
@@ -158,8 +164,33 @@ class StaffLinkEmailView(APIView):
             message.save()
             raise ValidationError('The email could not be delivered. You can copy the link and send it yourself.')
         message.save()
+        log_share(case, request.user, 'Email')
         audit.record(request, 'doclink.email', 'Emailed a document link', f'{case.case_id} · {lead.name}')
-        return Response({'sent_to': lead.email})
+        return Response({'sent_to': lead.email, 'shares': shares_of(case)})
+
+
+def log_share(case, by, channel):
+    """One line on the case history: who sent the link, and how."""
+    CaseEvent.objects.create(case=case, kind='link', text=f'Link sent by {channel} · {by.full_name}', by=by)
+
+
+class StaffLinkSharedView(APIView):
+    """The agent shared the link by WhatsApp or SMS from their own phone (or copied it): note it on the case."""
+
+    def post(self, request, case_id):
+        case = get_case(request, case_id)
+        require_link_right(request.user, case)
+        channel = request.data.get('channel')
+        if channel not in ('WhatsApp', 'SMS', 'Copy'):
+            raise ValidationError('Choose WhatsApp, SMS or Copy.')
+        link = services.current(case)
+        if not link or not link.live:
+            raise ValidationError('Make a new link first.')
+        if channel == 'Copy':
+            return Response({'shares': shares_of(case)})
+        log_share(case, request.user, channel)
+        audit.record(request, 'doclink.shared', f'Shared a document link by {channel}', f'{case.case_id} · {case.lead.name}')
+        return Response({'shares': shares_of(case)})
 
 
 # ---- staff: download an uploaded file ----

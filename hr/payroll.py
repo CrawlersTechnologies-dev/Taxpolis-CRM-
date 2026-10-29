@@ -77,7 +77,7 @@ class PayrollView(APIView):
         month = valid_month(request.query_params.get('month', months[1]), now)
         policy = BreakPolicy.get()
         saved = {(p.employee_id, p.month): p for p in Payslip.objects.all()}
-        employees = list(Employee.objects.select_related('profile'))
+        employees = [e for e in Employee.objects.select_related('profile') if e.gross_amount]  # people HR has not given a salary yet have no payslip
         rows = [row(e, month, now, policy, saved.get((e.pk, month))) for e in employees if joined_by(e, month)]
         tracker = [{'id': e.emp_id, 'name': e.profile.full_name,
                     'months': [('na' if not joined_by(e, m) else 'sent' if (e.pk, m) in saved else 'none') for m in months[:6]]} for e in employees]
@@ -129,7 +129,7 @@ class SendView(APIView):
             raise ValidationError('This month is still running. Pick a finished month.')
         policy = BreakPolicy.get()
         wanted = request.data.get('employees')
-        employees = [e for e in Employee.objects.select_related('profile') if joined_by(e, month) and (not wanted or e.emp_id in wanted)]
+        employees = [e for e in Employee.objects.select_related('profile') if e.gross_amount and joined_by(e, month) and (not wanted or e.emp_id in wanted)]
         sent, failed = 0, []
         for e in employees:
             if Payslip.objects.filter(employee=e, month=month).exists():

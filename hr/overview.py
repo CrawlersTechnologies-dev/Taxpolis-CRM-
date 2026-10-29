@@ -14,7 +14,7 @@ from .views import require_manager
 def todo_items(now, employees, policy, breaks):
     items = []
     month = payroll.month_list(now)[1]
-    due = [e for e in employees if payroll.joined_by(e, month)]
+    due = [e for e in employees if e.gross_amount and payroll.joined_by(e, month)]
     sent = set(Payslip.objects.filter(month=month).values_list('employee_id', flat=True))
     unsent = [e for e in due if e.pk not in sent]
     if unsent:

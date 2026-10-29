@@ -81,8 +81,11 @@ class CaseFromLeadView(APIView):
 
     def post(self, request, lead_id):
         lead = get_object_or_404(Lead, lead_id=lead_id.upper())
-        ret = request.data.get('return_type', 'Federal + State')
-        case, created = services.get_or_create_case(lead, request.user, return_type=ret)
+        ret = str(request.data.get('return_type') or 'Federal + State')[:60]
+        docs = request.data.get('docs')
+        if docs is not None and not (isinstance(docs, list) and docs and all(isinstance(d, str) for d in docs)):
+            raise ValidationError('Pick at least one document.')
+        case, created = services.get_or_create_case(lead, request.user, return_type=ret, docs=docs)
         audit.record(request, 'case.create', 'Created case from lead', f'{case.case_id} · {lead.name}')
         return Response(CaseDetailSerializer(case).data, status=http.HTTP_201_CREATED if created else http.HTTP_200_OK)
 

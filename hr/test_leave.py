@@ -37,7 +37,7 @@ class LeaveTests(HrTestCase):
         self.assertEqual(self.ask(self.anita, timezone.localdate() - timedelta(days=30)).status_code, 400)
         self.ask(self.anita, mon)
         self.assertEqual(self.ask(self.anita, mon).status_code, 400)  # overlapping
-        self.assertEqual(self.ask(self.dev, mon).status_code, 400)  # no employee record
+        self.assertEqual(self.ask(self.dev, mon).status_code, 201)  # a team member with no HR record gets one on first use
 
     def test_manager_approves_and_balance_drops(self):
         mon = next_monday()

@@ -135,7 +135,7 @@ class MyHrTests(HrTestCase):
         slip = self.mgr('get', f'me/payslip/{month}', who=self.anita).json()
         self.assertEqual(slip['gross'], 30000)
         self.assertIsNotNone(Payslip.objects.get().viewed_at)
-        self.assertEqual(self.mgr('get', f'me/payslip/{month}', who=self.dev).status_code, 400)  # no record
-        Employee.objects.create(profile=self.dev, designation='Calling agent', status='Active', join_date=date(2024, 1, 3), gross='20000')
+        self.assertEqual(self.mgr('get', f'me/payslip/{month}', who=self.dev).status_code, 404)  # no slip for them
+        Employee.objects.filter(profile=self.dev).update(gross='20000', join_date=date(2024, 1, 3))  # made on their first request above
         self.assertEqual(self.mgr('get', f'me/payslip/{month}', who=self.dev).status_code, 404)  # not someone else's slip
         self.assertEqual(d['max_advance'], 60000)

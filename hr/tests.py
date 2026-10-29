@@ -9,6 +9,7 @@ from leads.test_api import LeadApiTestCase
 from work.models import Notification
 
 from . import calc
+from . import payroll as payroll_module
 from .models import Attendance, BreakPolicy, Employee
 
 
@@ -63,12 +64,25 @@ class AttendanceTests(HrTestCase):
         Attendance.objects.update(break_started=timezone.now() - timedelta(minutes=25))
         s = self.mgr('post', 'me/break/end', who=self.anita).json()
         self.assertEqual((s['status'], s['break_minutes']), ('online', 25))
-        s = self.mgr('post', 'me/clock-out', who=self.anita).json()
+        short = self.mgr('post', 'me/clock-out', who=self.anita)
+        self.assertEqual(short.status_code, 400)  # a few minutes is far less than an 8-hour shift
+        self.assertIn('Add a reason', str(short.json()))
+        s = self.mgr('post', 'me/clock-out', {'reason': 'Doctor appointment'}, who=self.anita).json()
         self.assertEqual(s['status'], 'off')
+        self.assertEqual((s['recent'][0]['short'], s['recent'][0]['note']), (True, 'Doctor appointment'))
+        self.assertTrue(Notification.objects.filter(recipient=self.hr_person, text__contains='clocked out early: Doctor appointment').exists())
+        self.assertTrue(AuditEntry.objects.filter(action='hr.clock.early').exists())
         self.assertEqual(self.mgr('post', 'me/clock-in', who=self.anita).status_code, 400)  # one shift per day
 
-    def test_needs_an_employee_record(self):
-        self.assertEqual(self.mgr('post', 'me/clock-in', who=self.dev).status_code, 400)
+    def test_anyone_on_the_team_can_clock_in_and_gets_a_record_without_a_salary(self):
+        self.assertFalse(Employee.objects.filter(profile=self.dev).exists())
+        self.assertEqual(self.mgr('post', 'me/clock-in', who=self.dev).status_code, 201)
+        e = Employee.objects.get(profile=self.dev)
+        self.assertEqual((e.designation, e.gross_amount), ('Calling agent', 0))
+        self.assertEqual(self.mgr('post', 'me/clock-in', who=self.owner).status_code, 201)  # the Owner too
+        month = payroll_module.month_list(timezone.now())[1]
+        names = [r['name'] for r in self.mgr('get', f'payroll?month={month}').json()['rows']]
+        self.assertNotIn('Dev S.', names)  # no salary, so no payslip row
 
     def test_late_is_counted_from_the_shift_start_with_grace(self):
         self.emp.shift_start = time(9, 30)

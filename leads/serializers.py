@@ -62,12 +62,22 @@ class LeadDetailSerializer(LeadListSerializer):
     created_by = serializers.SerializerMethodField()
     second_agent = serializers.SerializerMethodField()
     mine = serializers.SerializerMethodField()
+    case = serializers.SerializerMethodField()
 
     class Meta(LeadListSerializer.Meta):
         fields = LeadListSerializer.Meta.fields + [
             'email', 'notes', 'callback_at', 'consent_call', 'consent_whatsapp', 'consent_sms',
-            'created_by', 'second_agent', 'events', 'mine',
+            'created_by', 'second_agent', 'events', 'mine', 'case',
         ]
+
+    def get_case(self, lead):
+        """The case this lead became, if any: the page offers "Share link again" while documents are still being collected."""
+        case = getattr(lead, 'case', None)
+        if not case:
+            return None
+        docs = list(case.docs.values_list('status', flat=True))
+        return {'id': case.case_id, 'status': case.status, 'collecting': case.status in ('link_shared', 'resubmission'),
+                'docs_total': len(docs), 'docs_uploaded': sum(1 for s in docs if s != 'missing')}
 
     def get_created_by(self, lead):
         return person(lead.created_by)

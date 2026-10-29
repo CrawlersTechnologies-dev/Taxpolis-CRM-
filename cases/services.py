@@ -11,6 +11,7 @@ from .models import Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseSt
 DOC_LIBRARY = [
     'W-2',
     'Passport / visa (I-797)',
+    '1098 mortgage',
     '1099-INT / 1099-DIV',
     'India rental income statement',
     'India bank balances (FBAR)',
@@ -33,8 +34,18 @@ def docs_for_return(return_type: str):
 
 
 @transaction.atomic
-def get_or_create_case(lead, by, return_type='Federal + State'):
-    """Finds or creates a case for a lead with its initial document checklist."""
+def clean_doc_names(names):
+    """The agent's chosen documents: trimmed, no repeats, short names, at most 30."""
+    out = []
+    for n in names or []:
+        n = re.sub(r'\s+', ' ', str(n)).strip()
+        if n and len(n) <= 60 and n.lower() not in {x.lower() for x in out}:
+            out.append(n)
+    return out[:30]
+
+
+def get_or_create_case(lead, by, return_type='Federal + State', docs=None):
+    """Finds or creates a case for a lead with its document checklist (the agent's choice, or the usual one for the return type)."""
     if hasattr(lead, 'case'):
         return lead.case, False
 
@@ -56,7 +67,7 @@ def get_or_create_case(lead, by, return_type='Federal + State'):
     )
 
     # Initial checklist
-    for name in docs_for_return(return_type):
+    for name in (clean_doc_names(docs) or docs_for_return(return_type)):
         CaseDocument.objects.create(case=case, name=name, status=DocStatus.MISSING)
 
     CaseEvent.objects.create(

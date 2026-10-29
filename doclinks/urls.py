@@ -10,5 +10,6 @@ urlpatterns = [
     # staff
     path('cases/<str:case_id>/doc-link', views.StaffLinkView.as_view(), name='doc-link'),
     path('cases/<str:case_id>/doc-link/email', views.StaffLinkEmailView.as_view(), name='doc-link-email'),
+    path('cases/<str:case_id>/doc-link/shared', views.StaffLinkSharedView.as_view(), name='doc-link-shared'),
     path('docs/<int:doc_id>/download', views.DownloadView.as_view(), name='doc-download'),
 ]
