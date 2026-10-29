@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 from audit.models import AuditEntry
 from cases.models import Case, CaseDocument
 from leads.test_api import LeadApiTestCase
+from questionnaire.models import Questionnaire
 
 from .models import DocLink, StoredFile
 
@@ -29,6 +30,7 @@ class DocLinkTests(LeadApiTestCase):
         self.case = Case.objects.create(case_id='TX-9300', lead=self.lead_a, agent=self.anita, ref_code='abc', status='link_shared')
         self.w2 = CaseDocument.objects.create(case=self.case, name='W-2')
         self.passport = CaseDocument.objects.create(case=self.case, name='Passport')
+        Questionnaire.objects.create(case=self.case, complete=True)  # submitting needs the questionnaire done
         self.public = APIClient()
 
     def make(self, who=None):
@@ -224,6 +226,7 @@ class ExtraDocumentTests(LeadApiTestCase):
         self.case = Case.objects.create(case_id='TX-9400', lead=self.lead_a, agent=self.anita, ref_code='xyz', status='link_shared')
         self.w2 = CaseDocument.objects.create(case=self.case, name='W-2')
         self.prior = CaseDocument.objects.create(case=self.case, name='Prior-year return', optional=True)
+        Questionnaire.objects.create(case=self.case, complete=True)
         self.public = APIClient()
         r = self.as_(self.anita).post(f'/api/cases/{self.case.case_id}/doc-link', {}, format='json')
         self.token = re.search(r'upload=(\S+)', r.json()['url']).group(1)

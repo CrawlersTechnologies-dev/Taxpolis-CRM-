@@ -181,6 +181,9 @@ def still_needed(case):
 def submit(case):
     if not can_upload(case):
         raise ValidationError('These documents were already submitted.')
+    from questionnaire.services import is_complete
+    if not is_complete(case):
+        raise ValidationError('Please finish the questionnaire first: every required question needs an answer.')
     if still_needed(case):
         raise ValidationError('Please upload every document first, including any that need to be sent again.')
     return client_submit(case)

@@ -112,6 +112,7 @@ INSTALLED_APPS = [
     'esign',
     'chat',
     'billing',
+    'questionnaire',
     'devtools',
 ]
 

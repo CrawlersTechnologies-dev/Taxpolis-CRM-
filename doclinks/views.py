@@ -16,6 +16,8 @@ from messaging.models import ClientMessage
 from messaging.conversations import deliver_email
 from securedata.crypto import DecryptionError
 
+from questionnaire.services import is_complete
+
 from . import services
 from .models import StoredFile
 
@@ -58,7 +60,7 @@ def page_json(link):
              'optional': d.optional, 'added': d.added_by_client, 'hint': HINTS.get(d.name.lower(), '').format(year=case.tax_year, prev=case.tax_year - 1)}
             for d in case.docs.all()]
     return {'client': case.lead.name.split()[0], 'tax_year': case.tax_year, 'return_type': case.return_type, 'can_upload': services.can_upload(case),
-            'docs': docs, 'needed': services.still_needed(case), 'expires_at': link.expires_at, 'max_mb': services.MAX_BYTES // (1024 * 1024)}
+            'docs': docs, 'needed': services.still_needed(case), 'questionnaire_complete': is_complete(case), 'expires_at': link.expires_at, 'max_mb': services.MAX_BYTES // (1024 * 1024)}
 
 
 class UploadPageView(PublicView):
