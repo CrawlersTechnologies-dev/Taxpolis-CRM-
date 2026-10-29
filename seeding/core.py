@@ -11,7 +11,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import Profile, Role
-from cases.models import Case, CaseDocument, CaseEvent, CaseReview, CaseStatus, DocStatus
+from billing.models import Invoice, Payment, Referral
+from cases.models import Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
 from cases import services as case_services
 from compliance.models import Incident, Warning
 from hr.models import Advance, Appraisal, Attendance, Employee, Letter, LeaveRequest, PunchRequest
@@ -58,6 +59,8 @@ def has_demo_data():
 @transaction.atomic
 def wipe():
     """Remove only the demo rows. Cases, leads and demo staff."""
+    Referral.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).delete()  # cases cannot go while invoices or referrals point at them
+    Invoice.objects.filter(case__lead__email_key__endswith='@' + DEMO_DOMAIN).delete()
     Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).delete()
     StrayMessage.objects.filter(phone__startswith=STRAY_PREFIX).delete()  # sample unknown WhatsApp numbers
     # Any chat with a demo person in it (the real Owner's chats with real colleagues are left alone).
@@ -331,6 +334,35 @@ def seed(lead_count=120):
     # Team chat: groups and direct messages among the demo team (and the real Owner and agents, so a real sign-in sees chats).
     callers = [p for p in staff if p.role == Role.CALLER]
     process_p = next(p for p in staff if p.role == Role.PROCESS)
+    # Cases at the billing stage (a fee waiting for an invoice, unpaid invoices, a payment to confirm) and some referrals (made-up).
+    billing_person = next(p for p in staff if p.role == Role.BILLING)
+    spare = [l for l in created if not Case.objects.filter(lead=l).exists()]
+    stages = [(CaseStatus.BILLING, 0, 0), (CaseStatus.INVOICED, 0, 0), (CaseStatus.INVOICED, 20, 80), (CaseStatus.PAID, 0, 200)]
+    billing_cases = []
+    for n, (lead, (status, discount, paid)) in enumerate(zip(spare, stages)):
+        cpa_person = cpas[n % len(cpas)] if cpas else None
+        case = Case.objects.create(
+            case_id=f'TX-{4301 + n}', file_no=f'TP-{201 + n:04d}', lead=lead, agent=lead.owner, review_cpa=cpa_person, ref_code=f'REF{2301 + n}',
+            return_type='Federal + State', status=status, status_since=now - timedelta(days=1 + n))
+        for dname in case_services.docs_for_return('Federal + State'):
+            CaseDocument.objects.create(case=case, name=dname, status=DocStatus.APPROVED, file=f'{dname.lower().replace(" ", "_")}.pdf', version=1, uploaded_at=now - timedelta(days=8))
+        CaseQuote.objects.create(case=case, by=cpa_person, lines=[{'svc': 'Federal 1040', 'amt': 150}, {'svc': 'State return', 'amt': 50}], note='Based on the approved documents.', total_amount=200)
+        CaseEvent.objects.create(case=case, kind='quote', text='CPA quotation submitted: $200.00', by=cpa_person, at=now - timedelta(days=2 + n))
+        if status != CaseStatus.BILLING:
+            inv = Invoice.objects.create(case=case, number=Invoice.allocate_number(), fee=200, discount=discount, channel='Email + portal',
+                                         shared_at=now - timedelta(days=1 + n), shared_by=billing_person)
+            CaseEvent.objects.create(case=case, kind='invoice', text=f'Invoice {inv.number} sent by Email + portal', by=billing_person, at=inv.shared_at)
+            if paid:
+                Payment.objects.create(invoice=inv, amount=paid, method='Zelle', by=billing_person)
+                CaseEvent.objects.create(case=case, kind='payment', text=f'{"Paid in full" if paid == 200 - discount else "Partial payment"}: ${paid}.00 · Zelle', by=billing_person, at=now - timedelta(days=n))
+        billing_cases.append(case)
+    first_late = Case.objects.filter(case_id='TX-4201').first()
+    if first_late and len(free_leads) > 1 and billing_cases:
+        Referral.objects.create(lead=free_leads[1], referrer=first_late)  # its payment is confirmed: reward earned
+        Referral.objects.create(lead=billing_cases[-1].lead, referrer=first_late)  # payment not confirmed yet: pending
+        if len(spare) > 4:
+            Referral.objects.create(lead=spare[4], referrer=billing_cases[1])
+
     billing_p = next(p for p in staff if p.role == Role.BILLING)
     support_p = next(p for p in staff if p.role == Role.SUPPORT)
     boss = [owner] if owner else []

@@ -58,3 +58,22 @@ class Payment(models.Model):
 
     class Meta:
         ordering = ['at', 'id']
+
+
+class ReferralRule(models.Model):
+    """The one referral rule (row 1): what a successful referral earns, and the default company commission."""
+
+    amount = models.DecimalField(max_digits=10, decimal_places=2, default=50)
+    default_commission = models.DecimalField(max_digits=5, decimal_places=2, default=10)
+
+
+class Referral(models.Model):
+    """This lead was referred by that client. Earned once the lead's own payment is confirmed; paid when Billing marks it."""
+
+    lead = models.OneToOneField('leads.Lead', on_delete=models.CASCADE, related_name='referral')
+    referrer = models.ForeignKey('cases.Case', on_delete=models.PROTECT, related_name='referrals_made')
+    added_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    paid_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # the reward at the time it was paid
+    paid_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')

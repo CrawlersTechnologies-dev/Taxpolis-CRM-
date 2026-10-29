@@ -255,3 +255,69 @@ class CardPaymentTests(BillingTestCase):
         self.assertIn('unit_amount%5D=10000', seen['body'])  # $100.00 still owed, in cents
         self.assertIn('customer_email=kavita%40example.com', seen['body'])
         self.assertNotIn('sk_test_x', seen['body'])
+
+
+from billing.models import Referral
+
+
+class ReferralTests(BillingTestCase):
+    def setUp(self):
+        super().setUp()
+        self.case.ref_code = 'REF2101'
+        self.case.save()
+        source = LeadSource.objects.get(prefix='MT')
+        self.friend = Lead.objects.create(lead_id='MT-1501', name='Rohit Friend', email='rohit@example.com', phone='2145550201',
+                                          source=source, owner=self.agent, created_by=self.owner)
+        self.friend_case, _ = case_services.get_or_create_case(self.friend, self.agent, '1040')
+
+    def req(self, who, method, path, body=None):
+        return getattr(self.client, method)(path, body or {}, format='json', HTTP_AUTHORIZATION='Bearer ' + issue_token(who)[0])
+
+    def refer(self, who=None, code='ref2101'):
+        return self.req(who or self.agent, 'post', f'/api/leads/{self.friend.lead_id}/referral', {'code': code})
+
+    def confirm_friend(self):
+        self.friend_case.status = CaseStatus.IN_PROGRESS
+        self.friend_case.save()
+
+    def test_agent_records_the_referrer_by_code(self):
+        r = self.refer()
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['referrer']['name'], 'Kavita Sharma')
+        self.assertEqual(self.refer(code='NOPE').status_code, 400)
+        self.assertEqual(self.req(self.agent, 'post', f'/api/leads/{self.lead.lead_id}/referral', {'code': 'REF2101'}).status_code, 400)  # self-referral
+        self.assertEqual(self.refer(self.cpa).status_code, 404)
+        self.assertTrue(AuditEntry.objects.filter(action='billing.referral_set').exists())
+
+    def test_reward_moves_pending_earned_paid_and_is_frozen_once_paid(self):
+        self.refer()
+        get = lambda: self.req(self.billing, 'get', '/api/billing/referrals').json()
+        d = get()
+        self.assertEqual((d['rows'][0]['state'], d['totals']['pending']), ('pending', 50.0))
+        self.confirm_friend()
+        d = get()
+        self.assertEqual((d['rows'][0]['state'], d['totals']['earned'], d['by_referrer'][0]['successful']), ('earned', 50.0, 1))
+        from django.core import mail
+        r = self.req(self.billing, 'post', '/api/billing/referrals/pay', {'referrer': self.case.case_id})
+        self.assertEqual((r.status_code, r.json()['paid'], r.json()['notified']), (200, 50.0, True))
+        self.assertEqual(mail.outbox[-1].to, ['kavita@example.com'])
+        self.assertEqual(self.req(self.billing, 'post', '/api/billing/referrals/pay', {'referrer': self.case.case_id}).status_code, 400)  # nothing left
+        self.req(self.billing, 'put', '/api/billing/referrals', {'amount': 75, 'commission': 10})
+        d = get()
+        self.assertEqual((d['rows'][0]['state'], d['rows'][0]['amount'], d['rule']['amount']), ('paid', 50.0, 75.0))  # the paid reward keeps its amount
+        self.assertEqual(self.refer(self.billing).status_code, 400)  # cannot swap the referrer after paying
+
+    def test_not_interested_lead_is_not_eligible(self):
+        self.refer()
+        self.friend.status = 'not_interested'
+        self.friend.save()
+        self.assertEqual(self.req(self.billing, 'get', '/api/billing/referrals').json()['rows'][0]['state'], 'not_eligible')
+
+    def test_only_billing_and_owner_see_payouts_or_change_the_rule(self):
+        for who in (self.agent, self.cpa):
+            self.assertEqual(self.req(who, 'get', '/api/billing/referrals').status_code, 403)
+            self.assertEqual(self.req(who, 'put', '/api/billing/referrals', {'amount': 1}).status_code, 403)
+            self.assertEqual(self.req(who, 'post', '/api/billing/referrals/pay', {'referrer': 'TX-1'}).status_code, 403)
+        self.assertEqual(self.req(self.billing, 'put', '/api/billing/referrals', {'amount': -5}).status_code, 400)
+        self.assertEqual(self.req(self.billing, 'put', '/api/billing/referrals', {'amount': 'abc'}).status_code, 400)
+        self.assertEqual(self.req(self.owner, 'put', '/api/billing/referrals', {'amount': 60, 'commission': 12}).json(), {'amount': 60.0, 'commission': 12.0})

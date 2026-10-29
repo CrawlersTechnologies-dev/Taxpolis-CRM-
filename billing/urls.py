@@ -1,8 +1,11 @@
 from django.urls import path
 
-from . import views
+from . import referrals, views
 
 urlpatterns = [
+    path('billing/referrals', referrals.ReferralsView.as_view(), name='billing-referrals'),
+    path('billing/referrals/pay', referrals.PayReferrerView.as_view(), name='billing-referrals-pay'),
+    path('leads/<str:lead_id>/referral', referrals.LeadReferralView.as_view(), name='lead-referral'),
     path('portal/invoice/pay', views.PayView.as_view(), name='portal-invoice-pay'),
     path('billing/stripe/webhook', views.StripeWebhookView.as_view(), name='stripe-webhook'),
     path('cases/<str:case_id>/invoice', views.ShareInvoiceView.as_view(), name='case-invoice'),
