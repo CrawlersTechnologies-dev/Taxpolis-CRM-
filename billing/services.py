@@ -1,6 +1,8 @@
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
+from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 
@@ -98,3 +100,23 @@ def confirm_payment(case, cpa, by):
                         due_at=timezone.now() + timedelta(days=3))
     Notification.objects.create(recipient=cpa, text=f'Payment confirmed. File the return for {case.lead.name} ({case.file_no or case.case_id})', lead=case.lead)
     return case
+
+
+def email_client(invoice, reminder=False):
+    """Email the invoice (or a reminder) to the client and note on the case whether it went. Never raises: the invoice is already saved."""
+    case, lead = invoice.case, invoice.case.lead
+    first = lead.name.split()[0]
+    due = money(invoice.balance)
+    if reminder:
+        subject, intro = 'Reminder: your Taxpolis invoice', f'This is a reminder that your invoice {invoice.number} of {due} is still pending.'
+    else:
+        subject, intro = 'Your Taxpolis invoice is ready', f'Your invoice {invoice.number} for the {case.tax_year} tax return is ready. Amount due: {due}.'
+    body = (f'Hi {first},\n\n{intro}\n\nSign in to your client portal to see it: {settings.PORTAL_URL}\n'
+            'Our billing team will share the payment options. Your CPA starts your return once payment is confirmed.\n\nTeam Taxpolis')
+    try:
+        send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [lead.email], fail_silently=False)
+        text, ok = ('Payment reminder emailed to the client' if reminder else f'Invoice {invoice.number} emailed to the client'), True
+    except Exception:
+        text, ok = 'Email to the client could not be sent. Contact them another way.', False
+    CaseEvent.objects.create(case=case, kind='invoice', text=text, by=None, at=timezone.now())
+    return ok

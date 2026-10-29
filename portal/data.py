@@ -66,6 +66,17 @@ def own_tickets(user):
     return Ticket.objects.filter(lead__in=own_leads(user)).select_related('lead')
 
 
+def invoice_json(c):
+    inv = getattr(c, 'invoice', None)
+    if not inv:
+        return None
+    quote = getattr(c, 'quote', None)
+    payments = list(inv.payments.all())
+    return {'number': inv.number, 'sent_at': inv.shared_at, 'lines': quote.lines if quote else [], 'fee': float(inv.fee), 'discount': float(inv.discount),
+            'total': float(inv.total), 'paid': float(inv.paid), 'balance': float(inv.balance), 'settled': inv.balance <= 0,
+            'payments': [{'amount': float(p.amount), 'method': p.method, 'at': p.at} for p in payments]}
+
+
 def case_json(c):
     head, sub = HEADLINE[c.status]
     docs = [{'id': d.pk, 'name': d.name, 'status': d.status, 'label': 'Re-send needed' if d.status == 'missing' and d.remark else DOC_LABEL[d.status],
@@ -73,7 +84,7 @@ def case_json(c):
     return {
         'id': c.case_id, 'tax_year': c.tax_year, 'return_type': c.return_type, 'status': c.status, 'status_label': CaseStatus(c.status).label,
         'step': CLIENT_STEP[c.status], 'steps': STEPS, 'headline': head, 'sub': sub, 'client_name': c.lead.name, 'refund': c.refund_status,
-        'docs': docs, 'docs_missing': sum(d['status'] == 'missing' for d in docs),
+        'docs': docs, 'docs_missing': sum(d['status'] == 'missing' for d in docs), 'invoice': invoice_json(c),
     }
 
 

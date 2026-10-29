@@ -1,4 +1,5 @@
 from decimal import Decimal
+from unittest import mock
 
 from rest_framework.test import APITestCase
 
@@ -101,3 +102,43 @@ class ConfirmPaymentTests(BillingTestCase):
     def test_cannot_confirm_before_payment(self):
         self.invoice()
         self.assertEqual(self.call(self.billing, 'confirm-payment', {'cpa': self.cpa.id}).status_code, 400)
+
+
+class EmailAndPortalTests(BillingTestCase):
+    def test_invoice_and_reminder_are_emailed_to_the_client(self):
+        from django.core import mail
+        self.invoice(20)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['kavita@example.com'])
+        self.assertIn('$180.00', mail.outbox[0].body)
+        self.assertIn('emailed to the client', self.case.history.order_by('-at', '-id').first().text)
+        r = self.call(self.billing, 'invoice/remind')
+        self.assertTrue(r.json()['email_sent'])
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_whatsapp_channel_sends_no_email(self):
+        from django.core import mail
+        r = self.call(self.billing, 'invoice', {'discount': 0, 'channel': 'WhatsApp + portal'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertNotIn('email_sent', r.json())
+
+    def test_a_failed_email_keeps_the_invoice_and_says_so(self):
+        with mock.patch('billing.services.send_mail', side_effect=OSError('smtp down')):
+            r = self.invoice(0)
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.json()['email_sent'])
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.status, CaseStatus.INVOICED)
+        self.assertIn('could not be sent', self.case.history.order_by('-at', '-id').first().text)
+
+    def test_client_sees_only_their_own_invoice_in_the_portal(self):
+        self.invoice(20)
+        self.call(self.billing, 'payments', {'amount': 80, 'method': 'Zelle'})
+        client = Profile.objects.create(email='kavita@example.com', role=Role.CLIENT, full_name='Kavita Sharma', status='active')
+        other = Profile.objects.create(email='someone@else.test', role=Role.CLIENT, full_name='Someone Else', status='active')
+        get = lambda who: self.client.get('/api/portal/case', HTTP_AUTHORIZATION='Bearer ' + issue_token(who, aal='aal1', amr=['email_otp'])[0]).json()
+        inv = get(client)['cases'][0]['invoice']
+        self.assertEqual((inv['number'], inv['total'], inv['paid'], inv['balance'], inv['settled']), ('INV-7001', 180.0, 80.0, 100.0, False))
+        self.assertEqual([l['svc'] for l in inv['lines']], ['Federal 1040', 'State return'])
+        self.assertEqual(get(other)['cases'], [])
