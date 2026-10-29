@@ -1,8 +1,10 @@
 from django.urls import path
 
-from . import views
+from . import sources, views
 
 urlpatterns = [
+    path('admin/lead-sources', sources.LeadSourcesView.as_view(), name='lead-sources'),
+    path('admin/lead-sources/<int:pk>', sources.LeadSourceView.as_view(), name='lead-source'),
     path('leads', views.LeadListView.as_view(), name='leads'),
     path('leads/meta', views.LeadMetaView.as_view(), name='leads-meta'),
     path('leads/assign', views.LeadAssignView.as_view(), name='leads-assign'),
