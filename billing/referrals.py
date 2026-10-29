@@ -21,6 +21,8 @@ from leads.views import get_lead
 from .models import Referral, ReferralRule
 
 CONFIRMED = {CaseStatus.IN_PROGRESS, CaseStatus.ESIGN, CaseStatus.VERIFIED, CaseStatus.FILED, CaseStatus.CLOSED}
+FILED = {CaseStatus.FILED, CaseStatus.CLOSED}
+TRIGGERS = [('pay', 'Referred client’s payment is confirmed'), ('filed', 'Referred client’s return is filed'), ('signup', 'Friend signs up')]
 NOT_ELIGIBLE = {'not_interested', 'dnc', 'wrong'}
 MONEY_ROLES = (Role.BILLING, Role.OWNER)
 SETTER_ROLES = (Role.BILLING, Role.OWNER, Role.CALLER)
@@ -30,11 +32,18 @@ def rule():
     return ReferralRule.objects.get_or_create(pk=1)[0]
 
 
-def state_of(r):
+def counts(case, trigger):
+    """Does the referred person's case meet the rule's trigger? (A friend who "signs up" is one who has a case.)"""
+    if not case:
+        return False
+    return True if trigger == 'signup' else case.status in (FILED if trigger == 'filed' else CONFIRMED)
+
+
+def state_of(r, current=None):
     if r.paid_at:
         return 'paid'
     case = getattr(r.lead, 'case', None)
-    if case and case.status in CONFIRMED:
+    if counts(case, (current or rule()).trigger):
         return 'earned'
     return 'not_eligible' if r.lead.status in NOT_ELIGIBLE else 'pending'
 
@@ -57,7 +66,7 @@ class ReferralsView(APIView):
         refs = list(Referral.objects.select_related('lead', 'lead__case', 'referrer', 'referrer__lead').order_by('-created_at'))
         rows, groups = [], {}
         for r in refs:
-            st = state_of(r)
+            st = state_of(r, current)
             case = getattr(r.lead, 'case', None)
             row = {'lead_id': r.lead.lead_id, 'name': r.lead.name, 'referrer': r.referrer.lead.name, 'referrer_id': r.referrer.case_id, 'state': st,
                    'status_label': CaseStatus(case.status).label if case else r.lead.get_status_display(), 'amount': _money(reward(r, current))}
@@ -70,7 +79,7 @@ class ReferralsView(APIView):
             if st in ('pending', 'earned', 'paid'):
                 g[st] += row['amount']
         total = lambda st: sum(x['amount'] for x in rows if x['state'] == st)
-        return Response({'rule': {'amount': _money(current.amount), 'commission': _money(current.default_commission)},
+        return Response({'rule': {'amount': _money(current.amount), 'commission': _money(current.default_commission), 'cap': _money(current.cap), 'trigger': current.trigger},
                          'totals': {'earned': total('earned'), 'pending': total('pending'), 'paid': total('paid')},
                          'by_referrer': list(groups.values()), 'rows': rows})
 
@@ -78,17 +87,22 @@ class ReferralsView(APIView):
         """Billing / Owner change the reward amount and the default company commission."""
         if request.user.role not in MONEY_ROLES:
             raise PermissionDenied('Only Billing can change the referral rule.')
+        current = rule()
         try:
-            amount, commission = Decimal(str(request.data.get('amount'))), Decimal(str(request.data.get('commission', 10)))
+            amount, commission = Decimal(str(request.data.get('amount'))), Decimal(str(request.data.get('commission', current.default_commission)))
+            cap = Decimal(str(request.data.get('cap', current.cap) or 0))
         except Exception:
             return Response({'detail': 'Enter the reward as a number.'}, status=http.HTTP_400_BAD_REQUEST)
+        trigger = request.data.get('trigger', current.trigger)
+        if trigger not in [t[0] for t in TRIGGERS] or not (0 <= cap <= 1000000):
+            return Response({'detail': 'Pick when the reward is earned and a cap of 0 or more.'}, status=http.HTTP_400_BAD_REQUEST)
         if not (0 <= amount <= 100000 and 0 <= commission <= 100):
             return Response({'detail': 'The reward must be 0 or more and the commission between 0 and 100.'}, status=http.HTTP_400_BAD_REQUEST)
-        current = rule()
         current.amount, current.default_commission = amount.quantize(Decimal('0.01')), commission.quantize(Decimal('0.01'))
+        current.cap, current.trigger = cap.quantize(Decimal('0.01')), trigger
         current.save()
         audit.record(request, 'billing.referral_rule', f'Referral reward set to ${current.amount}')
-        return Response({'amount': _money(current.amount), 'commission': _money(current.default_commission)})
+        return Response({'amount': _money(current.amount), 'commission': _money(current.default_commission), 'cap': _money(current.cap), 'trigger': current.trigger})
 
 
 class PayReferrerView(APIView):
@@ -100,13 +114,28 @@ class PayReferrerView(APIView):
         current = rule()
         with transaction.atomic():
             referrer = Case.objects.select_related('lead').filter(case_id=str(request.data.get('referrer', '')).upper()).first()
-            earned = [r for r in Referral.objects.select_for_update().filter(referrer=referrer).select_related('lead', 'lead__case') if state_of(r) == 'earned'] if referrer else []
+            earned = [r for r in Referral.objects.select_for_update().filter(referrer=referrer).select_related('lead', 'lead__case') if state_of(r, current) == 'earned'] if referrer else []
             if not earned:
                 return Response({'detail': 'There is nothing earned to pay for this person.'}, status=http.HTTP_400_BAD_REQUEST)
             now = timezone.now()
+            room = None  # what the monthly cap still allows for this client
+            if current.cap:
+                month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+                already = sum((p or 0 for p in Referral.objects.filter(referrer=referrer, paid_at__gte=month).values_list('paid_amount', flat=True)), Decimal('0'))
+                room = max(Decimal('0'), current.cap - already)
+            paying = []
             for r in earned:
+                if room is not None:
+                    if room < current.amount:
+                        break  # the rest stays earned and can be paid next month
+                    room -= current.amount
+                paying.append(r)
+            if not paying:
+                return Response({'detail': f'This client has reached the monthly cap of ${current.cap:,.2f}. The rest can be paid next month.'}, status=http.HTTP_400_BAD_REQUEST)
+            for r in paying:
                 r.paid_at, r.paid_amount, r.paid_by = now, current.amount, request.user
                 r.save(update_fields=['paid_at', 'paid_amount', 'paid_by'])
+            earned = paying
         total = current.amount * len(earned)
         audit.record(request, 'billing.referral_paid', f'Marked ${total:,.2f} of referral rewards paid', referrer.case_id)
         try:

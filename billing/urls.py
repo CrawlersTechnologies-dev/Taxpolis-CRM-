@@ -1,8 +1,13 @@
 from django.urls import path
 
-from . import dialer, referrals, views
+from . import dialer, referral_rules, referrals, views
 
 urlpatterns = [
+    path('admin/referral-rules', referral_rules.ReferralRulesView.as_view(), name='referral-rules'),
+    path('admin/referral-rules/program', referral_rules.ProgramView.as_view(), name='referral-program'),
+    path('admin/referral-rules/offers', referral_rules.OffersView.as_view(), name='referral-offers'),
+    path('admin/referral-rules/offers/<int:pk>', referral_rules.OfferView.as_view(), name='referral-offer'),
+    path('billing/referral-grants/apply', referral_rules.ApplyGrantView.as_view(), name='referral-grant-apply'),
     path('billing/dialer', dialer.DialerView.as_view(), name='billing-dialer'),
     path('billing/referrals', referrals.ReferralsView.as_view(), name='billing-referrals'),
     path('billing/referrals/pay', referrals.PayReferrerView.as_view(), name='billing-referrals-pay'),

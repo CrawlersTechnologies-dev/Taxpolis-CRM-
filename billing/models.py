@@ -65,6 +65,13 @@ class ReferralRule(models.Model):
 
     amount = models.DecimalField(max_digits=10, decimal_places=2, default=50)
     default_commission = models.DecimalField(max_digits=5, decimal_places=2, default=10)
+    cap = models.DecimalField(max_digits=10, decimal_places=2, default=0)  # most one client can be paid in a calendar month; 0 = no cap
+    trigger = models.CharField(max_length=10, default='pay')  # when a referral counts: pay, filed or signup
+    headline = models.CharField(max_length=120, default='Refer friends, file for free')
+    sub = models.CharField(max_length=200, default='Every friend who files with Taxpolis gets you closer to a free return.')
+    starts = models.DateField(null=True, blank=True)
+    ends = models.DateField(null=True, blank=True)
+    friend_off = models.DecimalField(max_digits=10, decimal_places=2, default=0)  # what the referred friend gets off their first filing
 
 
 class Referral(models.Model):
@@ -91,3 +98,34 @@ class BillingCall(models.Model):
 
     class Meta:
         ordering = ['-at', '-id']
+
+
+class ReferralOffer(models.Model):
+    """A milestone offer: "Refer N friends and get ..."."""
+
+    FREE, REFUND, PCT, CASH = 'free', 'refund', 'pct', 'cash'
+    TYPES = [(FREE, 'Free tax filing (fee waived)'), (REFUND, 'Refund of fee already paid'), (PCT, 'Discount on filing fee (%)'), (CASH, 'Cash bonus ($)')]
+
+    n = models.PositiveSmallIntegerField()
+    type = models.CharField(max_length=10, choices=TYPES)
+    value = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    on = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['n', 'id']
+
+    def label(self):
+        v = self.value.normalize() if self.value else 0
+        return {'free': 'Free tax filing', 'refund': 'Your paid fee refunded', 'pct': f'{v:f}% off your filing fee', 'cash': f'${v:f} cash bonus'}[self.type]
+
+
+class ReferralGrant(models.Model):
+    """Billing applied a milestone offer to a client (a discount on their next invoice, or a bonus paid)."""
+
+    referrer = models.ForeignKey('cases.Case', on_delete=models.CASCADE, related_name='referral_grants')
+    offer = models.ForeignKey(ReferralOffer, on_delete=models.CASCADE, related_name='grants')
+    applied_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    applied_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        unique_together = [('referrer', 'offer')]

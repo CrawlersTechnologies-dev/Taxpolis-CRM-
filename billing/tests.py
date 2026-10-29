@@ -320,7 +320,7 @@ class ReferralTests(BillingTestCase):
             self.assertEqual(self.req(who, 'post', '/api/billing/referrals/pay', {'referrer': 'TX-1'}).status_code, 403)
         self.assertEqual(self.req(self.billing, 'put', '/api/billing/referrals', {'amount': -5}).status_code, 400)
         self.assertEqual(self.req(self.billing, 'put', '/api/billing/referrals', {'amount': 'abc'}).status_code, 400)
-        self.assertEqual(self.req(self.owner, 'put', '/api/billing/referrals', {'amount': 60, 'commission': 12}).json(), {'amount': 60.0, 'commission': 12.0})
+        self.assertEqual(self.req(self.owner, 'put', '/api/billing/referrals', {'amount': 60, 'commission': 12}).json(), {'amount': 60.0, 'commission': 12.0, 'cap': 0.0, 'trigger': 'pay'})
 
 
 class DialerTests(BillingTestCase):
