@@ -223,7 +223,7 @@ ROLE_NAV = {
     ],
     Role.CLIENT: [
         # Previous years, referrals and tax tools join this list as they are built; until then a client sees only real screens.
-        ('portal', ['portal', 'pdetails', 'phelp']),
+        ('portal', ['portal', 'pdetails', 'phelp', 'ptools']),
     ],
 }
 

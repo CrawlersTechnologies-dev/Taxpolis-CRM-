@@ -82,7 +82,7 @@ class PortalDataTests(LeadApiTestCase):
     def test_the_client_menu_has_only_real_screens(self):
         self.assertEqual(self.api.get('/api/screens/pprev').status_code, 403)
         self.assertEqual(self.api.get('/api/screens/myrefs').status_code, 403)
-        for ok in ('portal', 'pdetails', 'phelp'):
+        for ok in ('portal', 'pdetails', 'phelp', 'ptools'):
             self.assertEqual(self.api.get('/api/screens/' + ok).status_code, 200, ok)
 
     def test_staff_are_refused_by_the_portal_apis(self):
