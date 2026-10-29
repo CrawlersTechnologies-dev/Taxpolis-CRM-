@@ -5,6 +5,7 @@ from . import views
 urlpatterns = [
     # public: the secret link is the key
     path('upload/<str:token>', views.UploadPageView.as_view(), name='upload-page'),
+    path('upload/<str:token>/docs', views.AddDocView.as_view(), name='upload-add-doc'),
     path('upload/<str:token>/docs/<int:doc_id>', views.UploadFileView.as_view(), name='upload-file'),
     path('upload/<str:token>/submit', views.UploadSubmitView.as_view(), name='upload-submit'),
     # staff

@@ -141,6 +141,9 @@ class Case(models.Model):
             return f'TP-{num:04d}'
 
 
+OPTIONAL_DOCS = {'prior-year return'}  # documents that help but are not needed to go ahead
+
+
 class CaseDocument(models.Model):
     """An individual checklist document requested for a case."""
 
@@ -151,6 +154,8 @@ class CaseDocument(models.Model):
     version = models.PositiveSmallIntegerField(default=0)
     uploaded_at = models.DateTimeField(null=True, blank=True)
     via = models.CharField(max_length=60, blank=True)  # e.g. "WhatsApp / email"
+    optional = models.BooleanField(default=False)  # does not hold up Submit or the Process review when still missing
+    added_by_client = models.BooleanField(default=False)  # the client added it on the upload page
     remark = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -22,6 +22,19 @@ from .models import StoredFile
 # Documents hold SSNs and bank details, so only the people who work the case may download them.
 DOWNLOAD_ROLES = (Role.OWNER, Role.PROCESS, Role.CPA, Role.CALLER, Role.SUPPORT)
 DOC_LABEL = {'missing': 'Needed', 'uploaded': 'Received', 'approved': 'Approved', 'rejected': 'Please send again'}
+# One line telling the client what to send (matched on the document name).
+HINTS = {
+    'w-2': 'From each employer for {year}. A clear photo or PDF.',
+    'passport / visa (i-797)': 'Photo page and the current visa or I-797 approval notice.',
+    'prior-year return': 'Your {prev} return, so the CPA can carry over numbers.',
+    '1098 mortgage': 'Form 1098 from your lender for {year}.',
+    '1099-int / 1099-div': 'Interest and dividend statements from your banks and brokers.',
+    'india bank balances (fbar)': 'Highest balance during {year} for each India account, in rupees.',
+    'india rental income statement': 'Rent received and expenses for {year}.',
+    'business p&l': 'Income and expenses for {year}.',
+    '1099-nec': 'Each 1099-NEC you received for {year}.',
+    'health insurance form 1095-a': 'From the Marketplace, if you bought insurance there.',
+}
 
 
 # ---- the public upload page (no sign-in: the secret link is the key) ----
@@ -41,10 +54,11 @@ class PublicView(APIView):
 
 def page_json(link):
     case = link.case
-    docs = [{'id': d.pk, 'name': d.name, 'status': d.status, 'label': DOC_LABEL[d.status], 'file': d.file or '', 'remark': d.remark if d.status in ('missing', 'rejected') else ''}
+    docs = [{'id': d.pk, 'name': d.name, 'status': d.status, 'label': DOC_LABEL[d.status], 'file': d.file or '', 'remark': d.remark if d.status in ('missing', 'rejected') else '',
+             'optional': d.optional, 'added': d.added_by_client, 'hint': HINTS.get(d.name.lower(), '').format(year=case.tax_year, prev=case.tax_year - 1)}
             for d in case.docs.all()]
     return {'client': case.lead.name.split()[0], 'tax_year': case.tax_year, 'return_type': case.return_type, 'can_upload': services.can_upload(case),
-            'docs': docs, 'expires_at': link.expires_at, 'max_mb': services.MAX_BYTES // (1024 * 1024)}
+            'docs': docs, 'needed': services.still_needed(case), 'expires_at': link.expires_at, 'max_mb': services.MAX_BYTES // (1024 * 1024)}
 
 
 class UploadPageView(PublicView):
@@ -78,6 +92,18 @@ class UploadFileView(PublicView):
             raise ValidationError('Choose a file to upload.')
         services.save_file(doc, uploaded, source='link')
         audit.record(request, 'doclink.upload', 'Client uploaded a document', f'{case.case_id} · {doc.name}', user=None, label=f'Client · {case.lead.name}')
+        return Response(page_json(services.resolve(token)))
+
+
+class AddDocView(PublicView):
+    throttle_scope = 'upload_file'
+
+    def post(self, request, token):
+        link, err = self.link_or_error(token)
+        if err:
+            return err
+        doc = services.add_client_document(link.case, request.data.get('name'))
+        audit.record(request, 'doclink.add_doc', 'Client added a document to send', f'{link.case.case_id} · {doc.name}', user=None, label=f'Client · {link.case.lead.name}')
         return Response(page_json(services.resolve(token)))
 
 

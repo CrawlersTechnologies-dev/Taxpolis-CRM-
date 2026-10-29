@@ -214,3 +214,67 @@ class GenerateLinkFlowTests(LeadApiTestCase):
         CaseDocument.objects.filter(case__case_id=case_id, name='W-2').update(status='uploaded')
         c = self.api.get(f'/api/leads/{self.lead_a.lead_id}').json()['case']
         self.assertEqual(c, {'id': case_id, 'status': 'link_shared', 'collecting': True, 'docs_total': 2, 'docs_uploaded': 1})
+
+
+@override_settings(PRIVATE_FILES_DIR=Path(tempfile.mkdtemp(prefix='tx-private-')))
+class ExtraDocumentTests(LeadApiTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.case = Case.objects.create(case_id='TX-9400', lead=self.lead_a, agent=self.anita, ref_code='xyz', status='link_shared')
+        self.w2 = CaseDocument.objects.create(case=self.case, name='W-2')
+        self.prior = CaseDocument.objects.create(case=self.case, name='Prior-year return', optional=True)
+        self.public = APIClient()
+        r = self.as_(self.anita).post(f'/api/cases/{self.case.case_id}/doc-link', {}, format='json')
+        self.token = re.search(r'upload=(\S+)', r.json()['url']).group(1)
+
+    def page(self):
+        return self.public.get('/api/upload/' + self.token).json()
+
+    def add(self, name):
+        return self.public.post(f'/api/upload/{self.token}/docs', {'name': name}, format='json')
+
+    def test_client_adds_a_document_and_it_never_holds_up_submit(self):
+        r = self.add('  1099-B   brokerage statement ')
+        self.assertEqual(r.status_code, 200, r.content)
+        added = [d for d in r.json()['docs'] if d['added']]
+        self.assertEqual([(d['name'], d['optional'], d['status']) for d in added], [('1099-B brokerage statement', True, 'missing')])
+        self.assertEqual(r.json()['needed'], 1)  # only the W-2; the optional ones are not counted
+        self.public.post(f'/api/upload/{self.token}/docs/{self.w2.pk}', {'file': SimpleUploadedFile('w2.pdf', PDF)}, format='multipart')
+        self.assertEqual(self.page()['needed'], 0)
+        self.assertEqual(self.public.post(f'/api/upload/{self.token}/submit').status_code, 200)
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.status, 'submitted')
+        self.assertTrue(self.case.history.filter(text='Client added a document: 1099-B brokerage statement', by_client=True).exists())
+        self.assertTrue(AuditEntry.objects.filter(action='doclink.add_doc').exists())
+
+    def test_bad_names_duplicates_and_the_limit_are_refused(self):
+        self.assertEqual(self.add('   ').status_code, 400)
+        self.assertEqual(self.add('x' * 61).status_code, 400)
+        self.assertEqual(self.add('w-2').status_code, 400)  # already on the list
+        self.assertEqual(self.add('Prior-year return').status_code, 400)
+        for n in range(15):
+            self.assertEqual(self.add(f'Extra {n}').status_code, 200)
+        self.assertEqual(self.add('One too many').status_code, 400)
+
+    def test_cannot_add_after_submitting_or_with_a_bad_link(self):
+        self.public.post(f'/api/upload/{self.token}/docs/{self.w2.pk}', {'file': SimpleUploadedFile('w2.pdf', PDF)}, format='multipart')
+        self.public.post(f'/api/upload/{self.token}/submit')
+        self.assertEqual(self.add('Late document').status_code, 400)
+        self.assertEqual(self.public.post('/api/upload/nope.nope/docs', {'name': 'x'}, format='json').status_code, 404)
+
+    def test_hints_and_optional_flags_reach_the_page(self):
+        d = {x['name']: x for x in self.page()['docs']}
+        self.assertEqual(d['W-2']['hint'], 'From each employer for 2025. A clear photo or PDF.')
+        self.assertTrue(d['Prior-year return']['optional'])
+        self.assertIn('2024', d['Prior-year return']['hint'])
+
+    def test_process_can_approve_with_an_optional_document_still_missing(self):
+        from cases import services
+        self.w2.status = 'approved'
+        self.w2.save()
+        self.case.status = 'submitted'
+        self.case.save()
+        services.approve_case(self.case, self.cpa, self.owner)  # the missing optional prior-year return does not block
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.status, 'cpa_review')

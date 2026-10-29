@@ -12,6 +12,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -151,9 +152,35 @@ def can_upload(case):
     return case.status in UPLOAD_STATUSES
 
 
+MAX_CLIENT_DOCS = 15
+
+
+def add_client_document(case, name):
+    """The client asks to send one more document (a 1099-B, a receipt...). It never holds up Submit, but it appears for the team to review."""
+    if not can_upload(case):
+        raise ValidationError('These documents were already submitted. Your agent will contact you if anything else is needed.')
+    name = re.sub(r'\s+', ' ', str(name or '')).strip()
+    if not name:
+        raise ValidationError('Type the name of the document.')
+    if len(name) > 60:
+        raise ValidationError('Keep the name under 60 characters.')
+    if case.docs.filter(added_by_client=True).count() >= MAX_CLIENT_DOCS:
+        raise ValidationError(f'You can add up to {MAX_CLIENT_DOCS} extra documents.')
+    if case.docs.filter(name__iexact=name).exists():
+        raise ValidationError(f'{name} is already on your list.')
+    doc = CaseDocument.objects.create(case=case, name=name, status=DocStatus.MISSING, optional=True, added_by_client=True)
+    CaseEvent.objects.create(case=case, kind='docs', text=f'Client added a document: {name}', by_client=True, at=timezone.now())
+    return doc
+
+
+def still_needed(case):
+    """How many documents the client must still send: missing ones (unless optional) and ones sent back for correction."""
+    return case.docs.filter(Q(status=DocStatus.MISSING, optional=False) | Q(status=DocStatus.REJECTED)).count()
+
+
 def submit(case):
     if not can_upload(case):
         raise ValidationError('These documents were already submitted.')
-    if case.docs.filter(status__in=[DocStatus.MISSING, DocStatus.REJECTED]).exists():
+    if still_needed(case):
         raise ValidationError('Please upload every document first, including any that need to be sent again.')
     return client_submit(case)

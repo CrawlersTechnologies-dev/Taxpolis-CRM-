@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from accounts.models import Profile, Role
 from work.models import Notification, Task
-from .models import Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
+from .models import OPTIONAL_DOCS, Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
 
 DOC_LIBRARY = [
     'W-2',
@@ -68,7 +68,7 @@ def get_or_create_case(lead, by, return_type='Federal + State', docs=None):
 
     # Initial checklist
     for name in (clean_doc_names(docs) or docs_for_return(return_type)):
-        CaseDocument.objects.create(case=case, name=name, status=DocStatus.MISSING)
+        CaseDocument.objects.create(case=case, name=name, status=DocStatus.MISSING, optional=name.lower() in OPTIONAL_DOCS)
 
     CaseEvent.objects.create(
         case=case,
@@ -178,7 +178,7 @@ def approve_case(case, cpa: Profile, by: Profile, file_no: str = None):
     """Process team approves all documents and forwards to CPA for quoting."""
     if case.docs.filter(status=DocStatus.REJECTED).exists():
         raise ValueError('Cannot approve case with flagged/rejected documents.')
-    if case.docs.filter(status=DocStatus.MISSING).exists():
+    if case.docs.filter(status=DocStatus.MISSING, optional=False).exists():
         raise ValueError('Cannot approve case with missing documents.')
 
     file_no = (file_no or case.file_no or Case.allocate_file_no()).strip().upper()
