@@ -107,6 +107,7 @@ INSTALLED_APPS = [
     'messaging',
     'esign',
     'chat',
+    'billing',
     'devtools',
 ]
 

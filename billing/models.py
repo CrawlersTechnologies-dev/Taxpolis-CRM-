@@ -1,0 +1,58 @@
+from decimal import Decimal
+
+from django.db import models, transaction
+from django.utils import timezone
+
+from accounts.models import Profile
+
+METHODS = ['Bank transfer', 'Zelle', 'Wise', 'Razorpay', 'Cheque']
+
+
+class Invoice(models.Model):
+    """The bill for one case: the CPA's fee less any discount. Payments are recorded against it."""
+
+    case = models.OneToOneField('cases.Case', on_delete=models.PROTECT, related_name='invoice')
+    number = models.CharField(max_length=20, unique=True)
+    fee = models.DecimalField(max_digits=10, decimal_places=2)
+    discount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    channel = models.CharField(max_length=40, blank=True)
+    shared_at = models.DateTimeField(default=timezone.now)
+    shared_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    reminders = models.PositiveSmallIntegerField(default=0)
+    last_reminder_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-shared_at']
+
+    def __str__(self):
+        return f'{self.number} · ${self.total}'
+
+    @property
+    def total(self):
+        return self.fee - self.discount
+
+    @property
+    def paid(self):
+        return sum((p.amount for p in self.payments.all()), Decimal('0'))
+
+    @property
+    def balance(self):
+        return self.total - self.paid
+
+    @classmethod
+    def allocate_number(cls):
+        with transaction.atomic():
+            last = cls.objects.select_for_update().order_by('-number').first()
+            n = int(last.number.split('-')[1]) + 1 if last else 7001
+            return f'INV-{n}'
+
+
+class Payment(models.Model):
+    invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='payments')
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    method = models.CharField(max_length=40)
+    at = models.DateTimeField(default=timezone.now)
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        ordering = ['at', 'id']
