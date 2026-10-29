@@ -1,13 +1,15 @@
 """Numbers for the Owner screens, worked out live from the other apps. Nothing is stored here.
 
-Revenue, invoices and payments are not included yet: they arrive with Billing, and the screens say so.
+Revenue is money actually received (payments recorded by Billing or paid by card), counted on the day it was received.
 """
+import os
 from datetime import timedelta
 
 from django.db.models import Count, Q
 from django.utils import timezone
 
 from audit.models import AuditEntry
+from billing.models import Invoice, Payment
 from cases.models import Case, CaseReview, CaseStatus
 from compliance import review as comp_review, scan, watch
 from leads.models import Lead, LeadEvent
@@ -32,6 +34,33 @@ def overdue(cases, now):
 def ago(t, now):
     d = now - t
     return f'{max(1, int(d.total_seconds() // 60))}m' if d < HOUR else f'{int(d.total_seconds() // 3600)}h' if d < DAY else f'{d.days}d'
+
+
+def money(v):
+    return float(v)
+
+
+def revenue(now):
+    """What has come in, what is still owed, and the last eight weeks of money received (weeks start on Monday)."""
+    local = timezone.localtime(now)
+    month_start = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    week_start = (local - timedelta(days=local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+    weeks = [week_start - timedelta(weeks=i) for i in range(7, -1, -1)]
+    payments = list(Payment.objects.filter(at__gte=weeks[0]).values_list('amount', 'at'))
+    chart = [{'label': w.strftime('%b ') + str(w.day),
+              'amount': money(sum(a for a, t in payments if w <= timezone.localtime(t) < w + timedelta(weeks=1)))} for w in weeks]
+    unpaid = [i for i in Invoice.objects.filter(case__status=CaseStatus.INVOICED).select_related('case').prefetch_related('payments')]
+    week_total = lambda start: sum(a for a, t in payments if timezone.localtime(t) >= start)
+    return {
+        'month': money(sum(Payment.objects.filter(at__gte=month_start).values_list('amount', flat=True))),
+        'week': money(week_total(week_start)),
+        'total': money(sum(Payment.objects.values_list('amount', flat=True))),
+        'outstanding': money(sum(i.balance for i in unpaid)), 'outstanding_count': len(unpaid),
+        'overdue': sum(1 for i in unpaid if now - i.shared_at > timedelta(days=LATE_DAYS['invoiced'])),
+        'discounts': money(sum(Invoice.objects.values_list('discount', flat=True))),
+        'to_confirm': Case.objects.filter(status=CaseStatus.PAID).count(),
+        'chart': chart,
+    }
 
 
 def exceptions(now):
@@ -72,7 +101,8 @@ def dashboard(now):
     return {
         'kpis': {'leads': leads_total, 'cases': converted, 'conversion': round(converted / max(1, leads_total) * 100), 'open_cases': len(cases),
                  'overdue_cases': len(late), 'tickets_open': Ticket.objects.filter(status='open').count(), 'cycle_days': cycle},
-        'billing_connected': False,
+        'billing_connected': True,
+        'revenue': revenue(now),
         'exceptions': exceptions(now),
         'by_step': [{'label': STEP_LABEL[s], 'n': by_step[s]} for s in order if s in by_step],
         'by_agent': [{'name': r['agent__full_name'], 'n': r['n']} for r in cases_by_agent],
@@ -95,7 +125,9 @@ def daily(now):
              f'Tickets open: {k["tickets_open"]}', f'Average cycle time: {str(k["cycle_days"]) + " d" if k["cycle_days"] is not None else "-"}',
              f'New leads today: {Lead.objects.filter(created_at__gte=start).count()} · Call notes today: {LeadEvent.objects.filter(kind="remark", at__gte=start).count()}',
              f'Process queue: {n("submitted")} · Billing: {n("billing") + n("paid")} · Signatures pending: {n("esign")}']
-    return {'lines': lines, 'exceptions': d['exceptions'], 'billing_connected': False}
+    r = d['revenue']
+    lines.insert(2, f'Revenue received this month: ${r["month"]:,.2f} (this week ${r["week"]:,.2f}) · Outstanding: ${r["outstanding"]:,.2f} on {r["outstanding_count"]} invoices ({r["overdue"]} overdue)')
+    return {'lines': lines, 'exceptions': d['exceptions'], 'billing_connected': True}
 
 
 def scorecards(now):
@@ -115,7 +147,8 @@ def scorecards(now):
         elif p.role == 'cpa':
             output = f'{Case.objects.filter(quote__by=p).count()} quotes · {Case.objects.filter(exec_cpa=p, status="closed").count()} closed'
         elif p.role == 'billing':
-            output = 'Invoices and payments arrive with Billing'
+            sent = Invoice.objects.filter(shared_by=p)
+            output = f'{sent.count()} invoices sent · ${money(sum(Payment.objects.filter(by=p).values_list("amount", flat=True))):,.2f} recorded'
         else:
             signed = SignatureRequest.objects.filter(Q(sent_by=p) | Q(recorded_by=p) | Q(verified_by=p)).count()
             output = f'{Ticket.objects.filter(owner=p, status="closed").count()} tickets closed · {signed} signature steps'
