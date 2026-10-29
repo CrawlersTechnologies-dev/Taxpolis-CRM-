@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from accounts.models import Profile, Role
 from billing.models import Invoice, Payment, Referral
+from filing.models import CaseFiling, ClientInformed
 from cases.models import Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
 from cases import services as case_services
 from compliance.models import Incident, Warning
@@ -356,6 +357,27 @@ def seed(lead_count=120):
                 Payment.objects.create(invoice=inv, amount=paid, method='Zelle', by=billing_person)
                 CaseEvent.objects.create(case=case, kind='payment', text=f'{"Paid in full" if paid == 200 - discount else "Partial payment"}: ${paid}.00 · Zelle', by=billing_person, at=now - timedelta(days=n))
         billing_cases.append(case)
+    # Filed and closed returns, so Filed returns and the IRS status have something to show (made-up).
+    rest = [l for l in created if not Case.objects.filter(lead=l).exists()]
+    support_person = next(p for p in staff if p.role == Role.SUPPORT)
+    finished = [  # status, refund status, federal IRS status, state IRS status (None = no state return), days since filing, client informed
+        (CaseStatus.FILED, 'refund', 'received', 'received', 2, False), (CaseStatus.FILED, 'due_f', 'filed', None, 7, False),
+        (CaseStatus.CLOSED, 'refund', 'done', 'accepted', 20, True), (CaseStatus.FILED, 'refund', 'rejected', 'accepted', 3, False),
+    ]
+    for n, (lead, (status, refund, fed, state, days, informed)) in enumerate(zip(rest, finished)):
+        cpa_person = cpas[n % len(cpas)] if cpas else None
+        filed_at = now - timedelta(days=days)
+        case = Case.objects.create(
+            case_id=f'TX-{4401 + n}', file_no=f'TP-{301 + n:04d}', lead=lead, agent=lead.owner, review_cpa=cpa_person, exec_cpa=cpa_person, ref_code=f'REF{2401 + n}',
+            return_type='Federal + State' if state else 'Federal', status=status, status_since=filed_at, refund_status=refund, closed_at=filed_at + timedelta(days=1) if informed else None)
+        for dname in case_services.docs_for_return('Federal'):
+            CaseDocument.objects.create(case=case, name=dname, status=DocStatus.APPROVED, file=f'{dname.lower().replace(" ", "_")}.pdf', version=1, uploaded_at=filed_at - timedelta(days=12))
+        filing = CaseFiling.objects.create(case=case, filed_at=filed_at, filed_by=cpa_person, method='Paper filing' if n == 1 else 'E-file', fed_status=fed,
+                                           fed_updated_at=filed_at, state_status=state, state_updated_at=filed_at if state else None)
+        CaseEvent.objects.create(case=case, kind='work', text='E-filed with the IRS', by=cpa_person, at=filed_at)
+        if informed:
+            ClientInformed.objects.create(filing=filing, at=filed_at + timedelta(days=1), by=support_person, emailed=True)
+            CaseEvent.objects.create(case=case, kind='close', text='Client informed; case closed', by=support_person, at=filed_at + timedelta(days=1))
     first_late = Case.objects.filter(case_id='TX-4201').first()
     if first_late and len(free_leads) > 1 and billing_cases:
         Referral.objects.create(lead=free_leads[1], referrer=first_late)  # its payment is confirmed: reward earned

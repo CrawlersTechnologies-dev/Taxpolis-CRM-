@@ -114,6 +114,7 @@ INSTALLED_APPS = [
     'billing',
     'questionnaire',
     'quicklinks',
+    'filing',
     'devtools',
 ]
 

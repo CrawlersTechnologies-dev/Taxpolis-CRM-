@@ -147,7 +147,14 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         }
 
     def get_filing(self, obj):
-        return None
+        f = getattr(obj, 'filing_record', None)
+        if not f:
+            return None
+        return {'t': to_ms(f.filed_at), 'on': f.filed_at.strftime('%b ') + str(f.filed_at.day), 'by': f.method, 'by_name': f.filed_by.full_name if f.filed_by else ''}
 
     def get_irs(self, obj):
-        return None
+        f = getattr(obj, 'filing_record', None)
+        if not f:
+            return None
+        return {'fed': {'st': f.fed_status, 't': to_ms(f.fed_updated_at)}, 'state': {'st': f.state_status, 't': to_ms(f.state_updated_at)} if f.state_status else None,
+                'informed': [to_ms(i.at) for i in f.informed.all()]}

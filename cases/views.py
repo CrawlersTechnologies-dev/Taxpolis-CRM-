@@ -19,7 +19,7 @@ def get_case(request, case_id):
     """Retrieve case visible to the requesting user."""
     base = visible_cases_queryset(
         request.user,
-        Case.objects.select_related('lead', 'agent', 'review_cpa', 'exec_cpa').prefetch_related('docs', 'reviews', 'history')
+        Case.objects.select_related('lead', 'agent', 'review_cpa', 'exec_cpa', 'filing_record').prefetch_related('docs', 'reviews', 'history', 'filing_record__informed')
     )
     return get_object_or_404(base, case_id=case_id.upper())
 
@@ -30,7 +30,7 @@ class CaseListView(APIView):
     def get(self, request):
         qs = visible_cases_queryset(
             request.user,
-            Case.objects.select_related('lead', 'agent', 'review_cpa', 'exec_cpa').prefetch_related('docs', 'reviews', 'history')
+            Case.objects.select_related('lead', 'agent', 'review_cpa', 'exec_cpa', 'filing_record').prefetch_related('docs', 'reviews', 'history', 'filing_record__informed')
         )
 
         q = request.query_params.get('q', '').strip()
