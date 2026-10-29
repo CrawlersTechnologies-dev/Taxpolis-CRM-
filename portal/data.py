@@ -17,6 +17,7 @@ from audit import core as audit
 from cases.models import Case, CaseStatus
 from leads.models import Lead
 from messaging.models import ClientMessage
+from billing import stripe
 from securedata.models import ProtectedDetails
 from securedata.scan import sensitive_kind
 from tickets.models import CATEGORIES, Ticket, TicketMessage
@@ -74,6 +75,7 @@ def invoice_json(c):
     payments = list(inv.payments.all())
     return {'number': inv.number, 'sent_at': inv.shared_at, 'lines': quote.lines if quote else [], 'fee': float(inv.fee), 'discount': float(inv.discount),
             'total': float(inv.total), 'paid': float(inv.paid), 'balance': float(inv.balance), 'settled': inv.balance <= 0,
+            'can_pay': stripe.configured() and c.status == 'invoiced' and inv.balance > 0,
             'payments': [{'amount': float(p.amount), 'method': p.method, 'at': p.at} for p in payments]}
 
 

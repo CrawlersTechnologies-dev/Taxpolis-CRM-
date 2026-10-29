@@ -5,7 +5,8 @@ from django.utils import timezone
 
 from accounts.models import Profile
 
-METHODS = ['Bank transfer', 'Zelle', 'Wise', 'Razorpay', 'Cheque']
+METHODS = ['Bank transfer', 'Zelle', 'Wise', 'Razorpay', 'Cheque']  # what Billing can pick by hand
+CARD_METHOD = 'Card (Stripe)'  # only ever set by the Stripe notice
 
 
 class Invoice(models.Model):
@@ -53,6 +54,7 @@ class Payment(models.Model):
     method = models.CharField(max_length=40)
     at = models.DateTimeField(default=timezone.now)
     by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    external_id = models.CharField(max_length=120, null=True, blank=True, unique=True)  # the Stripe session, for card payments
 
     class Meta:
         ordering = ['at', 'id']

@@ -1,3 +1,7 @@
+import json
+from decimal import Decimal
+
+from django.conf import settings
 from rest_framework import status as http
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -5,10 +9,13 @@ from rest_framework.views import APIView
 
 from accounts.models import Profile, Role
 from audit import core as audit
+from cases.models import CaseStatus
 from cases.serializers import CaseDetailSerializer
 from cases.views import get_case
 
-from . import services
+from portal.data import IsClient, own_cases
+
+from . import services, stripe
 
 
 class BillingAction(APIView):
@@ -65,3 +72,45 @@ class ConfirmPaymentView(BillingAction):
     def post(self, request, case_id):
         cpa = Profile.objects.filter(pk=request.data.get('cpa'), role=Role.CPA).first()
         return self.run(request, case_id, lambda c: services.confirm_payment(c, cpa, request.user))
+
+
+class PayView(APIView):
+    """A signed-in client starts a card payment for their own invoice."""
+
+    allow_clients = True
+    permission_classes = APIView.permission_classes + [IsClient]
+
+    def post(self, request):
+        case = own_cases(request.user).filter(case_id=str(request.data.get('case', '')).upper()).first()
+        invoice = getattr(case, 'invoice', None)
+        if not invoice or case.status != CaseStatus.INVOICED or invoice.balance <= 0:
+            return Response({'detail': 'There is nothing to pay on this case.'}, status=http.HTTP_400_BAD_REQUEST)
+        try:
+            _, url = stripe.create_checkout(invoice)
+        except stripe.StripeError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_503_SERVICE_UNAVAILABLE)
+        audit.record(request, 'billing.pay_start', 'Client opened the card payment page', case.case_id)
+        return Response({'url': url})
+
+
+class StripeWebhookView(APIView):
+    """Stripe's notice that a card payment finished. Open to the internet, so it trusts nothing except a valid signature."""
+
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        if not stripe.verify_signature(request.body, request.META.get('HTTP_STRIPE_SIGNATURE', ''), settings.STRIPE_WEBHOOK_SECRET):
+            return Response(status=http.HTTP_400_BAD_REQUEST)
+        try:
+            event = json.loads(request.body)
+            kind, session = event['type'], event['data']['object']
+        except (ValueError, KeyError, TypeError):
+            return Response(status=http.HTTP_400_BAD_REQUEST)
+        if kind in ('checkout.session.completed', 'checkout.session.async_payment_succeeded') and session.get('payment_status') == 'paid':
+            number = (session.get('metadata') or {}).get('invoice') or session.get('client_reference_id') or ''
+            amount = Decimal(int(session.get('amount_total') or 0)) / 100
+            outcome = services.record_card_payment(number, amount, session.get('id', ''))
+            audit.record(request, 'billing.card_payment', f'Card payment from Stripe: {outcome}', number, result='ok' if outcome in ('recorded', 'already recorded') else 'alert',
+                         label='Stripe')
+        return Response(status=http.HTTP_200_OK)

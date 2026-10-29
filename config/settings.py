@@ -52,6 +52,10 @@ FIELD_ENCRYPTION_KEYS = [k.strip() for k in env('FIELD_ENCRYPTION_KEYS').split('
 
 AUTH_TOKEN_HOURS = int(env('AUTH_TOKEN_HOURS', '12'))
 
+# Card payments through Stripe. Both optional; without them the portal shows no "Pay now" button.
+STRIPE_SECRET_KEY = env('STRIPE_SECRET_KEY')
+STRIPE_WEBHOOK_SECRET = env('STRIPE_WEBHOOK_SECRET')
+
 # Testing aid (Owner can open the app as a sample person). Off unless DEBUG and this are both true.
 DEV_VIEW_AS = env('DEV_VIEW_AS', 'false').lower() == 'true'
 

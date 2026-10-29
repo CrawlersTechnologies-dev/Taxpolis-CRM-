@@ -142,3 +142,116 @@ class EmailAndPortalTests(BillingTestCase):
         self.assertEqual((inv['number'], inv['total'], inv['paid'], inv['balance'], inv['settled']), ('INV-7001', 180.0, 80.0, 100.0, False))
         self.assertEqual([l['svc'] for l in inv['lines']], ['Federal 1040', 'State return'])
         self.assertEqual(get(other)['cases'], [])
+
+
+import hashlib
+import hmac
+import json
+import time
+
+from django.test import override_settings
+
+from billing import stripe
+from billing.models import Payment
+
+
+def signed(body, secret='whsec_test', stamp=None):
+    stamp = str(stamp or int(time.time()))
+    sig = hmac.new(secret.encode(), f'{stamp}.'.encode() + body, hashlib.sha256).hexdigest()
+    return f't={stamp},v1={sig},v0=junk'
+
+
+def event(number, amount_cents, session='cs_test_1', status='paid', kind='checkout.session.completed'):
+    return json.dumps({'type': kind, 'data': {'object': {'id': session, 'payment_status': status, 'amount_total': amount_cents,
+                                                         'metadata': {'invoice': number}, 'client_reference_id': number}}}).encode()
+
+
+@override_settings(STRIPE_SECRET_KEY='sk_test_x', STRIPE_WEBHOOK_SECRET='whsec_test')
+class CardPaymentTests(BillingTestCase):
+    def hook(self, body, header=None):
+        return self.client.post('/api/billing/stripe/webhook', body, content_type='application/json',
+                                HTTP_STRIPE_SIGNATURE=header if header is not None else signed(body))
+
+    def test_signature_rules(self):
+        body = b'{}'
+        self.assertTrue(stripe.verify_signature(body, signed(body), 'whsec_test'))
+        self.assertFalse(stripe.verify_signature(body, signed(body, secret='other'), 'whsec_test'))
+        self.assertFalse(stripe.verify_signature(b'{"x":1}', signed(body), 'whsec_test'))  # body was changed
+        self.assertFalse(stripe.verify_signature(body, signed(body, stamp=int(time.time()) - 3600), 'whsec_test'))  # too old
+        self.assertFalse(stripe.verify_signature(body, 'garbage', 'whsec_test'))
+        self.assertFalse(stripe.verify_signature(body, signed(body), ''))
+
+    def test_paid_notice_records_the_payment_once_and_moves_the_case(self):
+        self.invoice(20)
+        body = event('INV-7001', 18000)
+        self.assertEqual(self.hook(body).status_code, 200)
+        self.assertEqual(self.hook(body).status_code, 200)  # Stripe may send it twice
+        pays = Payment.objects.all()
+        self.assertEqual([(p.amount, p.method, p.by) for p in pays], [(Decimal('180.00'), 'Card (Stripe)', None)])
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.status, CaseStatus.PAID)
+        self.assertTrue(AuditEntry.objects.filter(action='billing.card_payment', user_label='Stripe', result='ok').exists())
+
+    def test_bad_signature_or_unpaid_or_wrong_amount_changes_nothing(self):
+        self.invoice(0)
+        body = event('INV-7001', 20000)
+        self.assertEqual(self.hook(body, signed(body, secret='nope')).status_code, 400)
+        self.assertEqual(self.hook(body, '').status_code, 400)
+        self.hook(event('INV-7001', 20000, status='unpaid'))
+        self.hook(event('INV-7001', 99900, session='cs_big'))  # more than is owed: left for a person
+        self.hook(event('INV-9999', 100, session='cs_none'))
+        self.assertEqual(Payment.objects.count(), 0)
+        self.assertTrue(AuditEntry.objects.filter(action='billing.card_payment', result='alert').exists())
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.status, CaseStatus.INVOICED)
+
+    def test_webhook_refuses_everything_when_no_secret_is_set(self):
+        self.invoice(0)
+        body = event('INV-7001', 20000)
+        with override_settings(STRIPE_WEBHOOK_SECRET=''):
+            self.assertEqual(self.hook(body, signed(body, secret='')).status_code, 400)
+        self.assertEqual(Payment.objects.count(), 0)
+
+    def test_only_the_invoice_owner_can_start_a_card_payment(self):
+        self.invoice(0)
+        mk = lambda e: Profile.objects.create(email=e, role=Role.CLIENT, full_name='C', status='active')
+        owner, other = mk('kavita@example.com'), mk('other@else.test')
+        post = lambda who: self.client.post('/api/portal/invoice/pay', {'case': self.case.case_id}, format='json',
+                                            HTTP_AUTHORIZATION='Bearer ' + issue_token(who, aal='aal1', amr=['email_otp'])[0])
+        with mock.patch('billing.stripe.create_checkout', return_value=('cs_1', 'https://checkout.stripe.com/c/pay/cs_1')) as made:
+            self.assertEqual(post(other).status_code, 400)  # not their case
+            self.assertEqual(post(self.billing).status_code, 403)  # staff cannot use the client route
+            r = post(owner)
+        self.assertEqual((r.status_code, r.json()['url']), (200, 'https://checkout.stripe.com/c/pay/cs_1'))
+        self.assertEqual(made.call_count, 1)
+        self.assertTrue(AuditEntry.objects.filter(action='billing.pay_start').exists())
+
+    def test_portal_shows_pay_now_only_when_switched_on_and_owed(self):
+        self.invoice(0)
+        client = Profile.objects.create(email='kavita@example.com', role=Role.CLIENT, full_name='K', status='active')
+        get = lambda: self.client.get('/api/portal/case', HTTP_AUTHORIZATION='Bearer ' + issue_token(client, aal='aal1', amr=['email_otp'])[0]).json()['cases'][0]['invoice']['can_pay']
+        self.assertTrue(get())
+        with override_settings(STRIPE_SECRET_KEY=''):
+            self.assertFalse(get())
+
+    def test_checkout_request_is_built_from_the_balance_and_never_exposes_the_key(self):
+        self.invoice(20)
+        self.call(self.billing, 'payments', {'amount': 80, 'method': 'Zelle'})
+        seen = {}
+
+        class Res:
+            def __enter__(s): return s
+            def __exit__(s, *a): return False
+            def read(s): return b'{"id": "cs_test_9", "url": "https://checkout.stripe.com/c/pay/cs_test_9"}'
+
+        def fake(req, timeout=0):
+            seen['body'], seen['auth'], seen['url'] = req.data.decode(), req.headers['Authorization'], req.full_url
+            return Res()
+
+        self.case.refresh_from_db()
+        with mock.patch('urllib.request.urlopen', fake):
+            sid, url = stripe.create_checkout(self.case.invoice)
+        self.assertEqual((sid, seen['url']), ('cs_test_9', 'https://api.stripe.com/v1/checkout/sessions'))
+        self.assertIn('unit_amount%5D=10000', seen['body'])  # $100.00 still owed, in cents
+        self.assertIn('customer_email=kavita%40example.com', seen['body'])
+        self.assertNotIn('sk_test_x', seen['body'])

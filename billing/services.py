@@ -10,7 +10,7 @@ from accounts.models import Profile, Role
 from cases.models import CaseEvent, CaseStatus
 from work.models import Notification, Task
 
-from .models import METHODS, Invoice, Payment
+from .models import CARD_METHOD, METHODS, Invoice, Payment
 
 
 def money(v):
@@ -59,11 +59,15 @@ def record_payment(case, amount, method, by):
     amount = _amount(amount, 'amount')
     if method not in METHODS:
         raise ValueError('Pick a payment method.')
+    return _record(case, invoice, amount, method, by)
+
+
+def _record(case, invoice, amount, method, by, external_id=None):
     if amount <= 0:
         raise ValueError('Enter an amount.')
     if amount > invoice.balance:
         raise ValueError(f'That is more than the balance of {money(invoice.balance)}.')
-    Payment.objects.create(invoice=invoice, amount=amount, method=method, by=by)
+    Payment.objects.create(invoice=invoice, amount=amount, method=method, by=by, external_id=external_id)
     if invoice.balance <= 0:
         _move(case, CaseStatus.PAID, f'Paid in full: {money(amount)} · {method}', by, 'payment')
         Task.objects.create(title=f'Confirm payment and assign CPA: {case.lead.name} ({case.file_no or case.case_id})',
@@ -71,6 +75,20 @@ def record_payment(case, amount, method, by):
     else:
         CaseEvent.objects.create(case=case, kind='payment', text=f'Partial payment: {money(amount)} · {method}', by=by, at=timezone.now())
     return invoice
+
+
+@transaction.atomic
+def record_card_payment(invoice_number, amount, session_id):
+    """Stripe says the client paid. Records it once (a repeated notice changes nothing). Returns a short result word."""
+    invoice = Invoice.objects.select_for_update().filter(number=invoice_number).select_related('case__lead').first()
+    if not invoice:
+        return 'unknown invoice'
+    if Payment.objects.filter(external_id=session_id).exists():
+        return 'already recorded'
+    if invoice.case.status != CaseStatus.INVOICED or amount > invoice.balance:
+        return 'needs a person'  # paid twice, or after the invoice was settled: Billing must look at it in Stripe
+    _record(invoice.case, invoice, amount, CARD_METHOD, None, external_id=session_id)
+    return 'recorded'
 
 
 @transaction.atomic
