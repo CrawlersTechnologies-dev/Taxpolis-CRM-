@@ -3,6 +3,8 @@ import csv
 import io
 import json
 
+from datetime import datetime, time
+
 from django.db import transaction
 from django.http import HttpResponse
 from django.utils import timezone
@@ -15,6 +17,8 @@ from audit import core as audit
 from cases.models import Case, CaseEvent, CaseStatus, CpaFirm, RefundStatus
 from signin.staff import IsOwner
 from work.models import Notification, Task
+
+from .models import PastFile
 
 CPA_STAGES = [CaseStatus.CPA_REVIEW, CaseStatus.BILLING, CaseStatus.INVOICED, CaseStatus.PAID, CaseStatus.IN_PROGRESS, CaseStatus.ESIGN, CaseStatus.VERIFIED]
 REASONS = ['On leave', 'Left the firm', 'Workload balance', 'Specialist needed']
@@ -107,6 +111,21 @@ def archive_row(c, firms=()):
             'filed_by': f.method if f else 'E-file', 'cpa_firm': firm.name if firm else '', 'firm_id': firm.pk if firm else None}
 
 
+def past_row(p, firms=()):
+    """An old file brought in from the sheet, shown like a closed case."""
+    firm = firm_of(p.file_no, firms)
+    closed = timezone.make_aware(datetime.combine(p.filed_on, time())) if p.filed_on else p.imported_at
+    return {'id': f'PAST-{p.pk}', 'file_no': p.file_no, 'lead_id': p.lead_code or '—', 'name': p.name, 'email': p.email, 'phone': p.phone,
+            'ret': f'{p.kind}-{p.year}' + (f' · {p.file_type}' if p.file_type else ''), 'year': p.year, 'refund': p.refund, 'fee': None, 'closed': closed,
+            'agent': p.agent_name, 'cpa': '', 'filed_by': 'E-file', 'cpa_firm': firm.name if firm else '', 'firm_id': firm.pk if firm else None, 'imported': True}
+
+
+def everything(firms):
+    """Closed cases and imported past files together, newest first."""
+    rows = [archive_row(c, firms) for c in closed_cases()] + [past_row(p, firms) for p in PastFile.objects.all()]
+    return sorted(rows, key=lambda r: r['closed'], reverse=True)
+
+
 def closed_cases():
     return (Case.objects.filter(status=CaseStatus.CLOSED).select_related('lead', 'agent', 'review_cpa', 'exec_cpa', 'invoice', 'filing_record')
             .order_by('-closed_at', '-status_since'))
@@ -117,8 +136,8 @@ class ArchiveView(APIView):
 
     def get(self, request):
         firms = list(CpaFirm.objects.all())
-        rows = [archive_row(c, firms) for c in closed_cases()]
-        return Response({'rows': rows, 'refunds': dict(RefundStatus.choices), 'firms': [{'id': f.pk, 'name': f.name} for f in firms]})
+        rows = everything(firms)
+        return Response({'rows': rows, 'refunds': {**dict(RefundStatus.choices), 'due': 'Due', 'nil': 'Nil'}, 'firms': [{'id': f.pk, 'name': f.name} for f in firms]})
 
 
 class ArchiveFileView(APIView):
@@ -127,6 +146,12 @@ class ArchiveFileView(APIView):
     permission_classes = APIView.permission_classes + [IsOwner]
 
     def get(self, request, case_id):
+        if case_id.upper().startswith('PAST-'):
+            p = PastFile.objects.filter(pk=case_id[5:] if case_id[5:].isdigit() else 0).first()
+            if not p:
+                return Response({'detail': 'File not found.'}, status=http.HTTP_404_NOT_FOUND)
+            audit.record(request, 'archive.view', 'Opened an archived file', f'{p.file_no} · {p.name}')
+            return Response({**past_row(p, list(CpaFirm.objects.all())), 'ssn4': '0000', 'docs': [], 'history': [{'t': p.imported_at, 'text': p.note or 'Imported from the old Google Sheet.'}]})
         c = closed_cases().filter(case_id=case_id.upper()).first()
         if not c:
             return Response({'detail': 'File not found.'}, status=http.HTTP_404_NOT_FOUND)
@@ -146,11 +171,11 @@ class ArchiveExportView(APIView):
         kind = request.query_params.get('type')
         if kind not in ('csv', 'json'):
             return Response({'detail': 'Choose CSV or JSON.'}, status=http.HTTP_400_BAD_REQUEST)
-        cases = list(closed_cases())
+        cases = {c.case_id: c for c in closed_cases()}
         firms = list(CpaFirm.objects.all())
-        rows = [archive_row(c, firms) for c in cases]
+        rows = everything(firms)
         audit.record(request, 'archive.export', f'Exported {len(rows)} archived files as {kind.upper()}', result='alert')
-        refund = dict(RefundStatus.choices)
+        refund = {**dict(RefundStatus.choices), 'due': 'Due', 'nil': 'Nil'}
         if kind == 'csv':
             out = io.StringIO()
             w = csv.writer(out)
@@ -161,8 +186,8 @@ class ArchiveExportView(APIView):
                                               '' if r['fee'] is None else r['fee'], r['closed'].date().isoformat()]])
             res = HttpResponse(out.getvalue(), content_type='text/csv')
         else:
-            data = [{**r, 'closed': r['closed'].isoformat(), 'docs': [{'name': d.name, 'status': d.status} for d in c.docs.all()],
-                     'history': [{'at': e.at.isoformat(), 'text': e.text} for e in c.history.order_by('at', 'id')]} for r, c in zip(rows, cases)]
+            data = [{**r, 'closed': r['closed'].isoformat(), 'docs': [{'name': d.name, 'status': d.status} for d in cases[r['id']].docs.all()] if r['id'] in cases else [],
+                     'history': [{'at': e.at.isoformat(), 'text': e.text} for e in cases[r['id']].history.order_by('at', 'id')] if r['id'] in cases else []} for r in rows]
             res = HttpResponse(json.dumps(data, indent=2), content_type='application/json')
         res['Content-Disposition'] = f'attachment; filename="taxpolis_filed_archive_{timezone.localdate()}.{kind}"'
         return res

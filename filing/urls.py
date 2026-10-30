@@ -1,8 +1,10 @@
 from django.urls import path
 
-from . import admin_tools, views
+from . import admin_tools, sheets, views
 
 urlpatterns = [
+    path('admin/sheet-import', sheets.ImportView.as_view(), name='admin-sheet-import'),
+    path('admin/sheet-import/check', sheets.CheckView.as_view(), name='admin-sheet-check'),
     path('admin/cpa-files', admin_tools.CpaFilesView.as_view(), name='admin-cpa-files'),
     path('admin/cpa-files/move', admin_tools.MoveCpaFilesView.as_view(), name='admin-cpa-move'),
     path('admin/filed-archive', admin_tools.ArchiveView.as_view(), name='admin-archive'),
