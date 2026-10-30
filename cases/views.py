@@ -10,7 +10,7 @@ from audit import core as audit
 from leads.models import Lead
 
 from . import services
-from .models import Case, CaseStatus
+from .models import Case, CaseStatus, DocField
 from .permissions import can_act_on_case, visible_cases_queryset
 from .serializers import CaseDetailSerializer
 
@@ -73,7 +73,8 @@ class CaseMetaView(APIView):
         # the file number each CPA's firm would give the next file, so Process sees the right series when choosing a CPA
         return Response({
             'cpas': [{'id': c.id, 'name': c.full_name, 'next_file_no': services.next_file_no(services.firm_for(c))} for c in cpas],
-            'doc_library': services.DOC_LIBRARY,
+            'doc_library': services.library_names(),
+            'doc_fields': [{'name': f.name, 'auto': f.auto, 'tags': f.tags, 'required': f.required} for f in DocField.objects.filter(active=True)],
         })
 
 

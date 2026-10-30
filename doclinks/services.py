@@ -111,6 +111,15 @@ def sniff(name, data):
     raise ValidationError('Use a real PDF, JPG or PNG file.')
 
 
+def check_type(doc, uploaded):
+    """The document's field may allow only some file types (for example PDF only)."""
+    from cases.services import accepted_types
+    ext = (uploaded.name.rsplit('.', 1)[-1] if '.' in uploaded.name else '').upper().replace('JPEG', 'JPG')
+    allowed = accepted_types(doc.name)
+    if ext in ('PDF', 'JPG', 'PNG') and ext not in allowed:
+        raise ValidationError('This document must be a ' + ' or '.join(sorted(allowed)) + ' file.')
+
+
 def folder():
     path = Path(settings.PRIVATE_FILES_DIR)
     path.mkdir(parents=True, exist_ok=True)

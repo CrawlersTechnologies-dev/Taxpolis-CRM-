@@ -1,8 +1,10 @@
 from django.urls import path
 
-from . import firms, views
+from . import docfields, firms, views
 
 urlpatterns = [
+    path('admin/doc-fields', docfields.FieldsView.as_view(), name='admin-doc-fields'),
+    path('admin/doc-fields/<int:pk>', docfields.FieldView.as_view(), name='admin-doc-field'),
     path('admin/cpa-firms', firms.FirmsView.as_view(), name='admin-cpa-firms'),
     path('admin/cpa-firms/<int:pk>', firms.FirmView.as_view(), name='admin-cpa-firm'),
     path('admin/cpa-firms/<int:pk>/default', firms.DefaultFirmView.as_view(), name='admin-cpa-firm-default'),

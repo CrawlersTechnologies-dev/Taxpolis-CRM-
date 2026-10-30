@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Role
 from audit import core as audit
+from cases import services as cases_services
 from cases.models import CaseDocument, CaseEvent
 from cases.permissions import visible_cases_queryset
 from cases.views import get_case
@@ -57,7 +58,8 @@ class PublicView(APIView):
 def page_json(link):
     case = link.case
     docs = [{'id': d.pk, 'name': d.name, 'status': d.status, 'label': DOC_LABEL[d.status], 'file': d.file or '', 'remark': d.remark if d.status in ('missing', 'rejected') else '',
-             'optional': d.optional, 'added': d.added_by_client, 'hint': HINTS.get(d.name.lower(), '').format(year=case.tax_year, prev=case.tax_year - 1)}
+             'optional': d.optional, 'added': d.added_by_client, 'hint': cases_services.help_for(d.name, case.tax_year) or HINTS.get(d.name.lower(), '').format(year=case.tax_year, prev=case.tax_year - 1),
+             'accept': sorted(cases_services.accepted_types(d.name))}
             for d in case.docs.all()]
     return {'client': case.lead.name.split()[0], 'tax_year': case.tax_year, 'return_type': case.return_type, 'can_upload': services.can_upload(case),
             'docs': docs, 'needed': services.still_needed(case), 'questionnaire_complete': is_complete(case), 'expires_at': link.expires_at, 'max_mb': services.MAX_BYTES // (1024 * 1024)}
@@ -92,6 +94,7 @@ class UploadFileView(PublicView):
         uploaded = request.FILES.get('file')
         if not uploaded:
             raise ValidationError('Choose a file to upload.')
+        services.check_type(doc, uploaded)
         services.save_file(doc, uploaded, source='link')
         audit.record(request, 'doclink.upload', 'Client uploaded a document', f'{case.case_id} · {doc.name}', user=None, label=f'Client · {case.lead.name}')
         return Response(page_json(services.resolve(token)))

@@ -239,3 +239,26 @@ class CpaFirmMember(models.Model):
 
     profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name='cpa_firm_link')
     firm = models.ForeignKey(CpaFirm, on_delete=models.CASCADE, related_name='members')
+
+
+class DocField(models.Model):
+    """A document clients can be asked for (the list agents pick from in "Generate document link").
+
+    `auto` says when it is added to a new link by itself: never, always, or for certain return types (`tags`, such as FBAR).
+    Existing cases keep the documents they were already given; changes here apply to new links.
+    """
+
+    name = models.CharField(max_length=60, unique=True)
+    help = models.CharField(max_length=200, blank=True)  # may use {year} and {prev} for the tax year and the one before
+    required = models.BooleanField(default=True)  # an optional document never holds up Submit
+    auto = models.CharField(max_length=10, default='none')
+    tags = models.JSONField(default=list, blank=True)
+    accept = models.JSONField(default=list)  # file types allowed: PDF, JPG, PNG
+    active = models.BooleanField(default=True)
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return self.name

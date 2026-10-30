@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from accounts.models import Profile, Role
 from work.models import Notification, Task
-from .models import OPTIONAL_DOCS, CpaFirm, CpaFirmMember, Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
+from .models import OPTIONAL_DOCS, CpaFirm, DocField, CpaFirmMember, Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
 
 DOC_LIBRARY = [
     'W-2',
@@ -22,15 +22,41 @@ DOC_LIBRARY = [
 ]
 
 
+def library_names():
+    """The documents agents can pick from: the active document fields (or the built-in list if none have been set up)."""
+    names = list(DocField.objects.filter(active=True).values_list('name', flat=True))
+    return names or DOC_LIBRARY
+
+
 def docs_for_return(return_type: str):
-    """Initial checklist of documents required based on tax return type."""
-    docs = ['W-2', 'Passport / visa (I-797)']
-    if 'FBAR' in return_type:
-        docs.append('India bank balances (FBAR)')
-    if 'Business' in return_type:
-        docs.extend(['Business P&L', '1099-NEC'])
-    docs.append('Prior-year return')
-    return docs
+    """Initial checklist of documents for a return type: every active field that is added to all links, or to this kind of return."""
+    fields = DocField.objects.filter(active=True)
+    if not fields.exists():  # nothing set up yet: the built-in rules
+        docs = ['W-2', 'Passport / visa (I-797)']
+        if 'FBAR' in return_type:
+            docs.append('India bank balances (FBAR)')
+        if 'Business' in return_type:
+            docs.extend(['Business P&L', '1099-NEC'])
+        return docs + ['Prior-year return']
+    return [f.name for f in fields if f.auto == 'all' or (f.auto == 'tags' and any(re.search(re.escape(t), return_type or '', re.I) for t in f.tags))]
+
+
+def is_optional(name):
+    """Whether a document of this name may stay missing: its field says so (or, with no field, the built-in list does)."""
+    field = DocField.objects.filter(name__iexact=name).first()
+    return (not field.required) if field else name.lower() in OPTIONAL_DOCS
+
+
+def help_for(name, year):
+    field = DocField.objects.filter(name__iexact=name).first()
+    return field.help.format(year=year, prev=year - 1) if field and field.help else None
+
+
+def accepted_types(name):
+    """The file types allowed for a document (every type when it has no field of its own)."""
+    field = DocField.objects.filter(name__iexact=name).first()
+    return set(field.accept) if field and field.accept else {'PDF', 'JPG', 'PNG'}
+
 
 
 @transaction.atomic
@@ -68,7 +94,7 @@ def get_or_create_case(lead, by, return_type='Federal + State', docs=None):
 
     # Initial checklist
     for name in (clean_doc_names(docs) or docs_for_return(return_type)):
-        CaseDocument.objects.create(case=case, name=name, status=DocStatus.MISSING, optional=name.lower() in OPTIONAL_DOCS)
+        CaseDocument.objects.create(case=case, name=name, status=DocStatus.MISSING, optional=is_optional(name))
 
     CaseEvent.objects.create(
         case=case,
@@ -86,7 +112,7 @@ def add_document_request(case, name: str, by):
     """Add another document to the case checklist."""
     name = name.strip()
     doc, created = CaseDocument.objects.get_or_create(
-        case=case, name=name, defaults={'status': DocStatus.MISSING}
+        case=case, name=name, defaults={'status': DocStatus.MISSING, 'optional': is_optional(name)}
     )
     if created:
         CaseEvent.objects.create(
