@@ -1,0 +1,56 @@
+"""Who sees clients' full mobile numbers.
+
+The Owner sets, for each team, whether they see the full number, only the last four digits, or nothing. The rule is applied
+on the server in every place that sends a phone number out, so a hidden number never reaches the person's browser.
+The signed-in person is noted once per request (see `set_viewer`); `shown(number)` then gives them the right version.
+"""
+import re
+from contextvars import ContextVar
+
+from .models import PhoneVisibility, Profile, Role
+
+MODES = [('full', 'Full number'), ('last4', 'Last 4 digits only'), ('hidden', 'Hidden')]
+# What each team sees until the Owner changes it.
+DEFAULTS = {Role.CALLER: 'full', Role.PROCESS: 'last4', Role.CPA: 'last4', Role.BILLING: 'full', Role.SUPPORT: 'full', Role.COMPLIANCE: 'full', Role.HR: 'hidden'}
+TEAMS = [(Role.CALLER, 'Agents'), (Role.PROCESS, 'Process team'), (Role.CPA, 'CPA team'), (Role.BILLING, 'Billing team'), (Role.SUPPORT, 'Support team'),
+         (Role.COMPLIANCE, 'Compliance'), (Role.HR, 'HR')]
+
+_mode = ContextVar('phone_mode', default='full')
+
+
+def modes():
+    """The mode for every team: the Owner's choice, or the shipped default."""
+    saved = dict(PhoneVisibility.objects.values_list('role', 'mode'))
+    return {role: saved.get(role, DEFAULTS[role]) for role, _ in TEAMS}
+
+
+def mode_for(profile):
+    if profile is None or profile.role in (Role.OWNER, Role.CLIENT):
+        return 'full'
+    row = PhoneVisibility.objects.filter(role=profile.role).first()
+    return row.mode if row else DEFAULTS.get(profile.role, 'full')
+
+
+def set_viewer(profile):
+    """Called when a request has signed the person in. One small query per request."""
+    _mode.set(mode_for(profile))
+
+
+def reset():
+    _mode.set('full')
+
+
+def can_see_full():
+    return _mode.get() == 'full'
+
+
+def mask(number, mode):
+    digits = re.sub(r'\D', '', str(number or ''))
+    if not number or mode == 'full':
+        return number
+    return 'Hidden' if mode == 'hidden' else '••• ••• ' + digits[-4:]
+
+
+def shown(number):
+    """The number as the person making this request may see it."""
+    return mask(number, _mode.get())

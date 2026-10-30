@@ -1,4 +1,6 @@
 from django.db.models import Count, Max, Q
+
+from accounts import phones
 from django.http import Http404
 from rest_framework import serializers, status as http
 from rest_framework.exceptions import PermissionDenied
@@ -79,7 +81,7 @@ class ConversationView(APIView):
         audit.record(request, 'conversation.view', 'Viewed a client conversation', f'{lead.lead_id} · {lead.name}')
         return Response({
             'lead': {'lead_id': lead.lead_id, 'name': lead.name, 'status': lead.status, 'agent': lead.owner.full_name if lead.owner else None,
-                     'phone': lead.phone, 'email': lead.email,
+                     'phone': phones.shown(lead.phone), 'email': lead.email,
                      'consent': {'call': lead.consent_call, 'whatsapp': lead.consent_whatsapp, 'sms': lead.consent_sms}},
             'case': case, 'messages': [message_json(m) for m in lead.messages.select_related('by')],
             'can_send': sendable and any(not v['reason'] for v in channels.values()),

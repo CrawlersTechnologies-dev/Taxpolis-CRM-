@@ -1,4 +1,6 @@
 from django.conf import settings
+
+from accounts import phones
 from django.db.models import Count, Max, Q
 from django.http import Http404, HttpResponse, HttpResponseForbidden, JsonResponse
 from django.utils import timezone
@@ -84,7 +86,7 @@ class InboxView(APIView):
         cases = {c.lead_id: c for c in Case.objects.filter(lead__in=leads)}
         open_tickets = dict(Ticket.objects.filter(lead__in=leads, status='open').values_list('lead').annotate(n=Count('id')))
         threads = [{
-            'key': f'L:{lead.lead_id}', 'lead_id': lead.lead_id, 'name': lead.name, 'phone': lead.phone,
+            'key': f'L:{lead.lead_id}', 'lead_id': lead.lead_id, 'name': lead.name, 'phone': phones.shown(lead.phone),
             'opted_in': lead.consent_whatsapp, 'unseen': lead.unseen, 'needs_reply': last[lead.pk].direction == 'in',
             'last': {'direction': last[lead.pk].direction, 'text': _preview(last[lead.pk].body), 'at': last[lead.pk].at},
             'case': {'case_id': cases[lead.pk].case_id, 'status': cases[lead.pk].status, 'return_type': cases[lead.pk].return_type} if lead.pk in cases else None,

@@ -1,5 +1,7 @@
 import csv
 
+from accounts import phones
+
 from django.db.models import Q
 from django.http import HttpResponse
 from rest_framework.permissions import BasePermission
@@ -59,7 +61,7 @@ class AuditListView(APIView):
             'counts': {k: AuditEntry.objects.filter(f).count() for k, f in KINDS.items()},
             'dnc': {
                 'total': dnc.count(), 'no_call_consent': Lead.objects.filter(consent_call=False).count(),
-                'numbers': [{'name': l.name, 'phone': l.phone} for l in dnc[:20]],
+                'numbers': [{'name': l.name, 'phone': phones.shown(l.phone)} for l in dnc[:20]],
             },
         })
 

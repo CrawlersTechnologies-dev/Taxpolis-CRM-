@@ -3,6 +3,7 @@ import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
+from accounts import phones
 from securedata.scan import sensitive_kind
 
 from .models import Questionnaire
@@ -190,6 +191,8 @@ def staff_view(case, reveal=False):
             return 'Yes' if v == 'yes' else 'No'
         if spec['kind'] == 'money':
             return f'${Decimal(v):,.2f}'
+        if spec['kind'] == 'tel':
+            return phones.shown(v)
         return v
 
     sections = []

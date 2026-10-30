@@ -13,6 +13,8 @@ from rest_framework.views import APIView
 from audit import core as audit
 
 from . import importer, services
+from accounts import phones
+
 from .models import US_STATES, Lead, LeadSource, Status, Visa
 from .permissions import access_text, actions_for, can, scope, visible_leads
 from .serializers import (
@@ -56,10 +58,12 @@ class LeadListView(APIView):
 
         q = p.get('q', '').strip()
         if q:
-            match = Q(name__icontains=q) | Q(email__icontains=q) | Q(lead_id__icontains=q) | Q(phone__icontains=q)
+            match = Q(name__icontains=q) | Q(email__icontains=q) | Q(lead_id__icontains=q)
             digits = ''.join(c for c in q if c.isdigit())
-            if len(digits) >= 4:
-                match |= Q(phone_key__contains=digits)
+            if phones.can_see_full():
+                match |= Q(phone__icontains=q)
+                if len(digits) >= 4:
+                    match |= Q(phone_key__contains=digits)
             base = base.filter(match)
         if p.get('agent') == 'none':
             base = base.filter(owner__isnull=True)

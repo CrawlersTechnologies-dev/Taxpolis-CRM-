@@ -10,6 +10,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts import phones
 from accounts.models import Role
 from audit import core as audit
 from cases.models import Case, CaseEvent, CaseStatus
@@ -57,7 +58,7 @@ def queue(chosen):
         last = next(iter(c.billing_calls.all()), None)
         inv = getattr(c, 'invoice', None)
         quote = getattr(c, 'quote', None)
-        rows.append({'case_id': c.case_id, 'file_no': c.file_no, 'name': c.lead.name, 'phone': c.lead.phone, 'state': c.lead.state,
+        rows.append({'case_id': c.case_id, 'file_no': c.file_no, 'name': c.lead.name, 'phone': phones.shown(c.lead.phone), 'state': c.lead.state,
                      'status': c.status, 'status_label': c.get_status_display(), 'why': 'Collect refund bank details' if chosen == 'bank' or c.status == CaseStatus.PAID else why(c),
                      'bank_missing': bank, 'lines': quote.lines if quote else [], 'fee': float(inv.total if inv else quote.total_amount) if (inv or quote) else 0.0,
                      'balance': float(inv.balance) if inv else None,

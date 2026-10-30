@@ -81,3 +81,12 @@ class RolePermissions(models.Model):
 
     def __str__(self):
         return f'{self.get_role_display()}: {len(self.changes)} change(s)'
+
+
+class PhoneVisibility(models.Model):
+    """What one team sees of clients' mobile numbers (the Owner sets this on the Mobile numbers screen). No row = the shipped default."""
+
+    role = models.CharField(max_length=20, unique=True, choices=Role.choices)
+    mode = models.CharField(max_length=10)  # full, last4 or hidden
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')

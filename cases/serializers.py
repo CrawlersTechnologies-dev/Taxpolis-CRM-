@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from accounts import phones
+
 from .models import Case, CaseDocument, CaseEvent, CaseReview
 
 
@@ -63,7 +65,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     fileNo = serializers.CharField(source='file_no')
     clientName = serializers.CharField(source='lead.name')
     email = serializers.CharField(source='lead.email')
-    phone = serializers.CharField(source='lead.phone')
+    phone = serializers.SerializerMethodField()
     visa = serializers.CharField(source='lead.visa')
     state = serializers.CharField(source='lead.state')
     ret = serializers.CharField(source='return_type')
@@ -94,6 +96,9 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
             'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4'
         ]
+
+    def get_phone(self, obj):
+        return phones.shown(obj.lead.phone)
 
     def get_statusSince(self, obj):
         return to_ms(obj.status_since)

@@ -133,3 +133,10 @@ class QuestionnaireTests(LeadApiTestCase):
     def test_bad_link_is_a_404_and_no_answers_means_nothing_to_show(self):
         self.assertEqual(self.public.get('/api/upload/nope.nope/questionnaire').status_code, 404)
         self.assertEqual(self.as_(self.owner).get(f'/api/cases/{self.case.case_id}/questionnaire').json()['questionnaire'], None)
+
+    def test_the_team_view_hides_the_clients_number_when_their_team_may_not_see_it(self):
+        self.put({'phone': '+1 (703) 555-0101'})
+        text = lambda who: str(self.as_(who).get(f'/api/cases/{self.case.case_id}/questionnaire').json())
+        self.assertIn('555-0101', text(self.owner))
+        self.assertIn('••• ••• 0101', text(self.process))  # Process sees the last four by default
+        self.assertNotIn('703', text(self.process))

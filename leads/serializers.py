@@ -12,12 +12,16 @@ from .permissions import ROW_ACTIONS, actions_for
 SETTABLE_STATUSES = [s for s in Status if s != Status.CLIENT]
 
 
+from accounts import phones
+
+
 def person(profile):
     return {'id': profile.id, 'name': profile.full_name} if profile else None
 
 
 class LeadListSerializer(serializers.ModelSerializer):
     status_label = serializers.CharField(source='get_status_display')
+    phone = serializers.SerializerMethodField()
     owner = serializers.SerializerMethodField()
     source = serializers.SerializerMethodField()
     untouched = serializers.SerializerMethodField()
@@ -31,6 +35,9 @@ class LeadListSerializer(serializers.ModelSerializer):
     def get_can(self, lead):
         # The buttons on this row (status picker, call, document link, send to Process).
         return actions_for(self.context['request'].user, lead, ROW_ACTIONS)
+
+    def get_phone(self, lead):
+        return phones.shown(lead.phone)
 
     def get_owner(self, lead):
         return person(lead.owner)

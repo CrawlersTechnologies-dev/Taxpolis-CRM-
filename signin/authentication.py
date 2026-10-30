@@ -3,6 +3,7 @@ import logging
 import jwt
 from rest_framework import authentication, exceptions
 
+from accounts import phones
 from accounts.models import Profile
 
 from .tokens import decode_our_token, is_our_token
@@ -38,6 +39,7 @@ class TaxpolisTokenAuthentication(authentication.BaseAuthentication):
             raise exceptions.PermissionDenied('No CRM account for this login. Contact your Admin.')
         if not profile.can_sign_in:
             raise exceptions.PermissionDenied('This account is deactivated. Contact your Admin.')
+        phones.set_viewer(profile)
         return profile, claims
 
     def authenticate_header(self, request):

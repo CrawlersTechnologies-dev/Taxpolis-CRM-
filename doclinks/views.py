@@ -1,4 +1,6 @@
 from django.http import Http404, HttpResponse
+
+from accounts import phones
 from rest_framework import status as http
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny
@@ -156,7 +158,7 @@ class StaffLinkView(APIView):
             raise ValidationError('This case is past the upload stage, so a document link isn’t needed.')
         link, url = services.create_link(case, request.user, request)
         agent = (case.agent.full_name if case.agent else request.user.full_name)
-        return Response({**link_status(case), 'url': url, 'client_email': case.lead.email, 'client_name': case.lead.name, 'client_phone': case.lead.phone,
+        return Response({**link_status(case), 'url': url, 'client_email': case.lead.email, 'client_name': case.lead.name, 'client_phone': phones.shown(case.lead.phone),
                          'agent_name': agent}, status=http.HTTP_201_CREATED)
 
     def delete(self, request, case_id):
