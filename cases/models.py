@@ -217,3 +217,25 @@ class CaseQuote(models.Model):
 
     def __str__(self):
         return f'{self.case.case_id} Quote: ${self.total_amount}'
+
+
+class CpaFirm(models.Model):
+    """A firm of CPAs. Each firm has its own file number series (prefix + number, like TP-0123)."""
+
+    name = models.CharField(max_length=80, unique=True)
+    prefix = models.CharField(max_length=4, unique=True)
+    next_number = models.PositiveIntegerField(default=1)
+    is_default = models.BooleanField(default=False)  # numbers files when Process receives them
+
+    class Meta:
+        ordering = ['-is_default', 'name']
+
+    def __str__(self):
+        return f'{self.name} ({self.prefix})'
+
+
+class CpaFirmMember(models.Model):
+    """Which firm a CPA works for (a CPA is in one firm at most)."""
+
+    profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name='cpa_firm_link')
+    firm = models.ForeignKey(CpaFirm, on_delete=models.CASCADE, related_name='members')

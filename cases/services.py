@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from accounts.models import Profile, Role
 from work.models import Notification, Task
-from .models import OPTIONAL_DOCS, Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
+from .models import OPTIONAL_DOCS, CpaFirm, CpaFirmMember, Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
 
 DOC_LIBRARY = [
     'W-2',
@@ -173,6 +173,34 @@ def client_submit(case):
     return case
 
 
+def firm_for(cpa):
+    """The firm whose file number series a CPA's files use: their own firm, or the default firm."""
+    link = CpaFirmMember.objects.filter(profile=cpa).select_related('firm').first()
+    return link.firm if link else CpaFirm.objects.filter(is_default=True).first()
+
+
+def _number_of(file_no, prefix):
+    head, _, tail = (file_no or '').partition('-')
+    return int(tail) if head == prefix and tail.isdigit() else None
+
+
+def next_file_no(firm):
+    """The next free file number in a firm's series (never one already used, even if the saved counter was set lower)."""
+    if not firm:
+        return Case.allocate_file_no()
+    used = [n for n in (_number_of(f, firm.prefix) for f in Case.objects.filter(file_no__startswith=firm.prefix + '-').values_list('file_no', flat=True)) if n]
+    return f'{firm.prefix}-{max([firm.next_number] + [n + 1 for n in used]):04d}'
+
+
+def claim_file_no(file_no):
+    """A file number was given to a case: move that firm's counter past it."""
+    for firm in CpaFirm.objects.select_for_update():
+        n = _number_of(file_no, firm.prefix)
+        if n and n >= firm.next_number:
+            firm.next_number = n + 1
+            firm.save(update_fields=['next_number'])
+
+
 @transaction.atomic
 def approve_case(case, cpa: Profile, by: Profile, file_no: str = None):
     """Process team approves all documents and forwards to CPA for quoting."""
@@ -181,12 +209,13 @@ def approve_case(case, cpa: Profile, by: Profile, file_no: str = None):
     if case.docs.filter(status=DocStatus.MISSING, optional=False).exists():
         raise ValueError('Cannot approve case with missing documents.')
 
-    file_no = (file_no or case.file_no or Case.allocate_file_no()).strip().upper()
+    file_no = (file_no or case.file_no or next_file_no(firm_for(cpa))).strip().upper()
     conflict = Case.objects.exclude(pk=case.pk).filter(file_no=file_no).exists()
     if conflict:
         raise ValueError(f'File number {file_no} is already used by another file.')
 
     case.file_no = file_no
+    claim_file_no(file_no)
     case.review_cpa = cpa
     case.status = CaseStatus.CPA_REVIEW
     case.status_since = timezone.now()

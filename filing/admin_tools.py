@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Profile, Role
 from audit import core as audit
-from cases.models import Case, CaseEvent, CaseStatus, RefundStatus
+from cases.models import Case, CaseEvent, CaseStatus, CpaFirm, RefundStatus
 from signin.staff import IsOwner
 from work.models import Notification, Task
 
@@ -92,14 +92,19 @@ class MoveCpaFilesView(APIView):
 
 # ---- the archive of closed files ----
 
-def archive_row(c):
+def firm_of(file_no, firms):
+    return next((f for f in firms if (file_no or '').startswith(f.prefix + '-')), None)
+
+
+def archive_row(c, firms=()):
     f = getattr(c, 'filing_record', None)
+    firm = firm_of(c.file_no, firms)
     inv = getattr(c, 'invoice', None)
     cpa = c.exec_cpa or c.review_cpa
     return {'id': c.case_id, 'file_no': c.file_no or c.case_id, 'lead_id': c.lead.lead_id, 'name': c.lead.name, 'email': c.lead.email, 'phone': c.lead.phone,
             'ret': f'REG-{c.tax_year}', 'year': c.tax_year, 'refund': c.refund_status or '', 'fee': float(inv.total) if inv else None,
             'closed': c.closed_at or c.status_since, 'agent': c.agent.full_name if c.agent else '', 'cpa': cpa.full_name if cpa else '',
-            'filed_by': f.method if f else 'E-file'}
+            'filed_by': f.method if f else 'E-file', 'cpa_firm': firm.name if firm else '', 'firm_id': firm.pk if firm else None}
 
 
 def closed_cases():
@@ -111,8 +116,9 @@ class ArchiveView(APIView):
     permission_classes = APIView.permission_classes + [IsOwner]
 
     def get(self, request):
-        rows = [archive_row(c) for c in closed_cases()]
-        return Response({'rows': rows, 'refunds': dict(RefundStatus.choices)})
+        firms = list(CpaFirm.objects.all())
+        rows = [archive_row(c, firms) for c in closed_cases()]
+        return Response({'rows': rows, 'refunds': dict(RefundStatus.choices), 'firms': [{'id': f.pk, 'name': f.name} for f in firms]})
 
 
 class ArchiveFileView(APIView):
@@ -126,7 +132,7 @@ class ArchiveFileView(APIView):
             return Response({'detail': 'File not found.'}, status=http.HTTP_404_NOT_FOUND)
         details = getattr(c.lead, 'protected', None)
         audit.record(request, 'archive.view', 'Opened an archived file', f'{c.case_id} · {c.lead.name}')
-        return Response({**archive_row(c), 'ssn4': details.ssn_last4 if details and details.ssn_last4 else '0000',
+        return Response({**archive_row(c, list(CpaFirm.objects.all())), 'ssn4': details.ssn_last4 if details and details.ssn_last4 else '0000',
                          'docs': [{'name': d.name, 'status': d.get_status_display()} for d in c.docs.all()],
                          'history': [{'t': e.at, 'text': e.text} for e in c.history.order_by('at', 'id')]})
 
@@ -141,16 +147,17 @@ class ArchiveExportView(APIView):
         if kind not in ('csv', 'json'):
             return Response({'detail': 'Choose CSV or JSON.'}, status=http.HTTP_400_BAD_REQUEST)
         cases = list(closed_cases())
-        rows = [archive_row(c) for c in cases]
+        firms = list(CpaFirm.objects.all())
+        rows = [archive_row(c, firms) for c in cases]
         audit.record(request, 'archive.export', f'Exported {len(rows)} archived files as {kind.upper()}', result='alert')
         refund = dict(RefundStatus.choices)
         if kind == 'csv':
             out = io.StringIO()
             w = csv.writer(out)
-            w.writerow(['File no', 'Lead ID', 'Client', 'Email', 'Phone', 'Filing', 'CPA', 'Filed by', 'Refund status', 'Fee', 'Closed'])
+            w.writerow(['File no', 'Lead ID', 'Client', 'Email', 'Phone', 'Filing', 'CPA firm', 'CPA', 'Filed by', 'Refund status', 'Fee', 'Closed'])
             for r in rows:
                 cell = lambda v: ("'" + v if isinstance(v, str) and v[:1] in '=+-@' else v)  # a name or note can't run as a spreadsheet formula
-                w.writerow([cell(x) for x in [r['file_no'], r['lead_id'], r['name'], r['email'], r['phone'], r['ret'], r['cpa'], r['filed_by'], refund.get(r['refund'], ''),
+                w.writerow([cell(x) for x in [r['file_no'], r['lead_id'], r['name'], r['email'], r['phone'], r['ret'], r['cpa_firm'], r['cpa'], r['filed_by'], refund.get(r['refund'], ''),
                                               '' if r['fee'] is None else r['fee'], r['closed'].date().isoformat()]])
             res = HttpResponse(out.getvalue(), content_type='text/csv')
         else:

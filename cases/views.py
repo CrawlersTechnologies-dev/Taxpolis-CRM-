@@ -70,8 +70,9 @@ class CaseMetaView(APIView):
 
     def get(self, request):
         cpas = Profile.objects.filter(role=Role.CPA).exclude(status=Profile.Status.DEACTIVATED)
+        # the file number each CPA's firm would give the next file, so Process sees the right series when choosing a CPA
         return Response({
-            'cpas': [{'id': c.id, 'name': c.full_name} for c in cpas],
+            'cpas': [{'id': c.id, 'name': c.full_name, 'next_file_no': services.next_file_no(services.firm_for(c))} for c in cpas],
             'doc_library': services.DOC_LIBRARY,
         })
 

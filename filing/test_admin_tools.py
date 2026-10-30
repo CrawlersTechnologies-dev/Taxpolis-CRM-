@@ -103,7 +103,7 @@ class ArchiveTests(AdminToolsTestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn('attachment', r['Content-Disposition'])
         rows = list(csv.reader(io.StringIO(r.content.decode())))
-        self.assertEqual((rows[0][0], rows[1][0], rows[1][2], rows[1][8]), ('File no', 'TP-7001', 'Client 1', 'Refund'))
+        self.assertEqual((rows[0][0], rows[1][0], rows[1][2], rows[1][9]), ('File no', 'TP-7001', 'Client 1', 'Refund'))
         r = self.get(self.owner, '/api/admin/filed-archive/export?type=json')
         self.assertEqual(json.loads(r.content)[0]['file_no'], 'TP-7001')
         self.assertEqual(self.get(self.owner, '/api/admin/filed-archive/export?type=xml').status_code, 400)
