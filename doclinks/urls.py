@@ -1,8 +1,10 @@
 from django.urls import path
 
-from . import views
+from . import admin_views, views
 
 urlpatterns = [
+    path('admin/doc-links', admin_views.LinksView.as_view(), name='admin-doc-links'),
+    path('admin/doc-links/<str:case_id>', admin_views.LinkView.as_view(), name='admin-doc-link'),
     # public: the secret link is the key
     path('upload/<str:token>', views.UploadPageView.as_view(), name='upload-page'),
     path('upload/<str:token>/docs', views.AddDocView.as_view(), name='upload-add-doc'),

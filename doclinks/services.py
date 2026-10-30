@@ -45,11 +45,11 @@ def url_for(link, secret):
 
 
 @transaction.atomic
-def create_link(case, by, request=None):
+def create_link(case, by, request=None, days=None):
     """A new link for this case; any earlier one stops working. Returns (link, url): the url is shown once."""
     now = timezone.now()
     DocLink.objects.filter(case=case, revoked_at__isnull=True).update(revoked_at=now)
-    link = DocLink(case=case, created_by=by, expires_at=now + timedelta(days=LINK_DAYS))
+    link = DocLink(case=case, created_by=by, expires_at=now + timedelta(days=days or LINK_DAYS))
     secret = secrets.token_urlsafe(32)
     link.secret_hash = hash_code(link.id, 'upload:' + secret)
     link.save()
