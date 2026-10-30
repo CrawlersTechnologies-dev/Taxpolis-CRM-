@@ -6,7 +6,7 @@ from datetime import timedelta
 from django.http import Http404
 from django.utils import timezone
 from rest_framework import status as http
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -18,6 +18,8 @@ from cases.models import Case, CaseStatus
 from leads.models import Lead
 from messaging.models import ClientMessage
 from billing import stripe
+
+from . import control
 from securedata.models import ProtectedDetails
 from securedata.scan import sensitive_kind
 from tickets.models import CATEGORIES, Ticket, TicketMessage
@@ -101,7 +103,17 @@ class MyCaseView(APIView):
         if lead:
             msgs = ClientMessage.objects.filter(lead__in=own_leads(request.user), channel='email', direction='out', delivery='sent').order_by('-at')[:6]
             emails = [{'subject': m.subject or '(no subject)', 'body': m.body[:300], 'at': m.at} for m in msgs]
-        return Response({'cases': [case_json(c) for c in cases], 'emails': emails, 'name': lead.name if lead else request.user.full_name})
+        show = {k: control.section_on(k) for k, *_ in control.SECTIONS}
+        out = [case_json(c) for c in cases]
+        for c in out:  # a hidden section is left out of what the server sends
+            if not show['docs']:
+                c['docs'], c['docs_missing'] = [], 0
+            if not show['fee']:
+                c['invoice'] = None
+            if not show['refunds']:
+                c['refund'] = None
+        return Response({'cases': out, 'emails': emails if show['emails'] else [], 'name': lead.name if lead else request.user.full_name,
+                         'sections': show, 'pages': {k: control.page_on(k) for k, *_ in control.PAGES}, 'banners': control.banners_for(list(cases))})
 
 
 class MyDetailsView(APIView):
@@ -147,6 +159,11 @@ class TicketsView(APIView):
     allow_clients = True
     permission_classes = APIView.permission_classes + [IsClient]
 
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if not control.page_on('phelp'):
+            raise PermissionDenied('Help requests are not available right now.')
+
     def get(self, request):
         tickets = own_tickets(request.user).prefetch_related('messages__by')
         return Response({'tickets': [ticket_json(t) for t in tickets], 'categories': CATEGORIES})
@@ -171,6 +188,11 @@ class TicketsView(APIView):
 class TicketReplyView(APIView):
     allow_clients = True
     permission_classes = APIView.permission_classes + [IsClient]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if not control.page_on('phelp'):
+            raise PermissionDenied('Help requests are not available right now.')
 
     def post(self, request, ticket_id):
         t = own_tickets(request.user).filter(ticket_id=ticket_id.upper()).first()

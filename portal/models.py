@@ -23,3 +23,27 @@ class ClientCode(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+class PortalSettings(models.Model):
+    """What clients get in their portal (one row, id 1). The Owner changes it on Admin → Client portal."""
+
+    hidden_sections = models.JSONField(default=list, blank=True)  # section keys the Owner turned off
+    pages_off = models.JSONField(default=list, blank=True)  # sidebar page keys the Owner turned off
+
+
+class PortalBanner(models.Model):
+    """A notice shown at the top of clients' portals, for everyone or for clients in a certain situation."""
+
+    title = models.CharField(max_length=80)
+    text = models.CharField(max_length=300)
+    tone = models.CharField(max_length=10, default='blue')
+    audience = models.CharField(max_length=10, default='all')
+    starts = models.DateField(null=True, blank=True)
+    ends = models.DateField(null=True, blank=True)
+    link = models.URLField(max_length=300, blank=True)
+    link_text = models.CharField(max_length=40, blank=True)
+    on = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['-id']

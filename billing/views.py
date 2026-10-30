@@ -13,6 +13,7 @@ from cases.models import CaseStatus
 from cases.serializers import CaseDetailSerializer
 from cases.views import get_case
 
+from portal import control
 from portal.data import IsClient, own_cases
 
 from . import services, stripe
@@ -83,7 +84,7 @@ class PayView(APIView):
     def post(self, request):
         case = own_cases(request.user).filter(case_id=str(request.data.get('case', '')).upper()).first()
         invoice = getattr(case, 'invoice', None)
-        if not invoice or case.status != CaseStatus.INVOICED or invoice.balance <= 0:
+        if not control.section_on('fee') or not invoice or case.status != CaseStatus.INVOICED or invoice.balance <= 0:
             return Response({'detail': 'There is nothing to pay on this case.'}, status=http.HTTP_400_BAD_REQUEST)
         try:
             _, url = stripe.create_checkout(invoice)

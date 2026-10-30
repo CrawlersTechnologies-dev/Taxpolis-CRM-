@@ -18,6 +18,7 @@ from django.contrib import admin
 from django.urls import include, path
 
 from accounts.phone_admin import PhoneVisibilityView
+from portal import control as portal_control
 from accounts.rolesapi import RoleResetView, RolesView, RoleView
 from accounts.views import MeView, ScreenView
 
@@ -27,6 +28,9 @@ urlpatterns = [
     path('api/screens/<slug:screen>', ScreenView.as_view(), name='screen'),
     path('api/admin/roles', RolesView.as_view(), name='roles'),
     path('api/admin/phone-visibility', PhoneVisibilityView.as_view(), name='phone-visibility'),
+    path('api/admin/portal', portal_control.PortalControlView.as_view(), name='admin-portal'),
+    path('api/admin/portal/banners', portal_control.BannersView.as_view(), name='admin-portal-banners'),
+    path('api/admin/portal/banners/<int:pk>', portal_control.BannerView.as_view(), name='admin-portal-banner'),
     path('api/admin/roles/<slug:role>', RoleView.as_view(), name='role'),
     path('api/admin/roles/<slug:role>/reset', RoleResetView.as_view(), name='role-reset'),
     path('api/', include('leads.urls')),

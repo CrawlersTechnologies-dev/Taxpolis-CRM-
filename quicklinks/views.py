@@ -1,10 +1,12 @@
 from urllib.parse import urlparse
 
 from rest_framework import status as http
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from audit import core as audit
+from portal import control
 from signin.staff import IsOwner
 
 from .models import QuickLink
@@ -36,6 +38,8 @@ class QuickLinksView(APIView):
     allow_clients = True
 
     def get(self, request):
+        if getattr(request.user, 'role', None) == 'client' and not control.page_on('ptools'):
+            raise PermissionDenied('The tax tools page is not available right now.')
         owner = getattr(request.user, 'role', None) == 'owner' and request.query_params.get('all') == '1'
         qs = QuickLink.objects.all() if owner else QuickLink.objects.filter(on=True)
         return Response({'links': [link_json(q) for q in qs], 'icons': ICONS})

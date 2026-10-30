@@ -245,6 +245,9 @@ def nav_for(profile):
     from .roleperms import effective
 
     base = ROLE_NAV.get(profile.role, [])
+    if profile.role == Role.CLIENT:
+        from portal.control import client_nav
+        return client_nav(base)  # without the pages the Owner turned off
     if profile.role == Role.OWNER or profile.role not in EDITABLE_ROLES:
         return base
     now, shipped = effective(profile), defaults(profile.role)
