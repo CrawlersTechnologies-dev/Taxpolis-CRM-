@@ -98,3 +98,10 @@ class FirmTests(APITestCase):
         self.new_firm(cpas=[self.meera.pk])
         meta = self.call(self.process, 'get', '/api/cases/meta').json()
         self.assertEqual({c['name']: c['next_file_no'] for c in meta['cpas']}, {'Meera Rao': 'NC-0050', 'Suresh Iyer': 'TP-0001'})
+
+    def test_the_case_says_who_the_agent_and_cpas_are_by_id(self):
+        c = self.case_for(40)
+        services.approve_case(c, self.meera, self.process)
+        d = self.call(self.owner, 'get', f'/api/cases/{c.case_id}').json()
+        self.assertEqual((d['agentId'], d['reviewCpaId'], d['execCpaId']), (self.agent.pk, self.meera.pk, None))
+        self.assertEqual((d['agent'], d['reviewCpa']), ('Anita K.', 'Meera Rao'))

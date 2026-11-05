@@ -71,8 +71,11 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     ret = serializers.CharField(source='return_type')
     statusSince = serializers.SerializerMethodField()
     agent = serializers.SerializerMethodField()
+    agentId = serializers.IntegerField(source='agent_id', read_only=True)
     reviewCpa = serializers.SerializerMethodField()
+    reviewCpaId = serializers.IntegerField(source='review_cpa_id', read_only=True)
     execCpa = serializers.SerializerMethodField()
+    execCpaId = serializers.IntegerField(source='exec_cpa_id', read_only=True)
     docs = CaseDocumentSerializer(many=True, read_only=True)
     reviews = CaseReviewSerializer(many=True, read_only=True)
     history = CaseEventSerializer(many=True, read_only=True)
@@ -92,7 +95,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         model = Case
         fields = [
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'visa', 'state', 'ret',
-            'status', 'statusSince', 'round', 'agent', 'reviewCpa', 'execCpa',
+            'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
             'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4'
         ]
