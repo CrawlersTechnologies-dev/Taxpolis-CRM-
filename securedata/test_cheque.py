@@ -42,9 +42,9 @@ class ChequeTests(LeadApiTestCase):
         with connection.cursor() as cur:
             cur.execute('SELECT cheque_address FROM securedata_protecteddetails')
             raw = cur.fetchone()[0]
-        self.assertNotIn('Elm', raw)
+        self.assertNotIn('12 Elm Street', raw)  # the whole street, not 3 letters that random ciphertext could contain by chance
         self.assertEqual(json.loads(ProtectedDetails.objects.get().cheque_address)['street'], '12 Elm Street')
-        self.assertNotIn('Elm', json.dumps(list(AuditEntry.objects.values_list('event', 'record'))))
+        self.assertNotIn('Elm Street', json.dumps(list(AuditEntry.objects.values_list('event', 'record'))))
 
     def test_who_may_set_it(self):
         for who in (self.process, self.support, self.owner):
