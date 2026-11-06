@@ -100,6 +100,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     irsMode = serializers.SerializerMethodField()
     docsIn = serializers.SerializerMethodField()
     taxYear = serializers.IntegerField(source='tax_year', read_only=True)
+    family = serializers.SerializerMethodField()
     cpaBack = serializers.JSONField(source='cpa_back', read_only=True)
 
     class Meta:
@@ -108,7 +109,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
-            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'taxYear'
+            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'taxYear', 'family'
         ]
 
     def get_oldFileNos(self, obj):
@@ -174,6 +175,13 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'lastFee': float(obj.quote.last_fee) if obj.quote.last_fee is not None and self._sees('prev') else None,
             'client': self._client_copy(obj.quote),
         }
+
+    def get_family(self, obj):
+        who = phones.viewer()
+        if who is not None and who.role not in ('owner', 'billing', 'cpa', 'process', 'support'):
+            return None
+        from questionnaire.services import family_for
+        return family_for(obj)
 
     def get_docsIn(self, obj):
         return {'t': to_ms(obj.docs_in_at), 'n': obj.docs_in_count} if obj.docs_in_at else None

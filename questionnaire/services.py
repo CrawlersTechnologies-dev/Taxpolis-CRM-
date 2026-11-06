@@ -84,6 +84,8 @@ def _one(spec, value, old=None):
     text = re.sub(r'[ \t]+', ' ', str(value)).strip()
     if len(text) > LIMITS.get(kind, 200):
         raise ValueError(f'{label}: that is too long.')
+    if spec.get('key') == 'in_pin' and not re.fullmatch(r'\d{6}', text):
+        raise ValueError(f'{label}: a PIN code has 6 digits.')
     if kind == 'email' and not EMAIL.match(text):
         raise ValueError(f'{label}: enter a valid email address.')
     if sensitive_kind(text):
@@ -142,9 +144,11 @@ def save(case, incoming):
     lines = [Decimal(answers[k]) for k in EXPENSE_LINES if answers.get(k)]
     if lines and not answers.get('exp_total'):
         answers['exp_total'] = str(sum(lines).quantize(Decimal('0.01')))  # no total typed: the sum of the lines
+    before = family_state(existing)
     q.answers = json.dumps(answers, ensure_ascii=False)
     q.complete = not missing(answers)
     q.save()
+    after_save(case, before)
     return q, {}
 
 
@@ -172,7 +176,7 @@ def page(case):
     saved = load(case)
     answers = {**prefill(case), **saved}
     return {'sections': [_section_json(s) for s in SECTIONS], 'answers': masked(answers), 'complete': is_complete(case),
-            'missing': len(missing(answers))}
+            'missing': len(missing(answers)), 'family': family_state(answers)}
 
 
 def _section_json(s):
@@ -218,3 +222,42 @@ def staff_view(case, reveal=False):
         if rows:
             sections.append({'title': s['title'], 'rows': rows})
     return {'complete': q.complete, 'updated_at': q.updated_at, 'sections': sections}
+
+
+# ---- family details: who needs an SSN / ITIN, and which are on file ----
+def _has_tin(v):
+    return len(digits(v)) == 9
+
+
+def family_state(answers):
+    """How complete the family numbers and addresses are. Counts only: no number ever leaves this function."""
+    a = answers or {}
+    married = a.get('marital') == 'Married'
+    deps = [d for d in (a.get('dependents') or []) if d.get('name')] if a.get('marital') != 'Single' and a.get('has_dependents') == 'yes' else []
+    need = 1 + (1 if married else 0) + len(deps)
+    have = (1 if _has_tin(a.get('ssn')) else 0) + (1 if married and _has_tin(a.get('spouse_ssn')) else 0) + sum(1 for d in deps if _has_tin(d.get('ssn')))
+    us = all(a.get(k) for k in ('street', 'city', 'state', 'zip'))
+    return {'need': need, 'have': have, 'missing': max(0, need - have), 'us_address': us, 'india_address': bool(a.get('in_address')),
+            'spouse': married, 'dependants': len(deps), 'complete': have >= need and us}
+
+
+def family_for(case):
+    return family_state({**prefill(case), **load(case)})
+
+
+COLLECT_TASK = 'Collect SSN / ITIN: '
+
+
+def after_save(case, before):
+    """When the last missing number or the US address arrives, close Billing's task and tell Billing and the CPA."""
+    from datetime import timedelta  # noqa: F401
+    from django.utils import timezone
+    from cases.models import CaseEvent
+    from work.models import Notification, Task
+    now_state = family_for(case)
+    if now_state['complete'] and not before['complete']:
+        Task.objects.filter(lead=case.lead, done=False, title__startswith=COLLECT_TASK).update(done=True, done_at=timezone.now())
+        CaseEvent.objects.create(case=case, kind='sheet', by_client=True, at=timezone.now(),
+                                 text=f'Client added family SSN / ITIN and addresses · {now_state["have"]} of {now_state["need"]} numbers')
+        for who in {case.exec_cpa, case.review_cpa} - {None}:
+            Notification.objects.create(recipient=who, text=f'{case.lead.name} added all family SSN / ITIN numbers', lead=case.lead)

@@ -188,3 +188,66 @@ class StaffExportTests(SheetCase):
         self.assertEqual(self.as_(self.anita).get(url).status_code, 403)
         RolePermissions.objects.update_or_create(role=Role.CPA, defaults={'changes': {'data.cdfxl': False}})
         self.assertEqual(self.as_(self.cpa).get(url).status_code, 403)
+
+
+class FamilyTests(SheetCase):
+    def put(self, answers):
+        r = self.c('put', '/api/portal/sheet', {'answers': answers}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()['family']
+
+    def test_progress_counts_you_your_spouse_and_each_dependant(self):
+        f = self.put({'marital': 'Single'})
+        self.assertEqual((f['need'], f['have'], f['spouse'], f['dependants'], f['us_address']), (1, 0, False, 0, False))
+        f = self.put({'marital': 'Married', 'ssn': '123-45-6789', 'has_dependents': 'yes', 'dependents': [{'name': 'Kid One', 'relationship': 'Son'}, {'name': 'Kid Two', 'ssn': '987-65-4321'}]})
+        self.assertEqual((f['need'], f['have'], f['missing'], f['dependants']), (4, 2, 2, 2))
+        f = self.put({'marital': 'Single'})  # dependants don't count for a single filer
+        self.assertEqual((f['need'], f['dependants']), (1, 0))
+
+    def test_the_india_address_is_saved_and_the_pin_is_checked(self):
+        self.put({'in_address': '12 MG Road', 'in_city': 'Bengaluru', 'in_state': 'Karnataka', 'in_pin': '560001'})
+        self.assertTrue(self.c('get', '/api/portal/sheet').json()['family']['india_address'])
+        r = self.c('put', '/api/portal/sheet', {'answers': {'in_pin': '56'}}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('6 digits', r.json()['detail'])
+
+    def test_numbers_never_appear_in_the_family_summary(self):
+        f = self.put({'ssn': '123-45-6789', 'street': '1 Main', 'city': 'Plano', 'state': 'Texas', 'zip': '75024'})
+        self.assertNotIn('6789', str(f))
+        self.assertEqual((f['have'], f['us_address'], f['complete']), (1, True, True))
+
+    def test_billing_is_asked_to_collect_the_numbers_after_payment_and_the_task_closes_itself(self):
+        from billing.models import Invoice
+        from billing import services as billing
+        from work.models import Notification, Task
+        billing_user = Profile.objects.create(email='bill@x.com', role=Role.BILLING, full_name='Bill', status='active')
+        self.case.status = 'invoiced'
+        self.case.save()
+        Invoice.objects.create(case=self.case, number='INV-9', fee=100)
+        billing.record_payment(self.case, 100, 'Zelle', billing_user)
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.status, 'paid')
+        task = Task.objects.get(title__startswith='Collect SSN / ITIN', done=False)
+        self.assertIn('0 of 1 numbers', task.title)
+        billing.record_payment  # only one task, even if asked again
+        billing.ask_for_numbers(self.case)
+        self.assertEqual(Task.objects.filter(title__startswith='Collect SSN').count(), 1)
+        self.put({'ssn': '123-45-6789', 'street': '1 Main', 'city': 'Plano', 'state': 'Texas', 'zip': '75024'})
+        task.refresh_from_db()
+        self.assertTrue(task.done)
+        self.assertTrue(self.case.history.filter(text__startswith='Client added family SSN / ITIN').exists())
+
+    def test_confirming_the_payment_does_not_close_the_collect_task(self):
+        from billing import services as billing
+        from work.models import Task
+        billing_user = Profile.objects.create(email='bill@x.com', role=Role.BILLING, full_name='Bill', status='active')
+        self.case.status = 'paid'
+        self.case.save()
+        billing.ask_for_numbers(self.case)
+        billing.confirm_payment(self.case, self.cpa, billing_user)
+        self.assertTrue(Task.objects.filter(title__startswith='Collect SSN', done=False).exists())
+
+    def test_who_sees_the_family_counts_on_a_case(self):
+        self.c('put', '/api/portal/sheet', {'answers': {'ssn': '123-45-6789'}}, format='json')
+        self.assertEqual(self.as_(self.owner).get(f'/api/cases/{self.case.case_id}').json()['family']['have'], 1)
+        self.assertEqual(self.as_(self.anita).get(f'/api/cases/{self.case.case_id}').json()['family'], None)

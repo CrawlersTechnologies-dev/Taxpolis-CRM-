@@ -73,6 +73,7 @@ def _record(case, invoice, amount, method, by, external_id=None):
     Payment.objects.create(invoice=invoice, amount=amount, method=method, by=by, external_id=external_id)
     if invoice.balance <= 0:
         _move(case, CaseStatus.PAID, f'Paid in full: {money(amount)} · {method}', by, 'payment')
+        ask_for_numbers(case)
         Task.objects.create(title=f'Confirm payment and assign CPA: {case.lead.name} ({case.file_no or case.case_id})',
                             role=Role.BILLING, lead=case.lead, due_at=timezone.now() + timedelta(days=1))
     else:
@@ -116,7 +117,7 @@ def confirm_payment(case, cpa, by):
     case.exec_cpa = cpa
     case.save(update_fields=['exec_cpa'])
     _move(case, CaseStatus.IN_PROGRESS, f'Payment confirmed; assigned to {cpa.full_name} for filing', by, 'work')
-    Task.objects.filter(lead=case.lead, role=Role.BILLING, done=False).update(done=True, done_at=timezone.now())
+    Task.objects.filter(lead=case.lead, role=Role.BILLING, done=False).exclude(title__startswith='Collect SSN').update(done=True, done_at=timezone.now())
     Task.objects.create(title=f'File the return: {case.lead.name} ({case.file_no or case.case_id})', assignee=cpa, lead=case.lead,
                         due_at=timezone.now() + timedelta(days=3))
     Notification.objects.create(recipient=cpa, text=f'Payment confirmed. File the return for {case.lead.name} ({case.file_no or case.case_id})', lead=case.lead)
@@ -208,3 +209,12 @@ def reset_client_copy(case, by):
     quote.save(update_fields=['client_lines', 'client_note', 'from_refund', 'client_base', 'client_log'])
     CaseEvent.objects.create(case=case, kind='quote', by=by, at=timezone.now(), text='Client version removed; the client sees the CPA version (' + by.full_name + ')')
     return quote
+
+
+def ask_for_numbers(case):
+    """After payment: if the family's SSN / ITIN numbers or the US address are still missing, Billing is asked to collect them."""
+    from questionnaire import services as q
+    st = q.family_for(case)
+    if st['complete'] or Task.objects.filter(lead=case.lead, done=False, title__startswith=q.COLLECT_TASK).exists():
+        return
+    Task.objects.create(title=f'{q.COLLECT_TASK}{case.lead.name} ({st["have"]} of {st["need"]} numbers)', role=Role.BILLING, lead=case.lead, due_at=timezone.now() + timedelta(days=2))
