@@ -294,12 +294,18 @@ def approve_case(case, cpa: Profile, by: Profile, file_no: str = None):
     if conflict:
         raise ValueError(f'File number {file_no} is already used by another file.')
 
+    back = case.cpa_back
     case.file_no = file_no
     claim_file_no(file_no)
     case.review_cpa = cpa
     case.status = CaseStatus.CPA_REVIEW
     case.status_since = timezone.now()
-    case.save(update_fields=['file_no', 'review_cpa', 'status', 'status_since'])
+    case.cpa_back = None
+    case.save(update_fields=['file_no', 'review_cpa', 'status', 'status_since', 'cpa_back'])
+    if back:
+        CaseEvent.objects.create(case=case, kind='review', text=f'Re-checked after the CPA’s remarks · back to {cpa.full_name}', by=by, at=timezone.now())
+        if cpa.pk != back.get('by_id') and back.get('by_id'):
+            Notification.objects.create(recipient_id=back['by_id'], text=f'{case.lead.name} was re-checked and given to {cpa.full_name}', lead=case.lead)
 
     CaseReview.objects.create(
         case=case,
@@ -349,6 +355,9 @@ def return_case(case, remarks: str, by: Profile):
     rejected_docs = list(case.docs.filter(status=DocStatus.REJECTED).values_list('name', flat=True))
     if not rejected_docs:
         raise ValueError('Flag at least one document before returning.')
+    back = case.cpa_back
+    if back and 'CPA' not in remarks:  # the agent sees what the CPA asked for
+        remarks = f"{remarks} (CPA {back['by']}: {back['remarks']})"
 
     case.status = CaseStatus.RETURNED
     case.status_since = timezone.now()
@@ -497,3 +506,42 @@ def submit_quotation(case, lines: list, note: str, by: Profile, fee_min=None, fe
     )
 
     return quote
+
+
+CPA_BACK_WHY = ['Document missing', 'Document unclear or wrong', 'Document is for the wrong tax year', 'Need more information from the client',
+                'File type or filing is wrong', 'Other']
+
+
+@transaction.atomic
+def cpa_send_back(case, by: Profile, why, remarks, doc_ids, other, want):
+    """The CPA finds something missing or wrong before quoting and sends the file back to Process with remarks."""
+    if case.status != CaseStatus.CPA_REVIEW:
+        raise ValueError('Only a file waiting for the CPA\'s quote can be sent back.')
+    remarks = str(remarks or '').strip()
+    if why not in CPA_BACK_WHY:
+        raise ValueError('Pick a reason.')
+    if len(remarks) < 5:
+        raise ValueError('Add remarks so Process knows what to fix.')
+    if want not in ('agent', 'fix'):
+        raise ValueError('Say what Process should do.')
+    other = str(other or '').strip()[:200]
+    docs = list(case.docs.filter(pk__in=[int(d) for d in (doc_ids or []) if str(d).isdigit()]))
+    now = timezone.now()
+    for d in docs:
+        d.status, d.remark = DocStatus.REJECTED, remarks
+        d.save(update_fields=['status', 'remark'])
+    last = case.reviews.filter(result='approved').order_by('-at').first()
+    to = last.by if last and last.by and last.by.role == Role.PROCESS and last.by.status != Profile.Status.DEACTIVATED else None
+    case.cpa_back = {'by': by.full_name, 'by_id': by.pk, 'at': now.isoformat(), 'why': why, 'remarks': remarks, 'docs': [d.name for d in docs], 'other': other, 'want': want}
+    case.status, case.status_since = CaseStatus.SUBMITTED, now
+    case.save(update_fields=['cpa_back', 'status', 'status_since'])
+    Task.objects.filter(lead=case.lead, assignee__role=Role.CPA, done=False).update(done=True, done_at=now)
+    Task.objects.create(title=f'Re-check {case.lead.name} · sent back by {by.full_name} (CPA)', assignee=to, role=Role.PROCESS, lead=case.lead,
+                        due_at=now + timedelta(hours=4 if want == 'agent' else 8))
+    detail = f'{why}: {remarks}' + (f' · {", ".join(d.name for d in docs)}' if docs else '') + (f' · also needs: {other}' if other else '')
+    CaseEvent.objects.create(case=case, kind='review', text=f'Sent back to Process by {by.full_name} (CPA) · {detail}', by=by, at=now)
+    text = f'{by.full_name} (CPA) sent {case.lead.name} back to Process: {why} · {remarks}'
+    for p in Profile.objects.filter(role__in=[Role.PROCESS, Role.OWNER], status=Profile.Status.ACTIVE):
+        if to is None or p.pk == to.pk or p.role == Role.OWNER:
+            Notification.objects.create(recipient=p, text=text[:300], lead=case.lead)
+    return case

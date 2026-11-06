@@ -89,6 +89,7 @@ class Case(models.Model):
     status_since = models.DateTimeField(default=timezone.now, db_index=True)
     return_type = models.CharField(max_length=100, default='Federal + State')
     file_types = models.JSONField(default=list, blank=True)  # Standard, Itemized, ITIN (W-7)... set by Process or the CPA; empty = not set yet
+    cpa_back = models.JSONField(null=True, blank=True)  # the CPA sent the file back to Process: who, why, remarks, documents, what they want done
     docs_in_at = models.DateTimeField(null=True, blank=True)  # the client submitted from the link and the agent has not yet sent it to Process
     docs_in_count = models.PositiveSmallIntegerField(default=0)
     old_file_nos = models.TextField(blank=True)  # earlier file numbers of this returning client, comma separated

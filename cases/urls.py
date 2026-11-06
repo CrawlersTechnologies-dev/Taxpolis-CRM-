@@ -20,6 +20,7 @@ urlpatterns = [
     path('cases/<str:case_id>/file-info', views.CaseFileInfoView.as_view(), name='case-file-info'),
     path('cases/<str:case_id>/send-to-process', views.CaseSendToProcessView.as_view(), name='case-send-to-process'),
     path('cases/<str:case_id>/reopen-upload', views.CaseReopenView.as_view(), name='case-reopen-upload'),
+    path('cases/<str:case_id>/cpa-back', views.CaseCpaBackView.as_view(), name='case-cpa-back'),
     path('cases/<str:case_id>/approve', views.CaseApproveView.as_view(), name='case-approve'),
     path('cases/<str:case_id>/quote', views.CaseQuoteView.as_view(), name='case-quote'),
     path('cases/<str:case_id>/return', views.CaseReturnView.as_view(), name='case-return'),

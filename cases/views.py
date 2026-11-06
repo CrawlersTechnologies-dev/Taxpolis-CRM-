@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from accounts import phones
 from accounts.models import Profile, Role
+from accounts.roleperms import has
 from audit import core as audit
 from leads.models import Lead
 
@@ -306,4 +307,21 @@ class CaseReopenView(APIView):
         except ValueError as err:
             return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         audit.record(request, 'case.reopen_upload', 'Agent asked the client to send documents again', case.case_id)
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
+class CaseCpaBackView(APIView):
+    """The CPA sends the file back to Process with remarks (the Roles switch 'CPA: send a file back to Process')."""
+
+    def post(self, request, case_id):
+        case = get_case(request, case_id)
+        u = request.user
+        if not (u.role == Role.OWNER or (u.role == Role.CPA and case.review_cpa_id == u.pk and has(u, 'case.cpaBack'))):
+            raise PermissionDenied('Only the CPA on this file can send it back to Process.')
+        d = request.data
+        try:
+            services.cpa_send_back(case, u, d.get('why'), d.get('remarks'), d.get('docs'), d.get('other'), d.get('want'))
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'case.cpa_back', f"Sent back to Process: {d.get('why')}", case.case_id)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)

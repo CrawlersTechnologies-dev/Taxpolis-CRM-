@@ -99,6 +99,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     prevFee = serializers.SerializerMethodField()
     irsMode = serializers.SerializerMethodField()
     docsIn = serializers.SerializerMethodField()
+    cpaBack = serializers.JSONField(source='cpa_back', read_only=True)
 
     class Meta:
         model = Case
@@ -106,7 +107,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
-            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn'
+            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack'
         ]
 
     def get_oldFileNos(self, obj):
