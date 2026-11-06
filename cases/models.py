@@ -5,6 +5,14 @@ from django.utils import timezone
 from accounts.models import Profile
 
 
+class FileTypeOption(models.Model):
+    """A file type someone added (for example Schedule F or Form 5472), offered to everyone from then on."""
+
+    name = models.CharField(max_length=40, unique=True)
+    added_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class CaseStatus(models.TextChoices):
     # From prototype: ST in people.js
     LINK_SHARED = 'link_shared', 'Awaiting documents'
@@ -80,6 +88,8 @@ class Case(models.Model):
     status = models.CharField(max_length=30, choices=CaseStatus.choices, default=CaseStatus.LINK_SHARED, db_index=True)
     status_since = models.DateTimeField(default=timezone.now, db_index=True)
     return_type = models.CharField(max_length=100, default='Federal + State')
+    file_types = models.JSONField(default=list, blank=True)  # Standard, Itemized, ITIN (W-7)... set by Process or the CPA; empty = not set yet
+    old_file_nos = models.TextField(blank=True)  # earlier file numbers of this returning client, comma separated
     round = models.PositiveSmallIntegerField(default=1)
 
     agent = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='agent_cases')

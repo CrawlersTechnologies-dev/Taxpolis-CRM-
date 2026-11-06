@@ -10,9 +10,9 @@ from accounts.models import Profile, Role
 from audit import core as audit
 from leads.models import Lead
 
-from . import services
+from . import filetypes, services
 from .models import Case, CaseStatus, DocField
-from .permissions import can_act_on_case, visible_cases_queryset
+from .permissions import can_act_on_case, can_edit_file_info, visible_cases_queryset
 from .serializers import CaseDetailSerializer
 
 
@@ -53,7 +53,8 @@ class CaseListView(APIView):
                 Q(lead__name__icontains=q) |
                 Q(lead__email__icontains=q) |
                 Q(lead__alt_email__icontains=q) |
-                phone_match(q)
+                phone_match(q) |
+                filetypes.search_q(q, phones.can_see_full())
             )
 
         stage_filter = request.query_params.get('filter')
@@ -86,6 +87,7 @@ class CaseMetaView(APIView):
         return Response({
             'cpas': [{'id': c.id, 'name': c.full_name, 'next_file_no': services.next_file_no(services.firm_for(c))} for c in cpas],
             'doc_library': services.library_names(),
+            'file_types': filetypes.all_types(),
             'doc_fields': [{'name': f.name, 'auto': f.auto, 'tags': f.tags, 'required': f.required} for f in DocField.objects.filter(active=True)],
         })
 
@@ -167,9 +169,16 @@ class CaseApproveView(APIView):
         file_no = request.data.get('file_no')
 
         try:
+            types = filetypes.clean_types(request.data['file_types'], request.user) if 'file_types' in request.data else None
+            olds = filetypes.clean_old_nos(request.data['old_files'], (file_no or case.file_no or '').upper()) if 'old_files' in request.data else None
             services.approve_case(case, cpa, request.user, file_no=file_no)
         except ValueError as err:
             return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        if types is not None:
+            case.file_types = types
+            case.save(update_fields=['file_types'])
+        if olds is not None:
+            filetypes.set_old_nos(case, olds)
 
         audit.record(request, 'case.approve', f'Approved and forwarded to CPA {cpa.full_name}', f'{case.case_id} · {case.file_no}')
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
@@ -237,3 +246,34 @@ class CaseQuoteView(APIView):
 
         audit.record(request, 'case.quote', f'Submitted quotation (${quote.total_amount:,.2f})', case.case_id)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
+class CaseFileInfoView(APIView):
+    """File type and old file numbers of one case. GET gives the choices, the file history and the possible earlier files
+    (returning client); POST changes them (Owner, Process, or the CPA on the file)."""
+
+    def get(self, request, case_id):
+        case = get_case(request, case_id)
+        can = can_edit_file_info(request.user, case)
+        return Response({
+            'can_edit': can, 'types': filetypes.all_types(), 'file_types': case.file_types, 'old_file_nos': filetypes.old_list(case),
+            'history': filetypes.history(case),
+            'possible': filetypes.matches(case) if can else [],
+        })
+
+    def post(self, request, case_id):
+        case = get_case(request, case_id)
+        if not can_edit_file_info(request.user, case):
+            raise PermissionDenied('Only the Owner, Process or the CPA on this file can change the file type or old file numbers.')
+        data = request.data
+        try:
+            if 'file_types' in data:
+                case.file_types = filetypes.clean_types(data['file_types'], request.user)
+                case.save(update_fields=['file_types'])
+                audit.record(request, 'case.file_type', 'Set file type: ' + (', '.join(case.file_types) or 'none'), case.case_id)
+            if 'old_files' in data:
+                filetypes.set_old_nos(case, filetypes.clean_old_nos(data['old_files'], case.file_no))
+                audit.record(request, 'case.old_files', 'Set old file numbers: ' + (case.old_file_nos or 'none'), case.case_id)
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        return self.get(request, case_id)

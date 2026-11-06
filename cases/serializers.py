@@ -92,6 +92,8 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     linkOpened = serializers.SerializerMethodField()
     refCode = serializers.CharField(source='ref_code')
     ssn4 = serializers.SerializerMethodField()
+    fileTypes = serializers.JSONField(source='file_types', read_only=True)
+    oldFileNos = serializers.SerializerMethodField()
 
     class Meta:
         model = Case
@@ -99,8 +101,11 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
-            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4'
+            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos'
         ]
+
+    def get_oldFileNos(self, obj):
+        return [x for x in (obj.old_file_nos or '').split(',') if x]
 
     def get_phone(self, obj):
         return phones.shown(obj.lead.phone)

@@ -18,6 +18,15 @@ def models_Q_cpa(profile):
     return Q(review_cpa=profile) | Q(exec_cpa=profile)
 
 
+def can_edit_file_info(profile, case: Case):
+    """File type and old file numbers: Owner, Process, or the CPA on this file (while it is not closed)."""
+    if case.status == CaseStatus.CLOSED:
+        return False
+    if profile.role in (Role.OWNER, Role.PROCESS):
+        return True
+    return profile.role == Role.CPA and profile.id in (case.review_cpa_id, case.exec_cpa_id)
+
+
 def can_act_on_case(profile, case: Case):
     """Can this profile take an action at the current stage of this case?"""
     if profile.role == Role.OWNER:
