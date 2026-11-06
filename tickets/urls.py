@@ -1,8 +1,12 @@
 from django.urls import path
 
-from . import views
+from . import bookings, dialer, views
 
 urlpatterns = [
+    path('tickets/dialer', dialer.DialerView.as_view(), name='tickets-dialer'),
+    path('tickets/<str:ticket_id>/call', dialer.CallView.as_view(), name='ticket-call'),
+    path('support/calls', bookings.CallsView.as_view(), name='cpa-calls'),
+    path('support/calls/<int:pk>', bookings.CallView.as_view(), name='cpa-call'),
     path('tickets', views.TicketListView.as_view(), name='tickets-list'),
     path('tickets/meta', views.TicketMetaView.as_view(), name='tickets-meta'),
     path('tickets/<str:ticket_id>', views.TicketDetailView.as_view(), name='ticket-detail'),

@@ -39,6 +39,12 @@ TEAMS = {
     'portal': ('Client portal', 'user', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs']),
 }
 
+# Support works tickets, not a lead list: its Leads section is Ticket leads, and its dialer the Ticket dialer.
+ROLE_LABELS = {Role.SUPPORT: {'section:leads': 'Ticket leads', 'leads': 'Ticket leads', 'dialer': 'Ticket dialer'}}
+ROLE_LEDES = {Role.SUPPORT: {
+    'leads': 'Clients with open tickets. Call them, open the ticket, and resolve it. New tickets and urgent ones come first.',
+    'dialer': 'Call clients with open tickets, one after another. Not-contacted and urgent tickets come first.'}}
+
 # Tab labels where they differ from the sidebar label.
 TAB_LABELS = {
     'cmphome': 'Overview', 'cmpcomms': 'Communications', 'cmplogins': 'Logins', 'cmpwarn': 'Warnings',
@@ -306,9 +312,9 @@ def sidebar_for(profile):
     return [
         {
             'key': team,
-            'label': TEAMS[team][0],
+            'label': ROLE_LABELS.get(profile.role, {}).get('section:' + team, TEAMS[team][0]),
             'icon': TEAMS[team][1],
-            'items': [{'key': s, 'label': SCREENS[s][1]} for s in screens],
+            'items': [{'key': s, 'label': ROLE_LABELS.get(profile.role, {}).get(s, SCREENS[s][1])} for s in screens],
         }
         for team, screens in nav_for(profile)
     ]
@@ -320,16 +326,16 @@ def screen_info(profile, screen):
     team, _, title, lede = SCREENS[screen]
     allowed = screens_for(profile)
     tabs = [
-        {'key': s, 'label': TAB_LABELS.get(s, SCREENS[s][1])}
+        {'key': s, 'label': ROLE_LABELS.get(role, {}).get(s) or TAB_LABELS.get(s, SCREENS[s][1])}
         for s in TEAMS[team][2] if s in allowed
     ]
     return {
         'screen': screen,
         'section': team,
-        'eyebrow': TEAMS[team][0],
-        'title': title,
-        'label': title,
-        'lede': LEDE_BY_ROLE.get(screen, {}).get(role, lede),
+        'eyebrow': ROLE_LABELS.get(role, {}).get('section:' + team, TEAMS[team][0]),
+        'title': ROLE_LABELS.get(role, {}).get(screen, title),
+        'label': ROLE_LABELS.get(role, {}).get(screen, title),
+        'lede': ROLE_LEDES.get(role, {}).get(screen) or LEDE_BY_ROLE.get(screen, {}).get(role, lede),
         # The prototype shows tabs only when there is more than one to choose.
         'tabs': tabs if len(tabs) > 1 and team != 'portal' else [],
         'read_only': role in READ_ONLY_ROLES and team != 'compliance',

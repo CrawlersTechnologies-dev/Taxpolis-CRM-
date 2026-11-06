@@ -40,6 +40,7 @@ class Ticket(models.Model):
     first_response_at = models.DateTimeField(null=True, blank=True)
     csat = models.PositiveSmallIntegerField(null=True, blank=True)  # 1 to 5, filled when the client answers the survey
     csat_sent = models.BooleanField(default=False)
+    contacted_at = models.DateTimeField(null=True, blank=True)  # Support has phoned the client about it
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     closed_at = models.DateTimeField(null=True, blank=True)
 
@@ -76,3 +77,39 @@ class TicketMessage(models.Model):
 
     class Meta:
         ordering = ['at', 'id']
+
+
+CALL_OUTCOMES = ['Connected · issue sorted', 'Connected · needs follow-up', 'Call back later', 'No answer', 'Left a voicemail', 'Wrong number']
+
+
+class TicketCall(models.Model):
+    """A call Support made (or tried) to a client about a ticket. Logged by hand after the call."""
+
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name='calls')
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    outcome = models.CharField(max_length=40)
+    notes = models.CharField(max_length=500, blank=True)
+    duration = models.PositiveIntegerField(default=0)  # seconds, 0 when not known
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-at', '-id']
+
+
+class CpaCall(models.Model):
+    """A call booked between a client and a CPA (Knowledge base -> Book a CPA call)."""
+
+    class Status(models.TextChoices):
+        BOOKED = 'booked', 'Booked'
+        CANCELLED = 'cancelled', 'Cancelled'
+
+    case = models.ForeignKey('cases.Case', on_delete=models.CASCADE, related_name='cpa_calls')
+    cpa = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name='cpa_calls')
+    starts_at = models.DateTimeField(db_index=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.BOOKED)
+    booked_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['starts_at']
+        constraints = [models.UniqueConstraint(fields=['cpa', 'starts_at'], condition=models.Q(status='booked'), name='one_booking_per_cpa_slot')]
