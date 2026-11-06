@@ -54,3 +54,34 @@ class RevealView(APIView):
         response = Response({'value': value})
         response['Cache-Control'] = 'no-store'
         return response
+
+
+class ChequeView(APIView):
+    """PUT: the client wants the refund by paper cheque (address, how they asked). DELETE: back to direct deposit."""
+
+    def put(self, request, lead_id):
+        from cases.models import Case, CaseEvent
+        from accounts.models import Profile, Role
+        from work.models import Notification
+        lead = get_lead(request, lead_id)
+        d = request.data
+        _, was = services.set_cheque(lead, request.user, request, d.get('address'), d.get('via'), d.get('note'))
+        case = Case.objects.filter(lead=lead).first()
+        if case:
+            from django.utils import timezone
+            CaseEvent.objects.create(case=case, kind='payment', by=request.user, at=timezone.now(),
+                                     text=('Paper cheque address updated' if was else f"Client requested refund by paper cheque ({d.get('via')})") + f' · {lead.name}')
+        if not was:
+            for p in Profile.objects.filter(role__in=[Role.BILLING, Role.SUPPORT, Role.CPA], status=Profile.Status.ACTIVE):
+                Notification.objects.create(recipient=p, text=f'{lead.name} wants the refund by paper cheque', lead=lead)
+        return Response(services.summary(lead, request.user, can_use_full_details(request.user)))
+
+    def delete(self, request, lead_id):
+        from cases.models import Case, CaseEvent
+        from django.utils import timezone
+        lead = get_lead(request, lead_id)
+        services.clear_cheque(lead, request.user, request)
+        case = Case.objects.filter(lead=lead).first()
+        if case:
+            CaseEvent.objects.create(case=case, kind='payment', by=request.user, at=timezone.now(), text='Refund switched back to direct deposit · bank details needed' if not services.has_refund_destination(getattr(lead, 'protected', None)) else 'Refund switched back to direct deposit')
+        return Response(services.summary(lead, request.user, can_use_full_details(request.user)))

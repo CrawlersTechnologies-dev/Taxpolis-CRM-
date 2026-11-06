@@ -38,7 +38,7 @@ def why(case):
 
 def needs_bank(case):
     details = getattr(case.lead, 'protected', None)
-    return not (details and details.bank_last4)
+    return not (details and (details.bank_last4 or details.refund_by_cheque))  # a paper cheque settles the refund too
 
 
 def queue(chosen):

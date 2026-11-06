@@ -1,3 +1,5 @@
+import json
+import re
 from datetime import timedelta
 
 from django.db import transaction
@@ -27,6 +29,7 @@ def summary(lead, profile, can_full):
         },
         'updated_at': d.updated_at if d else None,
         'can_edit': can_full, 'can_reveal': can_full,
+        'cheque': cheque_summary(d, profile),
     }
 
 
@@ -84,3 +87,77 @@ def reveal(lead, field, by, request, reason):
 def require_full_access(profile, allowed):
     if not allowed:
         raise PermissionDenied('Your role can see only the last 4 digits.')
+
+
+# ---- refund by paper cheque
+CHEQUE_ROLES = ('cpa', 'process', 'billing', 'support', 'owner')
+CHEQUE_VIA = ['Phone call', 'Email', 'WhatsApp', 'Client portal', 'In person']
+
+
+def can_set_cheque(profile):
+    return profile.role in CHEQUE_ROLES
+
+
+def cheque_address(d):
+    try:
+        return json.loads(d.cheque_address) if d and d.cheque_address else None
+    except ValueError:
+        return None
+
+
+def cheque_summary(d, profile):
+    on = bool(d and d.refund_by_cheque)
+    out = {'on': on, 'can_set': can_set_cheque(profile), 'city': d.cheque_city if on else '', 'via': d.cheque_via if on else '', 'note': d.cheque_note if on else '',
+           'at': d.cheque_at if on else None, 'bank_kept': bool(d and d.bank_last4)}
+    if on and can_set_cheque(profile):
+        out['address'] = cheque_address(d)  # needed to mail it; the people who may set it may read it
+    return out
+
+
+def has_refund_destination(d):
+    """Is the refund settled? Either bank details are on file or the client chose a paper cheque."""
+    return bool(d and (d.bank_last4 or d.refund_by_cheque))
+
+
+def _clean_address(a):
+    a = a or {}
+    out = {k: re.sub(r'\s+', ' ', str(a.get(k) or '')).strip()[:80] for k in ('street', 'apt', 'city', 'state', 'zip')}
+    if not (out['street'] and out['city'] and out['state']):
+        raise ValidationError({'detail': 'Add the street, city and state the cheque is mailed to.'})
+    if not re.fullmatch(r'\d{5}(-\d{4})?', out['zip']):
+        raise ValidationError({'detail': 'ZIP must be 5 digits (or ZIP+4).'})
+    return out
+
+
+@transaction.atomic
+def set_cheque(lead, by, request, address, via, note):
+    if not can_set_cheque(by):
+        raise PermissionDenied('Your role can’t change how the refund is paid.')
+    if via not in CHEQUE_VIA:
+        raise ValidationError({'detail': 'Say how the client asked.'})
+    a = _clean_address(address)
+    d, _ = ProtectedDetails.objects.get_or_create(lead=lead)
+    was = d.refund_by_cheque
+    d.refund_by_cheque, d.cheque_address = True, json.dumps(a)
+    d.cheque_city = ', '.join(x for x in (a['city'], a['state']) if x)
+    d.cheque_via, d.cheque_note = via, str(note or '').strip()[:200]
+    if not was:
+        d.cheque_at, d.cheque_by = timezone.now(), by
+    d.updated_by = by
+    d.save()
+    audit.record(request, 'data.cheque', 'Updated the paper cheque address' if was else 'Set the refund to a paper cheque', lead.lead_id)  # the address itself is never logged
+    return d, was
+
+
+@transaction.atomic
+def clear_cheque(lead, by, request):
+    if not can_set_cheque(by):
+        raise PermissionDenied('Your role can’t change how the refund is paid.')
+    d = ProtectedDetails.objects.filter(lead=lead, refund_by_cheque=True).first()
+    if not d:
+        raise ValidationError({'detail': 'This refund is not set to a paper cheque.'})
+    d.refund_by_cheque, d.cheque_address, d.cheque_city, d.cheque_via, d.cheque_note, d.cheque_at, d.cheque_by = False, None, '', '', '', None, None
+    d.updated_by = by
+    d.save()
+    audit.record(request, 'data.cheque', 'Switched the refund back to direct deposit', lead.lead_id)
+    return d

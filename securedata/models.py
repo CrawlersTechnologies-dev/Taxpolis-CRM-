@@ -21,6 +21,14 @@ class ProtectedDetails(models.Model):
     bank_routing = EncryptedTextField(null=True, blank=True)
     bank_account = EncryptedTextField(null=True, blank=True)
     bank_last4 = models.CharField(max_length=4, blank=True)
+    # Refund by paper cheque instead of direct deposit: the mailing address is kept encrypted, the city only in plain for lists.
+    refund_by_cheque = models.BooleanField(default=False)
+    cheque_address = EncryptedTextField(null=True, blank=True)  # JSON: street, apt, city, state, zip
+    cheque_city = models.CharField(max_length=80, blank=True)
+    cheque_via = models.CharField(max_length=20, blank=True)
+    cheque_note = models.CharField(max_length=200, blank=True)
+    cheque_at = models.DateTimeField(null=True, blank=True)
+    cheque_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     updated_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     updated_at = models.DateTimeField(auto_now=True)
 
