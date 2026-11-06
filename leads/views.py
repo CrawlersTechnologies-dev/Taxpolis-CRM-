@@ -1,4 +1,5 @@
 import math
+import re
 from datetime import timedelta
 
 from django.db.models import Count, Q
@@ -14,7 +15,7 @@ import xlsxio
 
 from audit import core as audit
 
-from . import contacts, importer, services
+from . import contacts, importer, referred, services
 from accounts import phones
 
 from .models import US_STATES, Lead, LeadSource, Status, Visa
@@ -59,7 +60,13 @@ class LeadListView(APIView):
         base = visible_leads(request.user, Lead.objects.select_related('owner', 'source'))
 
         q = p.get('q', '').strip()
-        if q:
+        tokens = [t for t in re.split(r'[\s,;]+', q.lower()) if t]
+        if tokens and all(re.fullmatch(r'[a-z]+-\d*', t) for t in tokens):  # pasted lead IDs (MT-1024, WEB-355) or a prefix (MT-)
+            ids = Q()
+            for t in tokens:
+                ids |= Q(lead_id__iexact=t) if t[-1].isdigit() else Q(lead_id__istartswith=t)
+            base = base.filter(ids)
+        elif q:
             match = Q(name__icontains=q) | Q(email__icontains=q) | Q(alt_email__icontains=q) | Q(lead_id__icontains=q)
             digits = ''.join(c for c in q if c.isdigit())
             if phones.can_see_full():
@@ -122,7 +129,7 @@ class LeadListView(APIView):
                 # Becomes "moved to Cases" when cases arrive (Phase D).
                 'moved': visible_leads(request.user, Lead.objects.filter(status=Status.CLIENT)).count(),
             },
-            'can': actions_for(request.user),
+            'can': {**actions_for(request.user), 'ref_add': referred.allowed(request.user)},
         })
 
     def post(self, request):

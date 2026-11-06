@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import sources, views
+from . import referred, sources, views
 
 urlpatterns = [
     path('admin/lead-sources', sources.LeadSourcesView.as_view(), name='lead-sources'),
@@ -10,6 +10,8 @@ urlpatterns = [
     path('leads/assign', views.LeadAssignView.as_view(), name='leads-assign'),
     path('leads/import', views.LeadImportView.as_view(), name='leads-import'),
     path('leads/import/preview', views.LeadImportPreviewView.as_view(), name='leads-import-preview'),
+    path('leads/referred', referred.ReferredLeadView.as_view(), name='leads-referred'),
+    path('leads/referrers', referred.ReferrersView.as_view(), name='leads-referrers'),
     path('leads/import/sample', views.LeadImportSampleView.as_view(), name='leads-import-sample'),
     path('leads/<str:lead_id>', views.LeadDetailView.as_view(), name='lead'),
     path('leads/<str:lead_id>/alt-contact', views.LeadAltContactView.as_view(), name='lead-alt-contact'),
