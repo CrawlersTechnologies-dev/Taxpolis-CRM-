@@ -147,7 +147,7 @@ class RolesApiTests(SignedInTestCase):
 
     def test_list_has_the_catalogue_and_every_role(self):
         data = self.client.get('/api/admin/roles').json()
-        self.assertEqual([r['key'] for r in data['roles']], ['owner'] + [r.value for r in EDITABLE])
+        self.assertEqual([r['key'] for r in data['roles'] if not r['key'].endswith('_lead')], ['owner'] + [r.value for r in EDITABLE])  # the team lead roles sit under their teams
         owner = data['roles'][0]
         self.assertTrue(owner['locked'])
         self.assertEqual({i['key'] for g in data['catalog'] for i in g['items']}, set(owner['values']))

@@ -16,4 +16,5 @@ urlpatterns = [
     path('me/security/recovery-codes', totp_views.NewRecoveryCodesView.as_view(), name='me-recovery-codes'),
     path('admin/security', totp_views.PolicyView.as_view(), name='admin-security'),
     path('staff/<int:profile_id>/reset-totp', totp_views.ResetTotpView.as_view(), name='staff-reset-totp'),
+    path('staff/<int:profile_id>/team-lead', staff.TeamLeadView.as_view(), name='staff-team-lead'),
 ]

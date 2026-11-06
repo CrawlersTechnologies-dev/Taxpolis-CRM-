@@ -301,7 +301,7 @@ class LeadMetaView(APIView):
 
     def get(self, request):
         require(request.user, 'view')
-        show_agents = scope(request.user) == 'all'
+        show_agents = scope(request.user) == 'all' or can(request.user, 'assign')
         return Response({
             'statuses': [{'key': s.value, 'label': s.label} for s in Status],
             'settable_statuses': [{'key': s.value, 'label': s.label} for s in SETTABLE_STATUSES],

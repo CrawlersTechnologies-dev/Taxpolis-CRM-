@@ -24,6 +24,11 @@ def effective(profile):
             row = RolePermissions.objects.filter(role=role).first()
             if row:
                 result.update({k: v for k, v in row.changes.items() if valid(k, v)})
+            if profile.team_lead and role in permcatalog.TEAM_LEADS:
+                result.update(permcatalog.TEAM_LEADS[role][1])  # the team lead extras...
+                lead_row = RolePermissions.objects.filter(role=permcatalog.lead_key(role)).first()
+                if lead_row:  # ...then whatever the Owner changed for the team lead role
+                    result.update({k: v for k, v in lead_row.changes.items() if valid(k, v)})
     profile._effective_permissions = result
     return result
 

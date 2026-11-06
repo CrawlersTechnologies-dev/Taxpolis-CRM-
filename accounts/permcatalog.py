@@ -12,6 +12,27 @@ from .models import Role
 # Roles whose permissions the Owner can edit. The Owner always has everything; clients are not staff.
 EDITABLE_ROLES = [Role.CALLER, Role.SUPPORT, Role.PROCESS, Role.BILLING, Role.CPA, Role.COMPLIANCE, Role.HR]
 
+# A team lead is an Agent, Support or Billing person with extra access. They keep everything their team has and get these on top.
+# The Owner edits a team lead's access under its own role ("Agent team lead"...) on the Roles & permissions screen.
+TEAM_LEADS = {
+    Role.CALLER: ('Agent team lead', {'lead.scope': 'all', 'lead.assign': True, 'lead.edit': True, 'lead.reshare': True, 'lead.notify': True, 'mod.analytics': True,
+                                      'comm.scope': 'all', 'chat.groups': True, 'lead.refAdd': True}),
+    Role.SUPPORT: ('Support team lead', {'lead.scope': 'all', 'lead.assign': True, 'lead.edit': True, 'comm.scope': 'all', 'chat.groups': True, 'tpl.manage': True,
+                                         'lead.refAdd': True}),
+    Role.BILLING: ('Billing team lead', {'lead.scope': 'all', 'lead.assign': True, 'lead.edit': True, 'comm.scope': 'all', 'chat.groups': True, 'tpl.manage': True,
+                                         'lead.refAdd': True}),
+}
+
+
+def lead_key(role):
+    """The key a team lead role is stored and shown under, like 'caller_lead'."""
+    return f'{role}_lead'
+
+
+def lead_label(role):
+    return TEAM_LEADS[role][0]
+
+
 ROLE_DESCRIPTIONS = {
     Role.OWNER: 'Runs the business. Always has every permission.',
     Role.CALLER: 'Calls leads and shares document links.',
@@ -76,6 +97,8 @@ CATALOG = [
         ('lead.notify', 'Notify the assigned agent', '', None, True),
         ('lead.assign', 'Add, upload and assign leads', '', None, True),
         ('lead.edit', 'Edit lead details', '', None, True),
+        ('lead.refAdd', 'Add referred friends', 'From Referrals: a friend’s details a client gave by phone, WhatsApp or email', None, False),
+        ('lead.altEdit', 'Add / update alternate mobile and email', 'On the lead and case page, for clients who give another number or email', None, False),
     ]),
     ('Client communication', 'Messaging clients from the CRM', [
         ('comm.scope', 'Which clients', '', _COMM_SCOPE, False),
@@ -94,7 +117,13 @@ CATALOG = [
         ('dl.delete', 'Delete links', '', None, False),
     ]),
     ('Team chat', '', [('chat.groups', 'Create group chats', '', None, True)]),
-    ('Sensitive data', '', [('data.ssn', 'See full SSN and bank details', '', None, True)]),
+    ('Sensitive data', '', [
+        ('data.ssn', 'See full SSN and bank details', '', None, True),
+        ('data.cdfxl', 'Download the tax notes sheet (Excel)', 'The Excel button on a client’s tax notes sheet. Anyone can still view the sheet on screen.', None, False),
+    ]),
+    ('Case hand-backs', 'Sending a file back to the previous team', [
+        ('case.cpaBack', 'CPA: send a file back to Process', 'With remarks, e.g. a document is missing, wrong or for the wrong year', None, False),
+    ]),
 ]
 
 KEYS = {item[0]: item for _, _, items in CATALOG for item in items}
@@ -136,6 +165,10 @@ def defaults(role):
     p['dl.create'] = p['dl.edit'] = p['dl.delete'] = False
     p['chat.groups'] = role in ('support', 'process', 'billing')
     p['data.ssn'] = role in (Role.OWNER, Role.PROCESS, Role.CPA)
+    p['lead.refAdd'] = role in (Role.CALLER, Role.BILLING, Role.SUPPORT)
+    p['lead.altEdit'] = role == Role.CALLER
+    p['data.cdfxl'] = role in (Role.PROCESS, Role.CPA)
+    p['case.cpaBack'] = role == Role.CPA
     return p
 
 

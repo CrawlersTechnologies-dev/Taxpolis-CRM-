@@ -60,6 +60,7 @@ def assign(leads, agent, by):
     for lead in leads:
         if lead.owner_id == agent.id:
             continue
+        previous = lead.owner
         # The old agent's open tasks for this lead are no longer theirs.
         Task.objects.filter(lead=lead, done=False).update(done=True, done_at=timezone.now())
         lead.owner = agent
@@ -67,7 +68,10 @@ def assign(leads, agent, by):
             lead.second_agent = None  # the helper became the main agent
         lead.last_touch_at = timezone.now()
         lead.save(update_fields=['owner', 'second_agent', 'last_touch_at'])
-        LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.ASSIGNED, by=by, text=f'Assigned to {agent.full_name}')
+        LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.ASSIGNED, by=by,
+                                 text=f'Assigned to {agent.full_name} by {by.full_name}' + (f' (was {previous.full_name})' if previous else ''))
+        if previous and previous.pk not in (by.pk, agent.pk):  # the agent who had it is told it moved
+            Notification.objects.create(recipient=previous, text=f'{lead.name} was moved to {agent.full_name} by {by.full_name}', lead=lead)
         Task.objects.create(title=f'First call: {lead.name}', assignee=agent, lead=lead,
                             due_at=timezone.now() + timedelta(hours=2))
         Notification.objects.create(recipient=agent, text=f'New lead assigned: {lead.name}', lead=lead)

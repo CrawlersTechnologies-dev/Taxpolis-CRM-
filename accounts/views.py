@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from . import permcatalog
 from .navigation import SCREENS, can_open, home_screen, screen_info, sidebar_for
 from .permissions import two_factor_done
 
@@ -26,7 +27,8 @@ class MeView(APIView):
             'email': profile.email,
             'full_name': profile.full_name,
             'role': profile.role,
-            'role_label': profile.get_role_display(),
+            'role_label': permcatalog.lead_label(profile.role) if profile.team_lead and profile.role in permcatalog.TEAM_LEADS else profile.get_role_display(),
+            'team_lead': profile.team_lead,
             'is_staff_member': profile.is_staff_member,
             'aal': request.auth.get('aal'),
             'two_factor_done': done,
