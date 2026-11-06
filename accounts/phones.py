@@ -16,6 +16,7 @@ TEAMS = [(Role.CALLER, 'Agents'), (Role.PROCESS, 'Process team'), (Role.CPA, 'CP
          (Role.COMPLIANCE, 'Compliance'), (Role.HR, 'HR')]
 
 _mode = ContextVar('phone_mode', default='full')
+_who = ContextVar('phone_viewer', default=None)  # the signed-in person, for rules that depend on who is looking
 
 
 def modes():
@@ -34,10 +35,16 @@ def mode_for(profile):
 def set_viewer(profile):
     """Called when a request has signed the person in. One small query per request."""
     _mode.set(mode_for(profile))
+    _who.set(profile)
 
 
 def reset():
     _mode.set('full')
+    _who.set(None)
+
+
+def viewer():
+    return _who.get()
 
 
 def can_see_full():

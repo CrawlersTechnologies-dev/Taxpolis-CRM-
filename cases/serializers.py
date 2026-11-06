@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from accounts import phones
+from visibility import rules
 
 from .models import Case, CaseDocument, CaseEvent, CaseReview
 
@@ -94,6 +95,9 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     ssn4 = serializers.SerializerMethodField()
     fileTypes = serializers.JSONField(source='file_types', read_only=True)
     oldFileNos = serializers.SerializerMethodField()
+    feeHidden = serializers.SerializerMethodField()
+    prevFee = serializers.SerializerMethodField()
+    irsMode = serializers.SerializerMethodField()
 
     class Meta:
         model = Case
@@ -101,7 +105,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
-            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos'
+            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode'
         ]
 
     def get_oldFileNos(self, obj):
@@ -135,9 +139,16 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         # Last 4 digits placeholder until SSN encryption phase
         return str(hash(obj.case_id) % 9000 + 1000)
 
+    @staticmethod
+    def _sees(kind):
+        who = phones.viewer()
+        return who is None or rules.can_see_fee(who, kind)  # no viewer = server-side use (tests, jobs)
+
     def get_quote(self, obj):
         if not hasattr(obj, 'quote') or not obj.quote:
             return None
+        if not self._sees('cur'):  # amounts are not sent at all
+            return {'lines': [{'svc': l.get('svc'), 'amt': None} for l in obj.quote.lines], 'note': '', 'by': obj.quote.by.full_name if obj.quote.by else 'CPA', 'total': None}
         return {
             'lines': obj.quote.lines,
             'note': obj.quote.note,
@@ -145,10 +156,27 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'total': float(obj.quote.total_amount),
         }
 
+    def get_feeHidden(self, obj):
+        return not self._sees('cur')
+
+    def get_prevFee(self, obj):
+        """What the client paid last year: the final total of a linked old file that is still in the CRM."""
+        if not self._sees('prev'):
+            return None
+        for no in [x for x in (obj.old_file_nos or '').split(',') if x]:
+            old = Case.objects.filter(file_no=no).select_related('invoice').first()
+            inv = old and getattr(old, 'invoice', None)
+            if inv:
+                return {'amt': float(inv.fee) - float(inv.discount), 'src': f'TY{old.tax_year} · {no}'}
+        return None
+
     def get_invoice(self, obj):
         inv = getattr(obj, 'invoice', None)
         if not inv:
             return None
+        if not self._sees('cur'):
+            return {'id': inv.number, 'sharedAt': to_ms(inv.shared_at), 'discount': None, 'reminders': inv.reminders, 'channel': inv.channel,
+                    'payments': [{'amt': None, 'method': p.method, 't': to_ms(p.at)} for p in inv.payments.all()]}
         return {'id': inv.number, 'sharedAt': to_ms(inv.shared_at), 'discount': float(inv.discount), 'reminders': inv.reminders,
                 'channel': inv.channel, 'payments': [{'amt': float(p.amount), 'method': p.method, 't': to_ms(p.at)} for p in inv.payments.all()]}
 
@@ -170,9 +198,13 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             return None
         return {'t': to_ms(f.filed_at), 'on': f.filed_at.strftime('%b ') + str(f.filed_at.day), 'by': f.method, 'by_name': f.filed_by.full_name if f.filed_by else ''}
 
+    def get_irsMode(self, obj):
+        who = phones.viewer()
+        return rules.irs_mode(who) if who else 'edit'
+
     def get_irs(self, obj):
         f = getattr(obj, 'filing_record', None)
-        if not f:
+        if not f or self.get_irsMode(obj) == 'none':
             return None
         return {'fed': {'st': f.fed_status, 't': to_ms(f.fed_updated_at)}, 'state': {'st': f.state_status, 't': to_ms(f.state_updated_at)} if f.state_status else None,
                 'informed': [to_ms(i.at) for i in f.informed.all()]}

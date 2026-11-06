@@ -3,7 +3,12 @@ from .models import Case, CaseStatus, STATUS_STAGE_OWNER
 
 
 def visible_cases_queryset(profile, queryset):
-    """Filter cases by role access."""
+    """Filter cases by role access, then by the Owner's closed-case rule."""
+    from visibility import rules
+    return rules.hide_closed(profile, _by_role(profile, queryset))
+
+
+def _by_role(profile, queryset):
     if profile.role == Role.OWNER or profile.role in (Role.PROCESS, Role.BILLING, Role.SUPPORT, Role.COMPLIANCE):
         return queryset
     if profile.role == Role.CALLER:

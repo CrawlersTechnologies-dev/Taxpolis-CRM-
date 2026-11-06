@@ -8,6 +8,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from accounts.models import Role
 from accounts.roleperms import has
+from visibility.rules import irs_mode
 from audit import core as audit
 from cases.models import CaseEvent, CaseStatus, RefundStatus
 from cases.permissions import can_act_on_case
@@ -48,7 +49,7 @@ def file_return(request, case, by, refund_status, paper, e_filed, copy_shared):
 def set_irs(request, case, by, part, status):
     """Record where the IRS (or the state) is with the return. The assigned CPA, Support and the Owner may."""
     allowed = by.role == Role.OWNER or (by.role == Role.CPA and case.exec_cpa_id == by.pk) or (by.role == Role.SUPPORT and has(by, 'mod.support'))
-    if not allowed:
+    if not allowed or irs_mode(by) != 'edit':
         raise PermissionDenied('Your role cannot update the IRS status.')
     filing = getattr(case, 'filing_record', None)
     if not filing:
@@ -73,7 +74,7 @@ def set_irs(request, case, by, part, status):
 def inform_client(request, case, by):
     """Support tells the client the return is filed, and the case closes."""
     allowed = by.role == Role.OWNER or (by.role == Role.SUPPORT and has(by, 'mod.support'))
-    if not allowed or case.status != CaseStatus.FILED:
+    if not allowed or irs_mode(by) != 'edit' or case.status != CaseStatus.FILED:
         raise PermissionDenied('Only Support can inform the client, once the return is filed.')
     filing = case.filing_record
     if 'rejected' in (filing.fed_status, filing.state_status):

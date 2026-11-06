@@ -52,5 +52,6 @@ urlpatterns = [
     path('api/', include('questionnaire.urls')),
     path('api/', include('quicklinks.urls')),
     path('api/', include('filing.urls')),
+    path('api/', include('visibility.urls')),
     path('api/', include('devtools.urls')),
 ]
