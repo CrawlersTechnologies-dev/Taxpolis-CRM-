@@ -221,6 +221,9 @@ class CaseQuote(models.Model):
     lines = models.JSONField(default=list)  # list of {'svc': str, 'amt': float/int}
     note = models.TextField(blank=True)
     total_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    fee_min = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # the lowest the client may be asked to pay
+    fee_max = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # where the pitch starts
+    last_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # what the client paid last year, as the CPA knows it
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

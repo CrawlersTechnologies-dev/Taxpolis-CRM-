@@ -141,6 +141,11 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         return str(hash(obj.case_id) % 9000 + 1000)
 
     @staticmethod
+    def _range(v):
+        who = phones.viewer()
+        return None if v is None or (who is not None and who.role in ('compliance', 'hr', 'process')) else float(v)
+
+    @staticmethod
     def _sees(kind):
         who = phones.viewer()
         return who is None or rules.can_see_fee(who, kind)  # no viewer = server-side use (tests, jobs)
@@ -149,12 +154,15 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         if not hasattr(obj, 'quote') or not obj.quote:
             return None
         if not self._sees('cur'):  # amounts are not sent at all
-            return {'lines': [{'svc': l.get('svc'), 'amt': None} for l in obj.quote.lines], 'note': '', 'by': obj.quote.by.full_name if obj.quote.by else 'CPA', 'total': None}
+            return {'lines': [{'svc': l.get('svc'), 'amt': None} for l in obj.quote.lines], 'note': '', 'by': obj.quote.by.full_name if obj.quote.by else 'CPA', 'total': None,
+                    'feeMin': self._range(obj.quote.fee_min), 'feeMax': self._range(obj.quote.fee_max)}  # the range is for negotiating, so it stays visible
         return {
             'lines': obj.quote.lines,
             'note': obj.quote.note,
             'by': obj.quote.by.full_name if obj.quote.by else 'CPA',
             'total': float(obj.quote.total_amount),
+            'feeMin': self._range(obj.quote.fee_min), 'feeMax': self._range(obj.quote.fee_max),
+            'lastFee': float(obj.quote.last_fee) if obj.quote.last_fee is not None and self._sees('prev') else None,
         }
 
     def get_docsIn(self, obj):
@@ -172,6 +180,9 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             inv = old and getattr(old, 'invoice', None)
             if inv:
                 return {'amt': float(inv.fee) - float(inv.discount), 'src': f'TY{old.tax_year} · {no}'}
+        q = getattr(obj, 'quote', None)
+        if q and q.last_fee is not None:
+            return {'amt': float(q.last_fee), 'src': 'noted by CPA'}
         return None
 
     def get_invoice(self, obj):

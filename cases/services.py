@@ -418,7 +418,19 @@ def request_resubmission(case, note: str, channel: str, by: Profile):
 
 
 @transaction.atomic
-def submit_quotation(case, lines: list, note: str, by: Profile):
+def _optional_money(value, label):
+    if value in (None, ''):
+        return None
+    try:
+        amount = Decimal(str(value)).quantize(Decimal('0.01'))
+    except (ValueError, TypeError, DecimalException):
+        raise ValueError(f'Enter a valid {label}.')
+    if amount < 0 or amount > 1000000:
+        raise ValueError(f'Enter a valid {label}.')
+    return amount
+
+
+def submit_quotation(case, lines: list, note: str, by: Profile, fee_min=None, fee_max=None, last_fee=None):
     """CPA submits quotation for tax filing services, advancing case to Billing."""
     if not lines or not isinstance(lines, list):
         raise ValueError('Provide at least one quote service line.')
@@ -438,6 +450,16 @@ def submit_quotation(case, lines: list, note: str, by: Profile):
         cleaned_lines.append({'svc': svc, 'amt': float(amt)})
         total += amt
 
+    fee_min, fee_max, last_fee = _optional_money(fee_min, 'minimum fee'), _optional_money(fee_max, 'maximum fee'), _optional_money(last_fee, 'last year fee')
+    if fee_max is not None and fee_max <= 0:
+        raise ValueError('Enter a valid maximum fee.')
+    if fee_min is not None and fee_max is not None and fee_min > fee_max:
+        raise ValueError('The minimum fee can’t be more than the maximum fee.')
+    if fee_min is not None and total < fee_min:
+        raise ValueError('The estimation fee is below the minimum fee.')
+    if fee_max is not None and total > fee_max:
+        raise ValueError('The estimation fee is above the maximum fee.')
+
     quote, _ = CaseQuote.objects.update_or_create(
         case=case,
         defaults={
@@ -445,6 +467,7 @@ def submit_quotation(case, lines: list, note: str, by: Profile):
             'lines': cleaned_lines,
             'note': note.strip(),
             'total_amount': total,
+            'fee_min': fee_min, 'fee_max': fee_max, 'last_fee': last_fee,
         }
     )
 

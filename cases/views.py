@@ -240,7 +240,7 @@ class CaseQuoteView(APIView):
         note = request.data.get('note', '')
 
         try:
-            quote = services.submit_quotation(case, lines, note, request.user)
+            quote = services.submit_quotation(case, lines, note, request.user, request.data.get('fee_min'), request.data.get('fee_max'), request.data.get('last_fee'))
         except ValueError as err:
             return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
 

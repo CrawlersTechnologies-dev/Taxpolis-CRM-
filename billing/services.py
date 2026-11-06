@@ -42,6 +42,9 @@ def share_invoice(case, discount, channel, by):
     discount = _amount(discount or 0, 'discount')
     if discount < 0 or discount >= quote.total_amount:
         raise ValueError('The discount must be less than the fee.')
+    if quote.fee_min is not None and quote.total_amount - discount < quote.fee_min:  # the CPA's floor, checked here and not only on screen
+        raise ValueError(f'Discount too big: the client would pay ${quote.total_amount - discount:,.2f}, below the minimum fee ${quote.fee_min:,.2f}. '
+                         f'The most you can take off is ${quote.total_amount - quote.fee_min:,.2f}.')
     channel = channel if channel in ('Email + portal', 'WhatsApp + portal') else 'Email + portal'
     invoice = Invoice.objects.create(case=case, number=Invoice.allocate_number(), fee=quote.total_amount, discount=discount,
                                      channel=channel, shared_by=by)
