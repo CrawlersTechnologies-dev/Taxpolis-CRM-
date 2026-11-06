@@ -66,6 +66,8 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     clientName = serializers.CharField(source='lead.name')
     email = serializers.CharField(source='lead.email')
     phone = serializers.SerializerMethodField()
+    altPhone = serializers.SerializerMethodField()
+    altEmail = serializers.CharField(source='lead.alt_email', read_only=True)
     visa = serializers.CharField(source='lead.visa')
     state = serializers.CharField(source='lead.state')
     ret = serializers.CharField(source='return_type')
@@ -94,7 +96,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = Case
         fields = [
-            'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'visa', 'state', 'ret',
+            'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
             'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4'
@@ -102,6 +104,9 @@ class CaseDetailSerializer(serializers.ModelSerializer):
 
     def get_phone(self, obj):
         return phones.shown(obj.lead.phone)
+
+    def get_altPhone(self, obj):
+        return phones.shown(obj.lead.alt_phone)
 
     def get_statusSince(self, obj):
         return to_ms(obj.status_since)

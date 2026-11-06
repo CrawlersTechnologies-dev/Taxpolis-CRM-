@@ -38,15 +38,19 @@ def allowed_channels(profile):
     return [key for key in CHANNELS if key in allowed]
 
 
-def channel_block(profile, lead, channel, status=None):
+def channel_block(profile, lead, channel, status=None, to=None):
     """Why this channel can't be used for this client right now, or '' if it can."""
     status = status or services.channel_status()
     if channel not in allowed_channels(profile):
         return 'Your role can’t use this channel'
     if not status[channel]['connected']:
         return 'Not connected'
-    if channel == 'email' and not lead.email:
-        return 'No email address'
+    if channel == 'email':
+        have = {'main': lead.email, 'alt': lead.alt_email, 'both': lead.email and lead.alt_email}.get(to or '', lead.email or lead.alt_email)
+        if not have:
+            return 'No alternate email address' if to in ('alt', 'both') else 'No email address'
+    if channel in ('whatsapp', 'sms') and to in ('alt', 'both') and not lead.alt_phone:
+        return 'No alternate number'
     if channel == 'whatsapp' and not lead.consent_whatsapp:
         return 'No WhatsApp consent'
     if channel == 'sms' and not lead.consent_sms:
@@ -66,21 +70,24 @@ def variables_for(profile, lead):
     }
 
 
-def deliver_email(lead, subject, body):
-    """Send one email through the configured mail account. Raises if it can't be delivered."""
-    EmailMessage(subject=subject, body=body, from_email=settings.DEFAULT_FROM_EMAIL, to=[lead.email]).send(fail_silently=False)
+def deliver_email(lead, subject, body, to='main'):
+    """Send one email through the configured mail account, to the main address, the alternate one or both. Raises if it can't be delivered."""
+    addresses = {'main': [lead.email], 'alt': [lead.alt_email], 'both': [lead.email, lead.alt_email]}[to]
+    EmailMessage(subject=subject, body=body, from_email=settings.DEFAULT_FROM_EMAIL, to=[a for a in addresses if a]).send(fail_silently=False)
 
 
 def about(lead, channel):
     return f'{lead.lead_id} · {lead.name} · {CHANNELS[channel]}'
 
 
-def send(request, by, lead, channel, subject, body, template_id=None):
+def send(request, by, lead, channel, subject, body, template_id=None, to='main'):
     if not can(by, 'message', lead):
         raise PermissionDenied('You can’t message this client.')
     if channel not in CHANNELS:
         raise ValidationError('Choose a channel.')
-    reason = channel_block(by, lead, channel)
+    if to not in ('main', 'alt', 'both'):
+        raise ValidationError('Choose main, alternate or both.')
+    reason = channel_block(by, lead, channel, to=to)
     if reason:
         raise ValidationError(f'{CHANNELS[channel]} isn’t available for this client: {reason.lower()}.')
     subject, body = (subject or '').strip(), (body or '').strip()
@@ -106,10 +113,10 @@ def send(request, by, lead, channel, subject, body, template_id=None):
             raise ValidationError('That template can’t be used here.')
 
     message = ClientMessage(lead=lead, channel=channel, direction='out', subject=subject, body=body, by=by,
-                            template_name=template.name if template else '')
+                            template_name=template.name if template else '', sent_to=to)
     try:
         if channel == 'email':
-            deliver_email(lead, subject, body)
+            deliver_email(lead, subject, body, to)
     except Exception as error:  # the mail server refused or couldn't be reached
         message.delivery, message.error = ClientMessage.Delivery.FAILED, str(error)[:300]
     message.save()
@@ -118,7 +125,7 @@ def send(request, by, lead, channel, subject, body, template_id=None):
         raise ValidationError('The email could not be delivered. It is saved on the timeline as not delivered.')
     if template:
         MessageTemplate.objects.filter(pk=template.pk).update(uses=template.uses + 1)
-    audit.record(request, 'message.send', 'Sent a message to a client', about(lead, channel))
+    audit.record(request, 'message.send', 'Sent a message to a client' + ('' if to == 'main' else f' ({"the alternate contact" if to == "alt" else "main and alternate contacts"})'), about(lead, channel))
     return message
 
 

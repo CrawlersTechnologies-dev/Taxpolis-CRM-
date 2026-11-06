@@ -82,6 +82,7 @@ class ClientMessage(models.Model):
     body = models.TextField()
     by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     template_name = models.CharField(max_length=120, blank=True)
+    sent_to = models.CharField(max_length=5, default='main')  # main, alt or both: which of the client's addresses it went to
     delivery = models.CharField(max_length=10, choices=Delivery.choices, default=Delivery.SENT)
     error = models.CharField(max_length=300, blank=True)
     seen = models.BooleanField(default=True)  # received messages start unseen until staff open the conversation

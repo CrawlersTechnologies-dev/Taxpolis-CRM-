@@ -20,7 +20,7 @@ from .views import template_json
 def message_json(m):
     return {'id': m.pk, 'channel': m.channel, 'direction': m.direction, 'subject': m.subject, 'body': m.body,
             'by': m.by.full_name if m.by else None, 'template': m.template_name, 'delivery': m.delivery, 'error': m.error,
-            'seen': m.seen, 'at': m.at}
+            'seen': m.seen, 'at': m.at, 'sent_to': m.sent_to}
 
 
 def get_lead(request, lead_id):
@@ -38,6 +38,7 @@ class SendSerializer(serializers.Serializer):
     subject = serializers.CharField(required=False, allow_blank=True, max_length=200)
     body = serializers.CharField(allow_blank=True, max_length=4000)
     template_id = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=20)
+    to = serializers.ChoiceField(choices=['main', 'alt', 'both'], required=False, default='main')
 
 
 class ConversationListView(APIView):
@@ -81,7 +82,7 @@ class ConversationView(APIView):
         audit.record(request, 'conversation.view', 'Viewed a client conversation', f'{lead.lead_id} · {lead.name}')
         return Response({
             'lead': {'lead_id': lead.lead_id, 'name': lead.name, 'status': lead.status, 'agent': lead.owner.full_name if lead.owner else None,
-                     'phone': phones.shown(lead.phone), 'email': lead.email,
+                     'phone': phones.shown(lead.phone), 'email': lead.email, 'alt_phone': phones.shown(lead.alt_phone), 'alt_email': lead.alt_email,
                      'consent': {'call': lead.consent_call, 'whatsapp': lead.consent_whatsapp, 'sms': lead.consent_sms}},
             'case': case, 'messages': [message_json(m) for m in lead.messages.select_related('by')],
             'can_send': sendable and any(not v['reason'] for v in channels.values()),
@@ -97,7 +98,7 @@ class ConversationSendView(APIView):
         s = SendSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         d = s.validated_data
-        m = conversations.send(request, request.user, lead, d['channel'], d.get('subject'), d['body'], d.get('template_id'))
+        m = conversations.send(request, request.user, lead, d['channel'], d.get('subject'), d['body'], d.get('template_id'), d['to'])
         return Response(message_json(m), status=http.HTTP_201_CREATED)
 
 

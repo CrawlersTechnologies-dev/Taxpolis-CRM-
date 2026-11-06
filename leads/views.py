@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 
 from audit import core as audit
 
-from . import importer, services
+from . import contacts, importer, services
 from accounts import phones
 
 from .models import US_STATES, Lead, LeadSource, Status, Visa
@@ -58,12 +58,12 @@ class LeadListView(APIView):
 
         q = p.get('q', '').strip()
         if q:
-            match = Q(name__icontains=q) | Q(email__icontains=q) | Q(lead_id__icontains=q)
+            match = Q(name__icontains=q) | Q(email__icontains=q) | Q(alt_email__icontains=q) | Q(lead_id__icontains=q)
             digits = ''.join(c for c in q if c.isdigit())
             if phones.can_see_full():
-                match |= Q(phone__icontains=q)
+                match |= Q(phone__icontains=q) | Q(alt_phone__icontains=q)
                 if len(digits) >= 4:
-                    match |= Q(phone_key__contains=digits)
+                    match |= Q(phone_key__contains=digits) | Q(alt_phone_key__contains=digits)
             base = base.filter(match)
         if p.get('agent') == 'none':
             base = base.filter(owner__isnull=True)
@@ -149,12 +149,40 @@ class LeadDetailView(APIView):
         require(request.user, 'edit', lead)
         s = LeadEditSerializer(lead, data=request.data, partial=True)
         s.is_valid(raise_exception=True)
+        changed_alt = any(k in s.validated_data and s.validated_data[k] != getattr(lead, k) for k in ('alt_phone', 'alt_email'))
+        if changed_alt:  # the alternate contact has its own switch on the Roles screen
+            require(request.user, 'alt_edit', lead)
         try:
             services.update_details(lead, request.user, dict(s.validated_data))
         except services.DuplicateLead as err:
             return duplicate_response(err)
         audit.record(request, 'lead.edit', 'Edited lead details', about(lead))
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
+
+
+class LeadAltContactView(APIView):
+    """The alternate mobile and email. Anyone who can see the lead can read them (masked like the main number);
+    changing them needs the "Add / update alternate mobile and email" switch (the Owner always may)."""
+
+    def get(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        return Response({'alt_phone': phones.shown(lead.alt_phone), 'alt_email': lead.alt_email, 'can_edit': can(request.user, 'alt_edit', lead)})
+
+    def put(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        require(request.user, 'alt_edit', lead)
+        try:
+            sent = request.data  # a value that is not sent stays as it is; an empty one removes it
+            alt_phone, alt_email = contacts.clean_alt(sent['alt_phone'] if 'alt_phone' in sent else lead.alt_phone,
+                                                      sent['alt_email'] if 'alt_email' in sent else lead.alt_email, lead.phone, lead.email)
+        except contacts.AltProblem as err:
+            return Response({err.field: [err.message], 'detail': err.message}, status=http.HTTP_400_BAD_REQUEST)
+        try:
+            services.set_alt_contact(lead, request.user, alt_phone, alt_email)
+        except services.DuplicateLead as err:
+            return duplicate_response(err)
+        audit.record(request, 'lead.alt_contact', 'Updated the alternate contact', about(lead))
+        return Response({'alt_phone': phones.shown(lead.alt_phone), 'alt_email': lead.alt_email, 'can_edit': True})
 
 
 class LeadStatusView(APIView):

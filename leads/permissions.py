@@ -18,8 +18,8 @@ ALL, OWN, NONE = 'all', 'own', 'none'
 # role -> (which leads it sees, set of actions it may take)
 LEAD_RULES = {
     Role.OWNER: (ALL, {'add', 'assign', 'edit', 'edit_id', 'status', 'remark', 'notify', 'call', 'link', 'reshare',
-                       'to_process'}),
-    Role.CALLER: (OWN, {'status', 'remark', 'call', 'link', 'reshare', 'to_process'}),
+                       'to_process', 'alt_edit'}),
+    Role.CALLER: (OWN, {'status', 'remark', 'call', 'link', 'reshare', 'to_process', 'alt_edit'}),
     Role.SUPPORT: (ALL, {'status', 'remark', 'notify', 'call', 'reshare'}),
     Role.PROCESS: (ALL, {'remark', 'notify'}),
     Role.BILLING: (ALL, {'remark', 'notify'}),
@@ -38,7 +38,7 @@ MESSAGE_CHANNELS = {
 }
 
 ACTIONS = ['add', 'assign', 'edit', 'edit_id', 'status', 'remark', 'notify', 'call', 'link', 'reshare', 'to_process',
-           'message']
+           'message', 'alt_edit']
 ROW_ACTIONS = ['status', 'call', 'link', 'to_process']
 
 

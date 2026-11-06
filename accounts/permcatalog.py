@@ -61,7 +61,7 @@ MODULES = {
 LEAD_ACTIONS = {
     'lead.call': {'call'}, 'lead.link': {'link'}, 'lead.reshare': {'reshare'}, 'lead.toProcess': {'to_process'},
     'lead.remark': {'remark'}, 'lead.notify': {'notify'}, 'lead.assign': {'add', 'assign'},
-    'lead.edit': {'edit', 'edit_id'},
+    'lead.edit': {'edit', 'edit_id'}, 'lead.altEdit': {'alt_edit'},
 }
 CHANNELS = {'comm.email': 'email', 'comm.whatsapp': 'WhatsApp', 'comm.sms': 'SMS'}
 

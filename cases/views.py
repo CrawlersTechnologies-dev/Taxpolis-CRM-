@@ -5,6 +5,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts import phones
 from accounts.models import Profile, Role
 from audit import core as audit
 from leads.models import Lead
@@ -13,6 +14,16 @@ from . import services
 from .models import Case, CaseStatus, DocField
 from .permissions import can_act_on_case, visible_cases_queryset
 from .serializers import CaseDetailSerializer
+
+
+def phone_match(q):
+    """Case search by phone digits (main or alternate). Only people who may see full numbers can search this way:
+    a hidden number can't be found by guessing digits."""
+    if not phones.can_see_full():
+        return Q(pk__in=[])
+    digits = ''.join(c for c in q if c.isdigit())
+    match = Q(lead__phone__icontains=q) | Q(lead__alt_phone__icontains=q)
+    return match | Q(lead__alt_phone_key__contains=digits) if len(digits) >= 4 else match
 
 
 def get_case(request, case_id):
@@ -41,7 +52,8 @@ class CaseListView(APIView):
                 Q(lead__lead_id__icontains=q) |
                 Q(lead__name__icontains=q) |
                 Q(lead__email__icontains=q) |
-                Q(lead__phone__icontains=q)
+                Q(lead__alt_email__icontains=q) |
+                phone_match(q)
             )
 
         stage_filter = request.query_params.get('filter')

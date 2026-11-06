@@ -14,6 +14,8 @@ SETTABLE_STATUSES = [s for s in Status if s != Status.CLIENT]
 
 from accounts import phones
 
+from . import contacts
+
 
 def person(profile):
     return {'id': profile.id, 'name': profile.full_name} if profile else None
@@ -70,12 +72,16 @@ class LeadDetailSerializer(LeadListSerializer):
     second_agent = serializers.SerializerMethodField()
     mine = serializers.SerializerMethodField()
     case = serializers.SerializerMethodField()
+    alt_phone = serializers.SerializerMethodField()
 
     class Meta(LeadListSerializer.Meta):
         fields = LeadListSerializer.Meta.fields + [
-            'email', 'notes', 'callback_at', 'consent_call', 'consent_whatsapp', 'consent_sms',
+            'email', 'alt_phone', 'alt_email', 'notes', 'callback_at', 'consent_call', 'consent_whatsapp', 'consent_sms',
             'created_by', 'second_agent', 'events', 'mine', 'case',
         ]
+
+    def get_alt_phone(self, lead):
+        return phones.shown(lead.alt_phone)  # hidden or cut to the last four like the main number
 
     def get_case(self, lead):
         """The case this lead became, if any: the page offers "Share link again" while documents are still being collected."""
@@ -117,8 +123,9 @@ class LeadWriteSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Lead
-        fields = ['name', 'email', 'phone', 'visa', 'state', 'source', 'notes',
+        fields = ['name', 'email', 'phone', 'alt_phone', 'alt_email', 'visa', 'state', 'source', 'notes',
                   'consent_call', 'consent_whatsapp', 'consent_sms', 'owner']
+        extra_kwargs = {'alt_phone': {'required': False, 'allow_blank': True}, 'alt_email': {'required': False, 'allow_blank': True}}
 
     def validate_name(self, value):
         value = value.strip()
@@ -130,6 +137,17 @@ class LeadWriteSerializer(serializers.ModelSerializer):
         if len(''.join(c for c in value if c.isdigit())) < 10:
             raise serializers.ValidationError('Enter a phone number with at least 10 digits.')
         return value.strip()
+
+    def validate(self, data):
+        inst = self.instance
+        if 'alt_phone' in data or 'alt_email' in data:
+            try:
+                data['alt_phone'], data['alt_email'] = contacts.clean_alt(
+                    data.get('alt_phone', inst.alt_phone if inst else ''), data.get('alt_email', inst.alt_email if inst else ''),
+                    data.get('phone', inst.phone if inst else ''), data.get('email', inst.email if inst else ''))
+            except contacts.AltProblem as err:
+                raise serializers.ValidationError({err.field: err.message})
+        return data
 
 
 class LeadEditSerializer(LeadWriteSerializer):

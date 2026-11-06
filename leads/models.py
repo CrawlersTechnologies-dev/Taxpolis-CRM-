@@ -87,6 +87,11 @@ class Lead(models.Model):
     # Normalised copies for the duplicate check (phone: last 10 digits; email: lowercase).
     phone_key = models.CharField(max_length=10, db_index=True, editable=False)
     email_key = models.CharField(max_length=254, db_index=True, blank=True, editable=False)
+    # Another number and email the client gave us (set by Owner, or by roles allowed on the Roles screen).
+    alt_phone = models.CharField(max_length=30, blank=True)
+    alt_phone_key = models.CharField(max_length=10, db_index=True, blank=True, editable=False)
+    alt_email = models.EmailField(blank=True)
+    alt_email_key = models.CharField(max_length=254, db_index=True, blank=True, editable=False)
     visa = models.CharField(max_length=20, choices=Visa.choices, default=Visa.H1B)
     state = models.CharField(max_length=40, choices=[(s, s) for s in US_STATES], default='Texas')
     source = models.ForeignKey(LeadSource, on_delete=models.PROTECT, related_name='leads')
@@ -114,6 +119,8 @@ class Lead(models.Model):
     def save(self, *args, **kwargs):
         self.phone_key = phone_key(self.phone)
         self.email_key = (self.email or '').strip().lower()
+        self.alt_phone_key = phone_key(self.alt_phone)
+        self.alt_email_key = (self.alt_email or '').strip().lower()
         if not self.lead_id:
             self.lead_id = LeadSource.allocate_id(self.source_id)
         super().save(*args, **kwargs)

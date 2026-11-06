@@ -3,6 +3,7 @@ the activity history, and any task or notification it creates."""
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models import Profile, Role
@@ -17,20 +18,19 @@ class DuplicateLead(Exception):
         self.existing = existing
 
 
-def find_duplicate(phone, email, exclude=None):
-    """A lead with the same phone (last 10 digits) or email, if any."""
+def find_duplicate(phone, email, exclude=None, alt_phone='', alt_email=''):
+    """A lead that already has any of these numbers (last 10 digits) or emails, as its main or its alternate one."""
     leads = Lead.objects.all()
     if exclude is not None:
         leads = leads.exclude(pk=exclude.pk)
-    key = phone_key(phone)
-    if key:
-        dup = leads.filter(phone_key=key).first()
-        if dup:
-            return dup
-    email = (email or '').strip().lower()
-    if email:
-        return leads.filter(email_key=email).first()
-    return None
+    keys = {k for k in (phone_key(phone), phone_key(alt_phone)) if k}
+    emails = {e for e in ((email or '').strip().lower(), (alt_email or '').strip().lower()) if e}
+    match = Q()
+    if keys:
+        match |= Q(phone_key__in=keys) | Q(alt_phone_key__in=keys)
+    if emails:
+        match |= Q(email_key__in=emails) | Q(alt_email_key__in=emails)
+    return leads.filter(match).first() if match else None
 
 
 def _touch(lead):
@@ -41,7 +41,7 @@ def _touch(lead):
 @transaction.atomic
 def create_lead(by, data):
     """Add one lead. Raises DuplicateLead if the phone or email is already known."""
-    dup = find_duplicate(data.get('phone'), data.get('email'))
+    dup = find_duplicate(data.get('phone'), data.get('email'), alt_phone=data.get('alt_phone', ''), alt_email=data.get('alt_email', ''))
     if dup:
         raise DuplicateLead(dup)
     owner = data.pop('owner', None)
@@ -81,7 +81,8 @@ def assign(leads, agent, by):
 
 @transaction.atomic
 def update_details(lead, by, data):
-    dup = find_duplicate(data.get('phone', lead.phone), data.get('email', lead.email), exclude=lead)
+    dup = find_duplicate(data.get('phone', lead.phone), data.get('email', lead.email), exclude=lead,
+                         alt_phone=data.get('alt_phone', lead.alt_phone), alt_email=data.get('alt_email', lead.alt_email))
     if dup:
         raise DuplicateLead(dup)
     for field, value in data.items():
@@ -89,6 +90,24 @@ def update_details(lead, by, data):
     lead.last_touch_at = timezone.now()
     lead.save()
     LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.EDITED, by=by, text='Details updated')
+    return lead
+
+
+@transaction.atomic
+def set_alt_contact(lead, by, alt_phone, alt_email):
+    """Add, change or remove (empty) the alternate number and email. Raises DuplicateLead if another lead already has one of them."""
+    dup = find_duplicate(lead.phone, lead.email, exclude=lead, alt_phone=alt_phone, alt_email=alt_email)
+    if dup:
+        raise DuplicateLead(dup)
+    lead.alt_phone, lead.alt_email = alt_phone, alt_email
+    lead.last_touch_at = timezone.now()
+    lead.save(update_fields=['alt_phone', 'alt_phone_key', 'alt_email', 'alt_email_key', 'last_touch_at'])
+    text = f'Alternate contact {"updated" if (alt_phone or alt_email) else "removed"} by {by.full_name}'
+    LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.EDITED, by=by, text=text)
+    case = getattr(lead, 'case', None)
+    if case:
+        from cases.models import CaseEvent
+        CaseEvent.objects.create(case=case, kind='case', text=text, by=by, at=timezone.now())
     return lead
 
 

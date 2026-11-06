@@ -76,10 +76,13 @@ def parse(text, name):
         raise CsvProblem(f'“{name}” has {len(rows) - 1:,} rows. Upload at most {MAX_ROWS:,} at a time.')
     header = [h.strip().lower() for h in rows[0]]
 
-    def find(*keys):
-        return next((i for i, h in enumerate(header) if any(k in h for k in keys)), -1)
+    is_alt = lambda h: bool(re.search(r'\b(alt|alternate|alternative|secondary|other|second|2nd)\b|2$', h))
 
-    cols = {'name': find('name'), 'phone': find('phone', 'mobile'), 'email': find('email'),
+    def find(*keys, alt=None):
+        return next((i for i, h in enumerate(header) if any(k in h for k in keys) and (alt is None or is_alt(h) == alt)), -1)
+
+    cols = {'name': find('name'), 'phone': find('phone', 'mobile', alt=False), 'email': find('email', alt=False),
+            'alt_phone': find('phone', 'mobile', alt=True), 'alt_email': find('email', alt=True),
             'visa': find('visa'), 'state': find('state')}
     if cols['name'] < 0 or cols['phone'] < 0:
         raise CsvProblem(f'We couldn’t find a name and phone column in “{name}”. '
@@ -90,6 +93,7 @@ def parse(text, name):
         return row[i].strip() if 0 <= i < len(row) else ''
 
     return [{'row': n, 'name': cell(r, 'name'), 'phone': cell(r, 'phone'), 'email': cell(r, 'email'),
+             'alt_phone': cell(r, 'alt_phone'), 'alt_email': cell(r, 'alt_email'),
              'visa_raw': cell(r, 'visa'), 'state_raw': cell(r, 'state')}
             for n, r in enumerate(rows[1:], start=2)]
 
@@ -107,27 +111,36 @@ def match_state(raw):
 
 def check(rows):
     """Mark each row: new, duplicate (with what) or invalid (with why)."""
-    keys = {phone_key(r['phone']) for r in rows} - {''}
-    emails = {r['email'].lower() for r in rows if r['email']}
+    keys = ({phone_key(r['phone']) for r in rows} | {phone_key(r['alt_phone']) for r in rows}) - {''}
+    emails = ({r['email'].lower() for r in rows} | {r['alt_email'].lower() for r in rows}) - {''}
     existing = {}
-    for lead in Lead.objects.filter(Q(phone_key__in=keys) | Q(email_key__in=emails)).only(
-            'lead_id', 'name', 'phone_key', 'email_key'):
-        existing.setdefault(('p', lead.phone_key), lead)
-        if lead.email_key:
-            existing.setdefault(('e', lead.email_key), lead)
+    for lead in Lead.objects.filter(Q(phone_key__in=keys) | Q(alt_phone_key__in=keys) | Q(email_key__in=emails) | Q(alt_email_key__in=emails)).only(
+            'lead_id', 'name', 'phone_key', 'email_key', 'alt_phone_key', 'alt_email_key'):
+        for k in (lead.phone_key, lead.alt_phone_key):  # an existing lead's alternate counts too
+            if k:
+                existing.setdefault(('p', k), lead)
+        for e in (lead.email_key, lead.alt_email_key):
+            if e:
+                existing.setdefault(('e', e), lead)
     seen = {}
     for r in rows:
         r['visa'] = match_visa(r['visa_raw'])
         r['state'] = match_state(r['state_raw'])
         key, email = phone_key(r['phone']), r['email'].lower()
+        alt_key, alt_email = phone_key(r['alt_phone']), r['alt_email'].lower()
         problem = (
             'Missing name' if len(r['name']) < 2 else
             'Phone needs at least 10 digits' if len(key) < 10 else
             'Email doesn’t look right' if email and not EMAIL_RE.match(email) else
+            'Alternate mobile needs at least 10 digits' if r['alt_phone'] and len(alt_key) < 10 else
+            'Alternate email doesn’t look right' if alt_email and not EMAIL_RE.match(alt_email) else
+            'Alternate mobile is the same as the main one' if alt_key and alt_key == key else
+            'Alternate email is the same as the main one' if alt_email and alt_email == email else
             f'Unknown visa “{r["visa_raw"]}”' if r['visa'] is None else None
         )
-        dup = existing.get(('p', key)) or (email and existing.get(('e', email)))
-        twin = seen.get(('p', key)) or (email and seen.get(('e', email)))
+        mine = [('p', k) for k in (key, alt_key) if k] + [('e', e) for e in (email, alt_email) if e]
+        dup = next((existing[m] for m in mine if m in existing), None)
+        twin = next((seen[m] for m in mine if m in seen), None)
         if problem:
             r.update(result='invalid', detail=problem)
         elif dup:
@@ -136,9 +149,8 @@ def check(rows):
             r.update(result='duplicate', detail=f'Same person as row {twin}')
         else:
             r.update(result='new', detail='')
-            seen[('p', key)] = r['row']
-            if email:
-                seen[('e', email)] = r['row']
+            for m in mine:
+                seen[m] = r['row']
     return rows
 
 
@@ -160,6 +172,7 @@ def run_import(upload, by, assign_to=None, split_between=None):
     leads = Lead.objects.bulk_create([
         Lead(lead_id=lead_id, name=r['name'], phone=r['phone'], phone_key=phone_key(r['phone']),
              email=r['email'], email_key=r['email'].lower(), visa=r['visa'], state=r['state'],
+             alt_phone=r['alt_phone'], alt_phone_key=phone_key(r['alt_phone']), alt_email=r['alt_email'], alt_email_key=r['alt_email'].lower(),
              source=source, created_by=by, created_at=now, last_touch_at=now)
         for lead_id, r in zip(ids, rows)
     ])
