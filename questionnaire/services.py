@@ -10,6 +10,7 @@ from .models import Questionnaire
 from .schema import FIELDS, SECTIONS, applies, required_keys
 
 MASK = '•••-••-'
+EXPENSE_LINES = ['exp_utilities', 'exp_abroad', 'exp_gas', 'exp_mobile', 'exp_gadgets', 'exp_rent', 'exp_travel', 'exp_other']
 EMAIL = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 LIMITS = {'text': 200, 'textarea': 2000, 'tel': 30, 'email': 120}
 
@@ -138,6 +139,9 @@ def save(case, incoming):
     answers, errors = clean(incoming, existing)
     if errors:
         return q, errors
+    lines = [Decimal(answers[k]) for k in EXPENSE_LINES if answers.get(k)]
+    if lines and not answers.get('exp_total'):
+        answers['exp_total'] = str(sum(lines).quantize(Decimal('0.01')))  # no total typed: the sum of the lines
     q.answers = json.dumps(answers, ensure_ascii=False)
     q.complete = not missing(answers)
     q.save()

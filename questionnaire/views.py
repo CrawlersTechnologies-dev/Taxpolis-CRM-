@@ -62,3 +62,110 @@ class CaseQuestionnaireView(APIView):
         else:
             audit.record(request, 'questionnaire.view', 'Viewed the questionnaire', f'{case.case_id} · {case.lead.name}')
         return Response({'questionnaire': view, 'can_reveal': request.user.role in REVEAL_ROLES})
+
+
+# ---- the client's own portal sheet ----
+from django.utils import timezone  # noqa: E402
+from rest_framework.parsers import MultiPartParser  # noqa: E402
+
+import xlsxio  # noqa: E402
+from accounts.roleperms import has  # noqa: E402
+from cases.models import CaseEvent, CaseStatus  # noqa: E402
+from portal.data import IsClient, own_cases  # noqa: E402
+from work.models import Notification  # noqa: E402
+
+from . import sheet  # noqa: E402
+
+EDITABLE_UNTIL = (CaseStatus.FILED, CaseStatus.CLOSED)  # the sheet can be changed any time before the return is filed
+
+
+def my_case(user):
+    case = own_cases(user).exclude(status=CaseStatus.CLOSED).first()
+    if not case:
+        raise PermissionDenied('You have no open case yet. Your agent will open it and you can fill the sheet then.')
+    return case
+
+
+def editable(case):
+    return case.status not in EDITABLE_UNTIL
+
+
+def tell_the_team(case, text):
+    """A change after the documents were sent is news for the agent and the CPA; one line in the history per ten minutes at most."""
+    now = timezone.now()
+    last = CaseEvent.objects.filter(case=case, by_client=True, kind='sheet').order_by('-at').first()
+    if not last or (now - last.at).total_seconds() > 600:
+        CaseEvent.objects.create(case=case, kind='sheet', by_client=True, at=now, text=text)
+        if case.status != CaseStatus.LINK_SHARED:
+            for who in {case.agent, case.review_cpa, case.exec_cpa} - {None}:
+                Notification.objects.create(recipient=who, text=f'{case.lead.name} updated their tax notes sheet', lead=case.lead)
+
+
+class MySheetView(APIView):
+    allow_clients = True
+    permission_classes = APIView.permission_classes + [IsClient]
+
+    def get(self, request):
+        case = my_case(request.user)
+        return Response({**services.page(case), 'case_id': case.case_id, 'tax_year': case.tax_year, 'editable': editable(case)})
+
+    def put(self, request):
+        case = my_case(request.user)
+        if not editable(case):
+            return Response({'detail': 'Your return is already filed, so the sheet is locked. Tell our support team if something changed.'}, status=http.HTTP_400_BAD_REQUEST)
+        answers = request.data.get('answers')
+        if not isinstance(answers, dict):
+            return Response({'detail': 'Nothing to save.'}, status=http.HTTP_400_BAD_REQUEST)
+        q, errors = services.save(case, answers)
+        if errors:
+            return Response({'detail': next(iter(errors.values())), 'errors': errors}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'questionnaire.save', 'Client saved the tax notes sheet', case.case_id)
+        tell_the_team(case, 'Client updated the tax notes sheet')
+        return Response({**services.page(case), 'case_id': case.case_id, 'tax_year': case.tax_year, 'editable': True})
+
+
+class MySheetExportView(APIView):
+    allow_clients = True
+    permission_classes = APIView.permission_classes + [IsClient]
+
+    def get(self, request):
+        case = my_case(request.user)
+        audit.record(request, 'questionnaire.export', 'Client downloaded their tax notes sheet', case.case_id)
+        return xlsxio.response(sheet.build(case), f'taxpolis_tax_notes_{case.tax_year}.xlsx')
+
+
+class MySheetImportView(APIView):
+    """Upload the filled-in Excel sheet. Every row is checked; if anything is wrong nothing is saved and the problems are listed."""
+
+    allow_clients = True
+    permission_classes = APIView.permission_classes + [IsClient]
+    parser_classes = [MultiPartParser]
+
+    def post(self, request):
+        case = my_case(request.user)
+        if not editable(case):
+            return Response({'detail': 'Your return is already filed, so the sheet is locked.'}, status=http.HTTP_400_BAD_REQUEST)
+        f = request.FILES.get('file')
+        if not f:
+            return Response({'detail': 'Choose the Excel file you filled in.'}, status=http.HTTP_400_BAD_REQUEST)
+        try:
+            incoming = sheet.parse(f.read(), f.name)
+        except sheet.SheetProblem as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        q, errors = services.save(case, incoming)
+        if errors:
+            return Response({'detail': f'{len(errors)} answer{"s" if len(errors) > 1 else ""} need fixing. Nothing was saved.', 'problems': list(errors.values())[:30]}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'questionnaire.import', 'Client uploaded their filled tax notes sheet', case.case_id)
+        tell_the_team(case, 'Client updated the tax notes sheet (Excel)')
+        return Response({**services.page(case), 'case_id': case.case_id, 'tax_year': case.tax_year, 'editable': True})
+
+
+class CaseSheetExportView(APIView):
+    """The team downloads a case's tax notes sheet as Excel (the Roles switch 'Tax sheet Excel'). SSNs are masked. The download is logged."""
+
+    def get(self, request, case_id):
+        if request.user.role != Role.OWNER and not has(request.user, 'data.cdfxl'):
+            raise PermissionDenied('Your role cannot download the tax sheet.')
+        case = get_case(request, case_id)
+        audit.record(request, 'questionnaire.export', 'Downloaded the tax notes sheet (Excel)', f'{case.case_id} · {case.lead.name}', result='alert')
+        return xlsxio.response(sheet.build(case), f'{case.case_id}_tax_notes_{case.tax_year}.xlsx')

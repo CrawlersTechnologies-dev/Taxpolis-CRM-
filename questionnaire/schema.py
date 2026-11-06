@@ -48,7 +48,7 @@ SECTIONS = [
         f('spouse_occupation', 'Spouse current occupation'),
         f('spouse_entry', 'Spouse first date of entry to the US', 'date'),
     ]},
-    {'id': 'dependents', 'title': 'Dependents', 'fields': [
+    {'id': 'dependents', 'title': 'Dependents', 'show_if': ('marital', 'not', 'Single'), 'fields': [
         yn('has_dependents', 'Do you have dependents?', detail=''),
         f('dependents', 'Dependents', 'list', show_if=('has_dependents', 'yes'), max_rows=10, add='Add dependent', fields=[
             f('name', 'Full name'), f('relationship', 'Relationship'), f('dob', 'Date of birth', 'date'),
@@ -106,7 +106,11 @@ FIELDS = {x['key']: x for s in SECTIONS for x in s['fields']}
 
 def applies(field_or_section, answers):
     cond = field_or_section.get('show_if')
-    return not cond or answers.get(cond[0]) == cond[1]
+    if not cond:
+        return True
+    if len(cond) == 3 and cond[1] == 'not':  # (field, 'not', value): applies unless the answer is that value
+        return answers.get(cond[0]) != cond[2]
+    return answers.get(cond[0]) == cond[1]
 
 
 def required_keys(answers):
