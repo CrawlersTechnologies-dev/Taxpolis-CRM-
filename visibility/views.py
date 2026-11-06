@@ -22,6 +22,7 @@ def snapshot():
         'closed': {**closed, 'modes': rules.CLOSED_MODES, 'graces': rules.GRACE_DAYS,
                    'staff': [{'id': p.pk, 'name': p.full_name, 'role': LABELS[p.role]} for p in staff]},
         'irs': {'settings': rules.irs_settings(), 'modes': rules.IRS_MODES},
+        'inhouse': {'settings': rules.inhouse_settings(), 'modes': rules.INHOUSE_MODES, 'roles': [{'role': r.value, 'label': LABELS[r.value]} for r in rules.INHOUSE_ROLES]},
     }
 
 
@@ -43,6 +44,9 @@ class VisibilityView(APIView):
             if 'irs' in d:
                 rules.save_irs(d['irs'], request.user)
                 audit.record(request, 'admin.visibility', 'Changed who can update IRS status', 'irs')
+            if 'inhouse' in d:
+                rules.save_inhouse(d['inhouse'], request.user)
+                audit.record(request, 'admin.visibility', 'Changed who sees in-house tickets', 'inhouse')
         except ValueError as err:
             return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         return Response(snapshot())

@@ -116,6 +116,7 @@ INSTALLED_APPS = [
     'quicklinks',
     'filing',
     'visibility',
+    'inhouse',
     'devtools',
 ]
 

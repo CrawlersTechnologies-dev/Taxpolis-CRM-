@@ -109,6 +109,29 @@ def hide_closed(profile, queryset):
     return queryset.filter(keep)
 
 
+# ---------- in-house tickets: who sees which (everyone always sees what they raised or what was raised to them)
+INHOUSE_MODES = ['mine', 'team', 'all']
+INHOUSE_ROLES = [Role.CALLER, Role.PROCESS, Role.CPA, Role.BILLING, Role.SUPPORT, Role.COMPLIANCE, Role.HR]
+
+
+def inhouse_settings():
+    saved = _get('inhouse')
+    return {r.value: (saved.get(r.value) if saved.get(r.value) in INHOUSE_MODES else 'mine') for r in INHOUSE_ROLES}
+
+
+def inhouse_mode(profile):
+    if profile.role == Role.OWNER:
+        return 'all'
+    return inhouse_settings().get(profile.role, 'mine')
+
+
+def save_inhouse(data, by):
+    clean = {r.value: data.get(r.value) for r in INHOUSE_ROLES}
+    if any(v not in INHOUSE_MODES for v in clean.values()):
+        raise ValueError('Pick one of the three choices.')
+    _put('inhouse', clean, by)
+
+
 # ---------- IRS status
 def irs_settings():
     saved = _get('irs')

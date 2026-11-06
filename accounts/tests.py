@@ -67,7 +67,7 @@ class SidebarAndScreenTests(SignedInTestCase):
         self.assertEqual(
             [(s['key'], [i['key'] for i in s['items']]) for s in me['sidebar']],
             [('home', ['home']), ('leads', ['leads', 'dialer', 'agrefs', 'analytics']),
-             ('cases', ['cases', 'efiled']), ('comms', ['templates', 'comms']), ('chat', ['chat']),
+             ('cases', ['cases', 'efiled']), ('inhouse', ['inhouse']), ('comms', ['templates', 'comms']), ('chat', ['chat']),
              ('hr', ['myhr', 'hrme', 'leave'])],
         )
         self.assertEqual(me['sidebar'][1]['icon'], 'phone')
@@ -75,7 +75,7 @@ class SidebarAndScreenTests(SignedInTestCase):
     def test_cpa_and_hr_see_only_their_desks(self):
         self.sign_in_as(Role.CPA)
         self.assertEqual(self.screens_in_sidebar(),
-                         {'home', 'cases', 'efiled', 'cpadesk', 'cpaleads', 'myhr', 'hrme', 'leave'})
+                         {'home', 'cases', 'efiled', 'inhouse', 'cpadesk', 'cpaleads', 'myhr', 'hrme', 'leave'})
         self.sign_in_as(Role.HR)
         self.assertEqual(self.screens_in_sidebar(), {
             'home', 'hrhome', 'hremp', 'hrletters', 'hrpay', 'hradv', 'hrappr', 'hrbreak',

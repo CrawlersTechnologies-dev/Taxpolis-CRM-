@@ -129,5 +129,12 @@ class BadgesView(APIView):
             returned_cases = Case.objects.filter(agent=me, status=CaseStatus.RETURNED).count()
             if returned_cases:
                 badges['cases'] = [returned_cases, 'red']
+        if me.role in ('owner', 'caller', 'process', 'cpa', 'billing', 'support'):
+            from inhouse.models import InhouseTicket
+            from inhouse.services import escalate_overdue
+            escalate_overdue()
+            todo = InhouseTicket.objects.exclude(status='resolved').filter(Q(owner=me) | Q(owner__isnull=True, team=me.role))
+            late = todo.filter(due_at__lt=timezone.now()).count()
+            badges['inhouse'] = [todo.count(), 'red' if late else '']
         # Only counters above zero are shown.
         return Response({k: v for k, v in badges.items() if v[0]})

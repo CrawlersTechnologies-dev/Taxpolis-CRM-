@@ -53,5 +53,6 @@ urlpatterns = [
     path('api/', include('quicklinks.urls')),
     path('api/', include('filing.urls')),
     path('api/', include('visibility.urls')),
+    path('api/', include('inhouse.urls')),
     path('api/', include('devtools.urls')),
 ]
