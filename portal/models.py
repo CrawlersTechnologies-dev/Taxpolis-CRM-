@@ -82,3 +82,10 @@ class Signup(models.Model):
     ref_code = models.CharField(max_length=30, blank=True)
     new_lead = models.BooleanField(default=True)  # False when they matched a lead already on file
     seen = models.BooleanField(default=False)
+
+
+class InboxSeen(models.Model):
+    """When the client last opened their inbox; anything newer counts as unread."""
+
+    profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name='+')
+    at = models.DateTimeField()

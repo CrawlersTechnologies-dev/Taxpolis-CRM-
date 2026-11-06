@@ -90,6 +90,7 @@ def case_json(c):
         'id': c.case_id, 'tax_year': c.tax_year, 'return_type': c.return_type, 'status': c.status, 'status_label': CaseStatus(c.status).label,
         'step': CLIENT_STEP[c.status], 'steps': STEPS, 'headline': head, 'sub': sub, 'client_name': c.lead.name, 'refund': c.refund_status,
         'docs': docs, 'docs_missing': sum(d['status'] == 'missing' for d in docs), 'invoice': invoice_json(c),
+        'needs_action': needs_action(c), 'file_no': c.file_no,
         'sign': {'waiting': c.status == 'esign' and hasattr(c, 'signature') and c.signature.status == 'sent', 'locked': bool(hasattr(c, 'signature') and c.signature.locked_at)},
     }
 
@@ -106,7 +107,7 @@ class MyCaseView(APIView):
             msgs = ClientMessage.objects.filter(lead__in=own_leads(request.user), channel='email', direction='out', delivery='sent').order_by('-at')[:6]
             emails = [{'subject': m.subject or '(no subject)', 'body': m.body[:300], 'at': m.at} for m in msgs]
         show = {k: control.section_on(k) for k, *_ in control.SECTIONS}
-        out = [case_json(c) for c in cases]
+        out = sorted((case_json(c) for c in cases), key=lambda j: (not j['needs_action'], -j['tax_year']))  # the filing waiting for the client comes first
         for c in out:  # a hidden section is left out of what the server sends
             if not show['docs']:
                 c['docs'], c['docs_missing'] = [], 0
@@ -206,3 +207,8 @@ class TicketReplyView(APIView):
         TicketMessage.objects.create(ticket=t, kind=TicketMessage.Kind.CLIENT, text=text)
         audit.record(request, 'portal.ticket.reply', 'Client replied to a help request', f'{t.ticket_id}')
         return Response(ticket_json(t))
+
+
+def needs_action(case):
+    from .extras import needs_action as _n
+    return _n(case)
