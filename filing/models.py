@@ -2,6 +2,7 @@ from django.db import models
 from django.utils import timezone
 
 from accounts.models import Profile
+from securedata.fields import EncryptedTextField
 
 IRS_STATUSES = [('filed', 'Filed'), ('received', 'Received'), ('accepted', 'Accepted'), ('done', 'Refund issued / paid'), ('rejected', 'Rejected')]
 METHODS = ['E-file', 'Paper filing']
@@ -54,3 +55,38 @@ class PastFile(models.Model):
 
     class Meta:
         ordering = ['-filed_on', '-id']
+
+
+class IrsDues(models.Model):
+    """What a client owes the IRS / the state after filing, and how it gets paid. See filing/dues.py."""
+
+    case = models.OneToOneField('cases.Case', on_delete=models.CASCADE, related_name='irs_dues')
+    fed = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    state = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    method = models.CharField(max_length=10, default='support')  # support, debit, self, plan
+    status = models.CharField(max_length=10, default='open')  # open, helping, cleared
+    note = models.CharField(max_length=300, blank=True)
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(default=timezone.now)
+    owner = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')  # the Support person helping
+    how = models.CharField(max_length=80, blank=True)
+    cleared_note = models.CharField(max_length=300, blank=True)
+    cleared_at = models.DateTimeField(null=True, blank=True)
+    cleared_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    # IRS direct debit: the account is encrypted, only the last 4 digits are kept in the open.
+    debit_authorised = models.BooleanField(default=False)
+    debit_fed = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    debit_state = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    debit_date = models.DateField(null=True, blank=True)
+    debit_via = models.CharField(max_length=20, blank=True)
+    debit_holder = models.CharField(max_length=80, blank=True)
+    debit_bank = models.CharField(max_length=80, blank=True)
+    debit_type = models.CharField(max_length=10, blank=True)
+    debit_routing = EncryptedTextField(null=True, blank=True)
+    debit_account = EncryptedTextField(null=True, blank=True)
+    debit_last4 = models.CharField(max_length=4, blank=True)
+    debit_same = models.BooleanField(default=False)  # the refund account was reused
+    debit_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    debit_at = models.DateTimeField(null=True, blank=True)
+    entered_at = models.DateTimeField(null=True, blank=True)  # the CPA put it on the return
+    entered_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')

@@ -42,6 +42,8 @@ def file_return(request, case, by, refund_status, paper, e_filed, copy_shared):
     CaseEvent.objects.create(case=case, kind='work', text='Filed on paper' if paper else 'E-filed with the IRS', by=by, at=now)
     Task.objects.filter(lead=case.lead, assignee=by, done=False).update(done=True, done_at=now)
     Task.objects.create(title=f'Inform the client: {case.lead.name} ({case.file_no or case.case_id})', role=Role.SUPPORT, lead=case.lead, due_at=now + timedelta(days=2))
+    from . import dues
+    dues.auto_clear_on_filing(case, by)
     audit.record(request, 'filing.filed', f'Marked the return filed ({method})', case.case_id)
 
 

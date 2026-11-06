@@ -51,7 +51,7 @@ _MY_HR = ['myhr', 'hrme', 'leave']
 MODULES = {
     'leads': ['leads', 'agrefs'], 'dialer': ['dialer'], 'analytics': ['analytics'], 'import': ['import'],
     'cases': ['cases', 'efiled'], 'process': ['review'], 'cpa': ['cpadesk', 'cpaleads'],
-    'billing': ['billing', 'billdial', 'refpay'], 'support': ['esign', 'tickets', 'inbox', 'kb'],
+    'billing': ['billing', 'billdial', 'refpay'], 'support': ['esign', 'irsdues', 'tickets', 'inbox', 'kb'],
     'comms': ['templates', 'comms'], 'chat': ['chat'], 'compliance': _COMPLIANCE, 'hr': _MY_HR,
     'hrmgr': ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hradv', 'hrappr', 'hrbreak', 'liveboard', 'shifts'],
     'owner': ['owner', 'daily', 'scorecards'],
