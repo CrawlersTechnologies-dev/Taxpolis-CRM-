@@ -62,7 +62,7 @@ class ReferredLeadView(APIView):
         try:
             with transaction.atomic():
                 lead = services.create_lead(request.user, data)
-                Referral.objects.create(lead=lead, referrer=referrer, added_by=request.user)
+                Referral.objects.create(lead=lead, referrer=referrer, added_by=request.user, via=via)
                 LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.CREATED, by=request.user,
                                          text=f'Referred by {referrer.lead.name} · added by {request.user.full_name} ({via})')
         except services.DuplicateLead as err:

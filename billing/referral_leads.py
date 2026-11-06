@@ -1,0 +1,164 @@
+"""D2: Admin -> Referral leads (friends staff added for clients) and the client's own My referrals page."""
+import math
+from datetime import timedelta
+
+from django.conf import settings
+from django.db.models import Count, Q
+from django.utils import timezone
+from rest_framework import status as http
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+import xlsxio
+from accounts import phones
+from accounts.models import Profile, Role
+from audit import core as audit
+from cases.models import CaseStatus
+from leads import services as lead_services
+from leads.models import Lead, Status
+from portal.data import IsClient, own_cases, own_leads
+from signin.staff import IsOwner
+
+from .models import Referral, ReferralGrant
+from .refmodel import fee_offer, friend_type, priced, rates, rule
+
+STATUS_LABEL = dict(Status.choices)
+
+
+def stage(lead):
+    return 'case' if hasattr(lead, 'case') else lead.status
+
+
+def row(r):
+    lead = r.lead
+    return {'lead_id': lead.lead_id, 'name': lead.name, 'phone': phones.shown(lead.phone), 'alt_phone': phones.shown(lead.alt_phone), 'email': lead.email, 'visa': lead.visa,
+            'referred_by': r.referrer.lead.name, 'referrer_id': r.referrer.case_id, 'added_by': r.added_by.full_name if r.added_by else '', 'added_role': r.added_by.get_role_display() if r.added_by else '',
+            'via': r.via, 'at': r.created_at, 'agent': lead.owner.full_name if lead.owner else '', 'agent_id': lead.owner_id, 'stage': stage(lead),
+            'status': 'Became a case' if hasattr(lead, 'case') else STATUS_LABEL.get(lead.status, lead.status), 'notes': lead.notes}
+
+
+def staff_added():
+    return Referral.objects.filter(added_by__isnull=False).select_related('lead', 'lead__owner', 'lead__case', 'referrer', 'referrer__lead', 'added_by').order_by('-created_at', '-pk')
+
+
+def filtered(p):
+    qs = staff_added()
+    q = (p.get('q') or '').strip()
+    if q:
+        digits = ''.join(c for c in q if c.isdigit())
+        cond = Q(lead__name__icontains=q) | Q(lead__email__icontains=q) | Q(referrer__lead__name__icontains=q) | Q(lead__lead_id__icontains=q)
+        if len(digits) >= 4:
+            cond |= Q(lead__phone_key__contains=digits)
+        qs = qs.filter(cond)
+    ag = p.get('agent')
+    if ag == '__none':
+        qs = qs.filter(lead__owner__isnull=True)
+    elif ag and ag.isdigit():
+        qs = qs.filter(lead__owner_id=int(ag))
+    st = p.get('status')
+    if st == 'case':
+        qs = qs.filter(lead__case__isnull=False)
+    elif st in Status.values:
+        qs = qs.filter(lead__status=st)
+    return qs
+
+
+class ReferralLeadsView(APIView):
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def get(self, request):
+        p = request.query_params
+        allrows = staff_added()
+        rows = [row(r) for r in filtered(p)]
+        size = 50
+        pages = max(1, math.ceil(len(rows) / size))
+        page = min(max(1, int(p['page'])) if p.get('page', '').isdigit() else 1, pages)
+        total = allrows.count()
+        by = allrows.values('added_by__full_name', 'added_by__role').annotate(n=Count('id')).order_by('-n')
+        week = timezone.now() - timedelta(days=7)
+        agents = [{'id': a.pk, 'name': a.full_name} for a in Profile.objects.filter(role=Role.CALLER).exclude(status=Profile.Status.DEACTIVATED).order_by('full_name')]
+        return Response({'rows': rows[(page - 1) * size:page * size], 'total': len(rows), 'page': page, 'pages': pages, 'agents': agents,
+                         'statuses': [{'key': k, 'label': l} for k, l in Status.choices] + [{'key': 'case', 'label': 'Became a case'}],
+                         'kpis': {'all': total, 'unassigned': allrows.filter(lead__owner__isnull=True).count(), 'cases': allrows.filter(lead__case__isnull=False).count(),
+                                  'week': allrows.filter(created_at__gte=week).count()},
+                         'added_by': [{'name': b['added_by__full_name'], 'role': dict(Role.choices).get(b['added_by__role'], ''), 'n': b['n']} for b in by]})
+
+
+class AssignView(APIView):
+    """Assign the ticked friends to one agent, or share them across agents (the agent with the fewest open leads gets each)."""
+
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def post(self, request):
+        ids = request.data.get('lead_ids')
+        to = request.data.get('agent')
+        if not isinstance(ids, list) or not ids or len(ids) > 500:
+            return Response({'detail': 'Tick at least one friend.'}, status=http.HTTP_400_BAD_REQUEST)
+        leads = list(Lead.objects.filter(lead_id__in=[str(i).upper() for i in ids], referral__added_by__isnull=False, case__isnull=True))
+        agents = list(Profile.objects.filter(role=Role.CALLER).exclude(status=Profile.Status.DEACTIVATED))
+        if to == 'rr':
+            if not agents:
+                return Response({'detail': 'There are no active agents.'}, status=http.HTTP_400_BAD_REQUEST)
+            load = {a.pk: Lead.objects.filter(owner=a, case__isnull=True).count() for a in agents}
+            n = 0
+            for lead in leads:
+                a = min(agents, key=lambda x: (load[x.pk], x.pk))
+                n += lead_services.assign([lead], a, request.user)
+                load[a.pk] += 1
+            target = 'agents (shared)'
+        else:
+            agent = next((a for a in agents if str(a.pk) == str(to)), None)
+            if not agent:
+                return Response({'detail': 'Choose an active agent, or share across agents.'}, status=http.HTTP_400_BAD_REQUEST)
+            n = lead_services.assign(leads, agent, request.user)
+            target = agent.full_name
+        audit.record(request, 'referral_leads.assign', f'Assigned {n} referred friends to {target}', f'{len(leads)} referral leads')
+        return Response({'assigned': n})
+
+
+class ExportView(APIView):
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def get(self, request):
+        rows = [row(r) for r in filtered(request.query_params)]
+        head = ['Lead ID', 'Name', 'Mobile', 'Alternate mobile', 'Email', 'Visa', 'Referred by', 'Added by', 'Received by', 'Added on', 'Agent', 'Status', 'Notes']
+        body = [[r['lead_id'], r['name'], r['phone'], r['alt_phone'], r['email'], r['visa'], r['referred_by'], r['added_by'], r['via'], r['at'].date().isoformat(), r['agent'] or 'Unassigned', r['status'], r['notes']] for r in rows]
+        audit.record(request, 'referral_leads.export', f'Exported {len(rows)} referral leads to Excel', result='alert')
+        return xlsxio.response(xlsxio.build(head, body, 'Referral leads'), f'taxpolis_referral_leads_{timezone.localdate()}.xlsx')
+
+
+# ---------------------------------------------------------------- the client's own page
+FRIEND_STATUS = {CaseStatus.LINK_SHARED: 'Getting started', CaseStatus.SUBMITTED: 'Documents in', CaseStatus.RESUBMISSION: 'Getting started', CaseStatus.RETURNED: 'Getting started'}
+
+
+class MyReferralsView(APIView):
+    """Referrals & earnings: the client's code and link, the offer, progress, the friends they referred and what each earns."""
+
+    allow_clients = True
+    permission_classes = APIView.permission_classes + [IsClient]
+
+    def get(self, request):
+        case = own_cases(request.user).first()
+        current = rule()
+        offer = fee_offer()
+        r = rates(current)
+        out = {'headline': current.headline, 'sub': current.sub, 'friend_off': float(current.friend_off), 'fee_back_at': current.fee_back_at,
+               'rates': [{'key': k, 'label': l, 'desc': d, 'amount': float(r[k])} for k, l, d in __import__('billing.refmodel', fromlist=['TYPES']).TYPES], 'code': None, 'link': None,
+               'friends': [], 'successful': 0, 'cash_earned': 0.0, 'cash_paid': 0.0, 'fee_refund': None}
+        if not case:
+            return Response(out)
+        out['code'] = case.ref_code
+        out['link'] = f'{settings.PORTAL_URL}/?ref={case.ref_code}'
+        refs = list(Referral.objects.filter(referrer__in=own_cases(request.user)).select_related('lead', 'lead__case'))
+        rows = priced(refs, current)
+        for ref in sorted(refs, key=lambda x: x.created_at, reverse=True):
+            p = rows[ref.pk]
+            c = getattr(ref.lead, 'case', None)
+            out['friends'].append({'name': ref.lead.name, 'state': p['state'], 'ftype': p['ftype'], 'pos': p['pos'], 'fee_count': p['fee_count'], 'amount': float(p['amount']),
+                                   'status': FRIEND_STATUS.get(c.status, c.get_status_display()) if c else 'Not started yet', 'since': ref.created_at})
+            if p['state'] in ('earned', 'paid') and not p['fee_count']:
+                out['cash_earned' if p['state'] == 'earned' else 'cash_paid'] += float(p['amount'])
+        out['successful'] = sum(1 for p in rows.values() if p['state'] in ('earned', 'paid'))
+        done = ReferralGrant.objects.filter(referrer__in=own_cases(request.user), offer=offer).exists()
+        out['fee_refund'] = 'refunded' if done else ('reached' if out['successful'] >= current.fee_back_at else None)
+        return Response(out)

@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import dialer, referral_rules, referrals, views
+from . import dialer, referral_leads, referral_rules, referrals, views
 
 urlpatterns = [
     path('admin/referral-rules', referral_rules.ReferralRulesView.as_view(), name='referral-rules'),
@@ -8,6 +8,10 @@ urlpatterns = [
     path('admin/referral-rules/program', referral_rules.ProgramView.as_view(), name='referral-program'),
     path('billing/referral-grants/apply', referral_rules.ApplyGrantView.as_view(), name='referral-grant-apply'),
     path('billing/dialer', dialer.DialerView.as_view(), name='billing-dialer'),
+    path('admin/referral-leads', referral_leads.ReferralLeadsView.as_view(), name='admin-referral-leads'),
+    path('admin/referral-leads/assign', referral_leads.AssignView.as_view(), name='admin-referral-leads-assign'),
+    path('admin/referral-leads/export', referral_leads.ExportView.as_view(), name='admin-referral-leads-export'),
+    path('portal/referrals', referral_leads.MyReferralsView.as_view(), name='portal-referrals'),
     path('billing/referrals', referrals.ReferralsView.as_view(), name='billing-referrals'),
     path('billing/referrals/pay', referrals.PayReferrerView.as_view(), name='billing-referrals-pay'),
     path('leads/<str:lead_id>/referral', referrals.LeadReferralView.as_view(), name='lead-referral'),

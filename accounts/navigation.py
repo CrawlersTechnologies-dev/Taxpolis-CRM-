@@ -32,7 +32,7 @@ TEAMS = {
     ]),
     'admin': ('Admin', 'gear', [
         'users', 'roles', 'doclinks', 'docfields', 'leadids', 'cpafirms', 'sheetimp',
-        'qlinks', 'farchive', 'cpamove', 'pcontrol', 'phvis', 'refrules', 'visibility', 'signups',
+        'qlinks', 'farchive', 'cpamove', 'pcontrol', 'phvis', 'refrules', 'reflds', 'visibility', 'signups',
     ]),
     'owner': ('Owner', 'chart', ['owner', 'daily', 'scorecards', 'cact']),
     'portal': ('Client portal', 'user', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs']),
@@ -107,7 +107,8 @@ SCREENS = {
     'phvis': ('admin', 'Mobile numbers', 'Mobile numbers', 'Choose which teams see clients’ full mobile numbers on cases, lists and the dialer. Hidden numbers can still be called from the CRM.'),
     'signups': ('admin', 'New sign-ups', 'New sign-ups', 'Every client who created their own portal account: what they agreed to, who referred them, and who is working them. Assign them to agents.'),
     'visibility': ('admin', 'Who sees what', 'Who sees what', 'Choose which teams see clients’ fees, closed cases and the IRS status, and which can update it. Hidden items are not sent to the person’s browser at all.'),
-    'refrules': ('admin', 'Referral rules', 'Referral rules', 'Set the reward per referral and milestone offers like “Refer 5 friends, file for free”. Clients see the offer and their progress in the portal.'),
+    'reflds': ('admin', 'Referral leads', 'Referral leads', 'Friends that clients referred by phone, WhatsApp or email, added by Agents, Billing and Support. Assign them to agents now, or download the list.'),
+    'refrules': ('admin', 'Referral rules', 'Referral rules', 'Choose how clients are rewarded: the fee refunded after the first paid referrals, then cash by friend type, and what a referred friend gets off. Clients see the offer and their progress in the portal.'),
     'owner': ('owner', 'Owner dashboard', 'Owner dashboard', 'Leads, cases, revenue and exceptions across every team, live.'),
     'cact': ('owner', 'Client activity', 'Client activity', 'What clients do: sign up, open the link, upload, sign, pay, check their refund. Agents and teams are told as it happens.'),
     'daily': ('owner', 'Daily report', 'Daily report', 'Sent every morning by WhatsApp and email, built from live numbers.'),

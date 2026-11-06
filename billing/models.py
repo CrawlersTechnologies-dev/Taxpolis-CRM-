@@ -84,6 +84,7 @@ class Referral(models.Model):
     lead = models.OneToOneField('leads.Lead', on_delete=models.CASCADE, related_name='referral')
     referrer = models.ForeignKey('cases.Case', on_delete=models.PROTECT, related_name='referrals_made')
     added_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    via = models.CharField(max_length=20, blank=True)  # how the staff member got the friend's details: phone call, WhatsApp, email, in person
     created_at = models.DateTimeField(auto_now_add=True)
     paid_at = models.DateTimeField(null=True, blank=True)
     paid_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # the reward at the time it was paid
