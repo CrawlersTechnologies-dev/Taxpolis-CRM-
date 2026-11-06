@@ -90,6 +90,7 @@ def case_json(c):
         'id': c.case_id, 'tax_year': c.tax_year, 'return_type': c.return_type, 'status': c.status, 'status_label': CaseStatus(c.status).label,
         'step': CLIENT_STEP[c.status], 'steps': STEPS, 'headline': head, 'sub': sub, 'client_name': c.lead.name, 'refund': c.refund_status,
         'docs': docs, 'docs_missing': sum(d['status'] == 'missing' for d in docs), 'invoice': invoice_json(c),
+        'sign': {'waiting': c.status == 'esign' and hasattr(c, 'signature') and c.signature.status == 'sent', 'locked': bool(hasattr(c, 'signature') and c.signature.locked_at)},
     }
 
 

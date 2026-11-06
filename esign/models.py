@@ -5,6 +5,8 @@ from accounts.models import Profile
 
 CONTACT_CHANNELS = ['Phone call', 'WhatsApp', 'Email']
 RECEIVED_VIA = ['Email', 'WhatsApp', 'In person', 'Client portal']
+UNLOCK_HOW = ['Call to registered mobile', 'Video call', 'Email from registered address', 'In person']
+MAX_WRONG_NAMES = 5
 
 
 class SignatureRequest(models.Model):
@@ -28,6 +30,8 @@ class SignatureRequest(models.Model):
     signed_name = models.CharField(max_length=150, blank=True)
     received_via = models.CharField(max_length=20, blank=True)
     recorded_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    wrong_names = models.PositiveSmallIntegerField(default=0)  # wrong typed names in the portal since the last unlock
+    locked_at = models.DateTimeField(null=True, blank=True)  # signing in the portal is paused until Support or the Owner unlocks it
     verified_at = models.DateTimeField(null=True, blank=True)
     verified_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
 

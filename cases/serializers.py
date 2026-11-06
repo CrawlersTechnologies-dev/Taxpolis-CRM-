@@ -220,7 +220,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         return {
             'status': 'sent' if sig.status == 'sent' else 'signed', 'verified': sig.status == 'verified',
             'sentAt': to_ms(sig.sent_at), 'signedAt': to_ms(sig.signed_at), 'sig': sig.signed_name or None,
-            'via': sig.received_via,
+            'via': sig.received_via, 'locked': bool(sig.locked_at), 'wrongNames': sig.wrong_names,
             'contacts': [{'channel': c.channel, 'note': c.note, 't': to_ms(c.at), 'by': c.by.full_name if c.by else None}
                          for c in sig.contacts.all()],
         }

@@ -176,3 +176,104 @@ class AuditTests(EsignTestCase):
 
     def test_case_without_a_request_reports_not_sent(self):
         self.assertEqual(self.as_(self.owner).get(f'/api/cases/{self.cid}').json()['esign'], {'status': 'not_sent', 'contacts': []})
+
+
+class PortalSigningTests(EsignTestCase):
+    def setUp(self):
+        super().setUp()
+        self.client_user = Profile.objects.create(email='aarav@x.com', role=Role.CLIENT, full_name='Aarav Mehta', status='active')
+        self.started()
+        self.api = APIClient()
+
+    def c(self, method, step='', body=None, case=None):
+        from signin.tokens import issue_token
+        return getattr(self.api, method)(f'/api/portal/sign/{case or self.cid}', body, format='json', HTTP_AUTHORIZATION='Bearer ' + issue_token(self.client_user, aal='aal1')[0])
+
+    def sign(self, name='Aarav Mehta', agree=True):
+        return self.c('post', body={'name': name, 'agree': agree})
+
+    def test_the_client_sees_what_they_sign_but_never_the_expected_name(self):
+        d = self.c('get').json()
+        self.assertEqual((d['can_sign'], d['locked'], d['tries_left'], d['status']), (True, False, 5, 'sent'))
+        self.assertIn('I declare that I have examined my', d['text'])
+        self.assertNotIn('Mehta', str(d))
+
+    def test_the_right_name_signs_and_support_is_told_to_verify(self):
+        r = self.sign('  aarav   MEHTA ')
+        self.assertEqual(r.status_code, 200, r.content)
+        sig = SignatureRequest.objects.get()
+        self.assertEqual((sig.status, sig.signed_name, sig.received_via, sig.wrong_names), ('signed', 'aarav MEHTA', 'Client portal', 0))
+        self.assertTrue(Notification.objects.filter(recipient=self.support, text__contains='signed Form 8879 in the portal').exists())
+        self.assertTrue(Task.objects.filter(title__startswith='Verify signature', done=False).exists())
+        self.assertTrue(AuditEntry.objects.filter(action='esign.portal_signed').exists())
+        self.assertEqual(self.sign().status_code, 400)  # already signed
+        self.assertEqual(self.post(self.support, 'verify').status_code, 200)  # the normal verification carries on
+
+    def test_dots_hyphens_apostrophes_accents_and_the_questionnaire_name_count(self):
+        from questionnaire import services
+        Lead.objects.filter(pk=self.lead_a.pk).update(name="Aarav Mehta-D'Souza")
+        r = self.sign("AARAV MEHTA DSOUZA")  # the apostrophe drops out, the hyphen is a space
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_the_questionnaire_name_is_accepted_too(self):
+        from questionnaire import services
+        services.save(self.case_a, {'first_name': 'Aaravé', 'last_name': 'Mehta'})
+        self.assertEqual(self.sign('Aarave Mehta').status_code, 200)
+
+    def test_a_wrong_name_is_counted_and_never_reveals_the_right_one(self):
+        r = self.sign('Somebody Else')
+        self.assertEqual((r.status_code, r.json()['tries_left']), (400, 4))
+        self.assertNotIn('Aarav', r.json()['detail'])
+        self.assertEqual(SignatureRequest.objects.get().wrong_names, 1)  # the count survives the error
+        self.assertTrue(Case.objects.get(pk=self.case_a.pk).history.filter(text='Signature name did not match (1 of 5)').exists())
+
+    def test_five_wrong_names_lock_signing_and_alert_support_owner_and_compliance(self):
+        for _ in range(4):
+            self.sign('Wrong Name')
+        r = self.sign('Wrong Name')
+        self.assertEqual((r.status_code, r.json()['locked']), (423, True))
+        self.assertIsNotNone(SignatureRequest.objects.get().locked_at)
+        for who in (self.support, self.owner, self.compliance):
+            self.assertTrue(Notification.objects.filter(recipient=who, text__contains='typed the wrong name 5 times').exists(), who.role)
+        self.assertTrue(AuditEntry.objects.filter(action='esign.locked', result='alert').exists())
+        self.assertNotIn('Wrong Name', str(list(AuditEntry.objects.values_list('event', 'record'))))
+        self.assertEqual(self.sign('Aarav Mehta').status_code, 423)  # even the right name is refused while locked
+        d = self.c('get').json()
+        self.assertEqual((d['can_sign'], d['locked']), (False, True))
+
+    def test_support_or_the_owner_unlock_after_confirming_identity(self):
+        for _ in range(5):
+            self.sign('Wrong Name')
+        self.assertEqual(self.post(self.anita, 'unlock', {'how': 'Video call'}).status_code, 403)
+        self.assertEqual(self.post(self.support, 'unlock', {'how': 'A hunch'}).status_code, 400)
+        r = self.post(self.support, 'unlock', {'how': 'Call to registered mobile'})
+        self.assertEqual(r.status_code, 200, r.content)
+        sig = SignatureRequest.objects.get()
+        self.assertEqual((sig.wrong_names, sig.locked_at), (0, None))
+        self.assertTrue(Case.objects.get(pk=self.case_a.pk).history.filter(text__contains='Signing unlocked by Farah S.').exists())
+        self.assertEqual(self.post(self.owner, 'unlock', {'how': 'In person'}).status_code, 400)  # not locked now
+        self.assertEqual(self.sign('Aarav Mehta').status_code, 200)
+
+    def test_input_rules(self):
+        for name, agree in (('Aarav', True), ('Aa', True), ('12345 678', True), ('', True), ('Aarav Mehta', False)):
+            self.assertEqual(self.sign(name, agree).status_code, 400, (name, agree))
+        self.assertEqual(SignatureRequest.objects.get().status, 'sent')
+        self.assertEqual(SignatureRequest.objects.get().wrong_names, 0)  # form problems are not wrong names
+
+    def test_only_the_clients_own_case_and_only_while_waiting(self):
+        other = Profile.objects.create(email='rohit@x.com', role=Role.CLIENT, full_name='Rohit', status='active')
+        from signin.tokens import issue_token
+        r = self.api.post(f'/api/portal/sign/{self.cid}', {'name': 'Aarav Mehta', 'agree': True}, format='json', HTTP_AUTHORIZATION='Bearer ' + issue_token(other, aal='aal1')[0])
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(self.as_(self.anita).post(f'/api/portal/sign/{self.cid}', {'name': 'Aarav Mehta', 'agree': True}, format='json').status_code, 403)
+        Case.objects.filter(pk=self.case_a.pk).update(status=CaseStatus.IN_PROGRESS)
+        self.assertEqual(self.sign().status_code, 400)
+
+    def test_staff_see_the_lock_and_the_portal_knows_signing_is_waiting(self):
+        for _ in range(5):
+            self.sign('Wrong Name')
+        e = self.as_(self.support).get(f'/api/cases/{self.cid}').json()['esign']
+        self.assertEqual((e['locked'], e['wrongNames']), (True, 5))
+        from portal.data import case_json
+        case = Case.objects.get(pk=self.case_a.pk)
+        self.assertEqual(case_json(case)['sign'], {'waiting': True, 'locked': True})
