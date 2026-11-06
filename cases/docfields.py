@@ -95,3 +95,22 @@ class FieldView(APIView):
         f.delete()  # documents already on cases keep what they were given
         audit.record(request, 'admin.doc_field', 'Deleted a document field', name)
         return Response(snapshot())
+
+
+class FlowView(APIView):
+    """The switch on Document fields: do documents from the link wait for the agent before Process sees them?"""
+
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def get(self, request):
+        from .services import link_review_on
+        return Response({'link_review': link_review_on()})
+
+    def put(self, request):
+        from visibility.models import Rule
+        on = request.data.get('link_review')
+        if not isinstance(on, bool):
+            return Response({'detail': 'Send true or false.'}, status=http.HTTP_400_BAD_REQUEST)
+        Rule.objects.update_or_create(key='flow', defaults={'data': {'link_review': on}, 'updated_by': request.user})
+        audit.record(request, 'admin.doc_flow', 'Link documents ' + ("wait for the agent's review" if on else 'go straight to Process'), 'link_review')
+        return Response({'link_review': on})

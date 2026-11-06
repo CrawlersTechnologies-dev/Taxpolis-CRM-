@@ -158,7 +158,7 @@ def read_file(stored):
 
 
 def can_upload(case):
-    return case.status in UPLOAD_STATUSES
+    return case.status in UPLOAD_STATUSES and not case.docs_in_at  # once submitted, the agent is checking
 
 
 MAX_CLIENT_DOCS = 15

@@ -113,6 +113,8 @@ class DocLinkTests(LeadApiTestCase):
         self.assertEqual(self.up(t, self.w2).status_code, 400)
 
     def test_submit_needs_every_document_then_moves_the_case_on(self):
+        from visibility.models import Rule
+        Rule.objects.create(key='flow', data={'link_review': False})  # these tests are about going straight to Process
         t = self.token(self.make()['url'])
         self.up(t, self.w2)
         self.assertEqual(self.public.post(f'/api/upload/{t}/submit').status_code, 400)  # passport still missing
@@ -238,6 +240,8 @@ class ExtraDocumentTests(LeadApiTestCase):
         return self.public.post(f'/api/upload/{self.token}/docs', {'name': name}, format='json')
 
     def test_client_adds_a_document_and_it_never_holds_up_submit(self):
+        from visibility.models import Rule
+        Rule.objects.create(key='flow', data={'link_review': False})  # these tests are about going straight to Process
         r = self.add('  1099-B   brokerage statement ')
         self.assertEqual(r.status_code, 200, r.content)
         added = [d for d in r.json()['docs'] if d['added']]
@@ -281,3 +285,76 @@ class ExtraDocumentTests(LeadApiTestCase):
         services.approve_case(self.case, self.cpa, self.owner)  # the missing optional prior-year return does not block
         self.case.refresh_from_db()
         self.assertEqual(self.case.status, 'cpa_review')
+
+
+class LinkReviewTests(DocLinkTests):
+    """The client's submission from the link waits for the agent (the Owner's switch, on by default)."""
+
+    def submit(self):
+        t = self.token(self.make()['url'])
+        self.up(t, self.w2)
+        self.up(t, self.passport, JPG, 'passport.jpg')
+        r = self.public.post(f'/api/upload/{t}/submit')
+        self.assertEqual(r.status_code, 200, r.content)
+        return t
+
+    def test_the_submission_stays_with_the_agent_and_process_does_not_see_it(self):
+        from work.models import Notification, Task
+        t = self.submit()
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.status, 'link_shared')
+        self.assertIsNotNone(self.case.docs_in_at)
+        self.assertEqual(self.case.docs_in_count, 2)
+        self.assertTrue(Task.objects.filter(assignee=self.anita, title__startswith='Review documents and send to Process', done=False).exists())
+        self.assertTrue(Notification.objects.filter(recipient=self.anita, text__contains='uploaded documents').exists())
+        self.assertFalse(Task.objects.filter(title__startswith='Document review').exists())
+        self.assertEqual(self.as_(self.anita).get(f'/api/cases/{self.case.case_id}').json()['docsIn']['n'], 2)
+        self.assertEqual(self.up(t, self.w2).status_code, 400)  # the client cannot change things while the agent checks
+        self.assertEqual(self.public.post(f'/api/upload/{t}/submit').status_code, 400)
+
+    def test_agent_sends_it_to_process_in_one_step(self):
+        from work.models import Task
+        self.submit()
+        r = self.as_(self.anita).post(f'/api/cases/{self.case.case_id}/send-to-process')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.case.refresh_from_db()
+        self.assertEqual((self.case.status, self.case.docs_in_at), ('submitted', None))
+        self.assertTrue(Task.objects.filter(title__startswith='Document review').exists())
+        self.assertFalse(Task.objects.filter(title__startswith='Review documents and send', done=False).exists())
+        self.assertTrue(AuditEntry.objects.filter(action='case.agent_to_process').exists())
+        self.assertEqual(self.as_(self.anita).post(f'/api/cases/{self.case.case_id}/send-to-process').status_code, 403)  # it is with Process now
+
+    def test_only_the_agent_on_the_file_or_the_owner_can(self):
+        self.submit()
+        for who in (self.dev, self.cpa, self.compliance):
+            self.assertIn(self.as_(who).post(f'/api/cases/{self.case.case_id}/send-to-process').status_code, (403, 404))
+        self.assertEqual(self.as_(self.owner).post(f'/api/cases/{self.case.case_id}/send-to-process').status_code, 200)
+
+    def test_agent_can_let_the_client_send_again(self):
+        t = self.submit()
+        r = self.as_(self.anita).post(f'/api/cases/{self.case.case_id}/reopen-upload', {'note': 'passport is blurry'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.case.refresh_from_db()
+        self.assertEqual((self.case.status, self.case.docs_in_at), ('link_shared', None))
+        self.assertTrue(self.case.history.filter(text__contains='send documents again: passport is blurry').exists())
+        self.assertEqual(self.up(t, self.w2).status_code, 200)
+
+    def test_owner_switch_sends_link_documents_straight_to_process(self):
+        self.assertEqual(self.as_(self.owner).get('/api/admin/doc-flow').json(), {'link_review': True})
+        self.assertEqual(self.as_(self.anita).put('/api/admin/doc-flow', {'link_review': False}, format='json').status_code, 403)
+        self.assertEqual(self.as_(self.owner).put('/api/admin/doc-flow', {'link_review': 'no'}, format='json').status_code, 400)
+        self.assertEqual(self.as_(self.owner).put('/api/admin/doc-flow', {'link_review': False}, format='json').json(), {'link_review': False})
+        self.submit()
+        self.case.refresh_from_db()
+        self.assertEqual((self.case.status, self.case.docs_in_at), ('submitted', None))
+        self.assertTrue(AuditEntry.objects.filter(action='admin.doc_flow').exists())
+
+    def test_without_an_agent_the_owner_is_told(self):
+        from work.models import Notification
+        t = self.token(self.make()['url'])
+        self.case.agent = None
+        self.case.save()
+        self.up(t, self.w2)
+        self.up(t, self.passport, JPG, 'passport.jpg')
+        self.assertEqual(self.public.post(f'/api/upload/{t}/submit').status_code, 200)
+        self.assertTrue(Notification.objects.filter(recipient=self.owner, text__contains='no agent assigned').exists())

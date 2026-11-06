@@ -98,6 +98,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     feeHidden = serializers.SerializerMethodField()
     prevFee = serializers.SerializerMethodField()
     irsMode = serializers.SerializerMethodField()
+    docsIn = serializers.SerializerMethodField()
 
     class Meta:
         model = Case
@@ -105,7 +106,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
-            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode'
+            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn'
         ]
 
     def get_oldFileNos(self, obj):
@@ -155,6 +156,9 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'by': obj.quote.by.full_name if obj.quote.by else 'CPA',
             'total': float(obj.quote.total_amount),
         }
+
+    def get_docsIn(self, obj):
+        return {'t': to_ms(obj.docs_in_at), 'n': obj.docs_in_count} if obj.docs_in_at else None
 
     def get_feeHidden(self, obj):
         return not self._sees('cur')

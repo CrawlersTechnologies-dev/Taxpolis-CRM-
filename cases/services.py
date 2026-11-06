@@ -175,9 +175,33 @@ def external_documents_received(case, by):
     return case
 
 
+def link_review_on():
+    """Owner's switch (Document fields): documents from the link wait for the agent before Process sees them. On unless switched off."""
+    from visibility.models import Rule
+    row = Rule.objects.filter(key='flow').first()
+    return bool((row.data if row else {}).get('link_review', True))
+
+
+LINK_REVIEW_TASK = 'Review documents and send to Process: '
+
+
 @transaction.atomic
-def client_submit(case):
-    """Client pressed Submit on the upload portal."""
+def client_submit(case, by_client=True):
+    """Client pressed Submit on the upload portal. With the review switch on, the submission stays with the agent first."""
+    if by_client and link_review_on() and case.status in (CaseStatus.LINK_SHARED, CaseStatus.RESUBMISSION):
+        now = timezone.now()
+        case.docs_in_at = now
+        case.docs_in_count = case.docs.exclude(status=DocStatus.MISSING).count()
+        case.save(update_fields=['docs_in_at', 'docs_in_count'])
+        CaseEvent.objects.create(case=case, kind='submit', by_client=True, at=now,
+                                 text='Client submitted documents from the link · waiting for the agent to review' + (f' · round {case.round}' if case.round > 1 else ''))
+        if case.agent:
+            Task.objects.create(title=LINK_REVIEW_TASK + case.lead.name, assignee=case.agent, lead=case.lead, due_at=now + timedelta(hours=4))
+            Notification.objects.create(recipient=case.agent, text=f'{case.lead.name} uploaded documents · review them and send to Process', lead=case.lead)
+        else:
+            for owner in Profile.objects.filter(role=Role.OWNER, status=Profile.Status.ACTIVE):
+                Notification.objects.create(recipient=owner, text=f'{case.lead.name} uploaded documents · no agent assigned', lead=case.lead)
+        return case
     case.status = CaseStatus.SUBMITTED
     case.status_since = timezone.now()
     case.save(update_fields=['status', 'status_since'])
@@ -196,6 +220,36 @@ def client_submit(case):
         lead=case.lead,
         due_at=timezone.now() + timedelta(days=1),
     )
+    return case
+
+
+def _clear_docs_in(case):
+    case.docs_in_at, case.docs_in_count = None, 0
+    case.save(update_fields=['docs_in_at', 'docs_in_count'])
+    Task.objects.filter(lead=case.lead, done=False, title__startswith=LINK_REVIEW_TASK).update(done=True, done_at=timezone.now())
+
+
+@transaction.atomic
+def agent_send_to_process(case, by):
+    """The agent checked what the client sent from the link and moves the file to Process."""
+    if not case.docs_in_at:
+        raise ValueError('There are no new documents from the client waiting for review.')
+    _clear_docs_in(case)
+    case.status = CaseStatus.SUBMITTED
+    case.status_since = timezone.now()
+    case.save(update_fields=['status', 'status_since'])
+    CaseEvent.objects.create(case=case, kind='agent', text='Agent reviewed the client’s documents and sent them to Process', by=by, at=timezone.now())
+    Task.objects.create(title=f'Document review: {case.lead.name}', role=Role.PROCESS, lead=case.lead, due_at=timezone.now() + timedelta(days=1))
+    return case
+
+
+@transaction.atomic
+def reopen_for_client(case, by, note):
+    """The agent saw a problem and lets the client send again; nothing has gone to Process."""
+    if not case.docs_in_at:
+        raise ValueError('There are no new documents from the client waiting for review.')
+    _clear_docs_in(case)
+    CaseEvent.objects.create(case=case, kind='agent', text='Agent asked the client to send documents again' + (f': {note}' if note else ''), by=by, at=timezone.now())
     return case
 
 

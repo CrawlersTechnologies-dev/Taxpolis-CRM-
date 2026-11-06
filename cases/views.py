@@ -223,7 +223,7 @@ class CaseSubmitView(APIView):
 
     def post(self, request, case_id):
         case = get_case(request, case_id)
-        services.client_submit(case)
+        services.client_submit(case, by_client=False)  # the staff-side shortcut; the client's own Submit goes through doclinks
         audit.record(request, 'case.submit', 'Documents submitted for review', case.case_id)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 
@@ -277,3 +277,33 @@ class CaseFileInfoView(APIView):
         except ValueError as err:
             return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         return self.get(request, case_id)
+
+
+class CaseSendToProcessView(APIView):
+    """The agent checked the documents the client sent from the link and moves the file to Process."""
+
+    def post(self, request, case_id):
+        case = get_case(request, case_id)
+        if not can_act_on_case(request.user, case):
+            raise PermissionDenied('Only the agent on this file can send it to Process.')
+        try:
+            services.agent_send_to_process(case, request.user)
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'case.agent_to_process', 'Agent reviewed the link documents and sent them to Process', case.case_id)
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
+class CaseReopenView(APIView):
+    """The agent lets the client send the documents again (nothing goes to Process)."""
+
+    def post(self, request, case_id):
+        case = get_case(request, case_id)
+        if not can_act_on_case(request.user, case):
+            raise PermissionDenied('Only the agent on this file can do this.')
+        try:
+            services.reopen_for_client(case, request.user, str(request.data.get('note') or '').strip()[:300])
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'case.reopen_upload', 'Agent asked the client to send documents again', case.case_id)
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
