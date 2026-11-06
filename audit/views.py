@@ -8,6 +8,8 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+import xlsxio
+
 from accounts.models import Role
 from leads.models import Lead, Status
 
@@ -79,6 +81,9 @@ class AuditExportView(APIView):
     def get(self, request):
         entries = AuditEntry.objects.order_by('id')
         core.record(request, 'export.audit', 'Exported the audit log', f'{entries.count()} entries', result='alert')
+        if request.query_params.get('type') == 'xlsx':
+            rows = [[e.at.isoformat(), e.user_label, e.action, e.event, e.record, e.result, e.ip or ''] for e in entries.iterator()]
+            return xlsxio.response(xlsxio.build(['Time (UTC)', 'User', 'Action', 'Event', 'Record', 'Result', 'IP'], rows, 'Audit log'), 'taxpolis_audit_log.xlsx')
         response = HttpResponse(content_type='text/csv; charset=utf-8')
         response['Content-Disposition'] = 'attachment; filename="taxpolis_audit_log.csv"'
         w = csv.writer(response)

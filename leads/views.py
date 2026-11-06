@@ -10,6 +10,8 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+import xlsxio
+
 from audit import core as audit
 
 from . import contacts, importer, services
@@ -273,7 +275,7 @@ class LeadAssignView(APIView):
 def uploaded_file(request):
     upload = request.FILES.get('file')
     if not upload:
-        raise ValidationError({'file': 'Choose a CSV file.'})
+        raise ValidationError({'file': 'Choose a CSV or Excel file.'})
     return upload
 
 
@@ -282,6 +284,8 @@ class LeadImportSampleView(APIView):
 
     def get(self, request):
         require(request.user, 'add')
+        if request.query_params.get('type') == 'xlsx':
+            return xlsxio.response(xlsxio.build(importer.SAMPLE_ROWS[0], importer.SAMPLE_ROWS[1:], 'Leads'), 'taxpolis_leads_sample.xlsx')
         response = HttpResponse(importer.SAMPLE_CSV, content_type='text/csv; charset=utf-8')
         response['Content-Disposition'] = 'attachment; filename="taxpolis_leads_sample.csv"'
         return response

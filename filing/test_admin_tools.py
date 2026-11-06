@@ -109,6 +109,18 @@ class ArchiveTests(AdminToolsTestCase):
         self.assertEqual(self.get(self.owner, '/api/admin/filed-archive/export?type=xml').status_code, 400)
         self.assertEqual(AuditEntry.objects.filter(action='archive.export', result='alert').count(), 2)
 
+    def test_the_archive_exports_to_excel_and_formulas_stay_text(self):
+        import xlsxio
+        self.closed.lead.name = '=HYPERLINK("http://evil")'
+        self.closed.lead.save()
+        r = self.get(self.owner, '/api/admin/filed-archive/export?type=xlsx')
+        self.assertEqual(r.status_code, 200)
+        rows = xlsxio.read_rows(r.content)
+        self.assertEqual((rows[0][0], rows[1][0]), ('File no', 'TP-7001'))
+        self.assertTrue(rows[1][2].startswith("'=HYPERLINK"))
+        self.assertEqual(self.get(self.cpa, '/api/admin/filed-archive/export?type=xlsx').status_code, 403)
+        self.assertTrue(AuditEntry.objects.filter(action='archive.export', result='alert').exists())
+
     def test_csv_cells_cannot_run_as_formulas(self):
         self.closed.lead.name = '=HYPERLINK("http://evil")'
         self.closed.lead.save()

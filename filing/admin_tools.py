@@ -12,6 +12,8 @@ from rest_framework import status as http
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+import xlsxio
+
 from accounts.models import Profile, Role
 from audit import core as audit
 from cases.models import Case, CaseEvent, CaseStatus, CpaFirm, RefundStatus
@@ -169,13 +171,18 @@ class ArchiveExportView(APIView):
 
     def get(self, request):
         kind = request.query_params.get('type')
-        if kind not in ('csv', 'json'):
-            return Response({'detail': 'Choose CSV or JSON.'}, status=http.HTTP_400_BAD_REQUEST)
+        if kind not in ('csv', 'json', 'xlsx'):
+            return Response({'detail': 'Choose Excel, CSV or JSON.'}, status=http.HTTP_400_BAD_REQUEST)
         cases = {c.case_id: c for c in closed_cases()}
         firms = list(CpaFirm.objects.all())
         rows = everything(firms)
         audit.record(request, 'archive.export', f'Exported {len(rows)} archived files as {kind.upper()}', result='alert')
         refund = {**dict(RefundStatus.choices), 'due': 'Due', 'nil': 'Nil'}
+        if kind == 'xlsx':
+            head = ['File no', 'Lead ID', 'Client', 'Email', 'Phone', 'Filing', 'CPA firm', 'CPA', 'Filed by', 'Refund status', 'Fee', 'Closed']
+            body = [[r['file_no'], r['lead_id'], r['name'], r['email'], r['phone'], r['ret'], r['cpa_firm'], r['cpa'], r['filed_by'], refund.get(r['refund'], ''),
+                     '' if r['fee'] is None else r['fee'], r['closed'].date().isoformat()] for r in rows]
+            return xlsxio.response(xlsxio.build(head, body, 'Filed archive'), f'taxpolis_filed_archive_{timezone.localdate()}.xlsx')
         if kind == 'csv':
             out = io.StringIO()
             w = csv.writer(out)

@@ -14,6 +14,8 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+import xlsxio
+
 from . import services
 from .models import US_STATES, Lead, LeadEvent, LeadSource, Visa, phone_key
 
@@ -51,6 +53,9 @@ Tara Singh,+1 (469) 555-0119,tara.s@example.com,H1B,TX,google
 """
 
 
+SAMPLE_ROWS = [line.split(',') for line in SAMPLE_CSV.strip().splitlines()]
+
+
 class CsvProblem(Exception):
     """The file as a whole can't be read; the message says why, in plain words."""
 
@@ -59,16 +64,21 @@ def read_file(upload):
     if upload.size > MAX_BYTES:
         raise CsvProblem(f'“{upload.name}” is larger than 2 MB. Split it into smaller files.')
     raw = upload.read()
+    if xlsxio.looks_like_xlsx(raw):  # a real Excel file
+        try:
+            return xlsxio.read_rows(raw, upload.name, MAX_ROWS, MAX_BYTES)
+        except xlsxio.XlsxProblem as err:
+            raise CsvProblem(str(err))
     for encoding in ('utf-8-sig', 'cp1252'):
         try:
             return raw.decode(encoding)
         except UnicodeDecodeError:
             continue
-    raise CsvProblem(f'“{upload.name}” is not a text CSV file.')
+    raise CsvProblem(f'“{upload.name}” is not a CSV or Excel (.xlsx) file.')
 
 
 def parse(text, name):
-    rows = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
+    rows = text if isinstance(text, list) else [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]  # Excel files arrive as rows already
     if len(rows) < 2:
         raise CsvProblem(f'“{name}” has no data rows. Check that the first row has column names '
                            'and there is at least one lead below it.')
