@@ -15,6 +15,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.mail import send_mail
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models import Profile, Role
@@ -56,7 +57,7 @@ def client_profile(email):
     """The client account for this email, made on first use. None unless this email belongs to a lead who has a case."""
     if Profile.objects.filter(email=email).exclude(role=Role.CLIENT).exists():
         return None
-    lead = Lead.objects.filter(email_key=email, case__isnull=False).first()
+    lead = Lead.objects.filter(Q(case__isnull=False) | Q(signup__isnull=False), email_key=email).first()
     if not lead:
         return None
     profile, _ = Profile.objects.get_or_create(email=email, defaults={'role': Role.CLIENT, 'full_name': lead.name, 'status': Profile.Status.ACTIVE})

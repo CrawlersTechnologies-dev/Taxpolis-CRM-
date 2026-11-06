@@ -5,7 +5,7 @@ from rest_framework.views import APIView
 
 from signin.tokens import issue_token
 
-from . import auth
+from . import auth, signup
 
 SENT = {'status': 'sent', 'detail': 'If that email belongs to a Taxpolis client, we have sent a sign-in code and link.'}
 
@@ -53,6 +53,42 @@ class VerifyView(APIView):
         d = s.validated_data
         try:
             profile = auth.verify_link(request, d['token']) if d.get('token') else auth.verify_code(request, d['email'], d['code'])
+        except auth.Refused as err:
+            body = {'detail': str(err)}
+            if err.tries_left is not None:
+                body['tries_left'] = err.tries_left
+            return Response(body, status=err.http_status)
+        token, expires = issue_token(profile, aal='aal1', amr=['email_otp'])
+        return Response({'token': token, 'expires_at': expires, 'role': profile.role})
+
+
+class SignupRequestView(APIView):
+    """Sign-up step 1: the form. Emails a code. The answer is the same for every email."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        try:
+            signup.request_code(request, request.data)
+        except signup.Invalid as err:
+            return Response({'detail': str(err), 'field': err.field}, status=http.HTTP_400_BAD_REQUEST)
+        except auth.Throttled as err:
+            return Response({'detail': str(err), 'retry_after': err.retry_after}, status=http.HTTP_429_TOO_MANY_REQUESTS)
+        return Response({'status': 'sent', 'detail': 'If those details are right, we have emailed you a confirmation code.'})
+
+
+class SignupVerifyView(APIView):
+    """Sign-up step 2: the emailed code. Creates the account and signs the client in."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        s = VerifySerializer(data={'email': request.data.get('email'), 'code': request.data.get('code')})
+        s.is_valid(raise_exception=True)
+        try:
+            profile = signup.verify(request, s.validated_data['email'], s.validated_data['code'])
         except auth.Refused as err:
             body = {'detail': str(err)}
             if err.tries_left is not None:

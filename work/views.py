@@ -109,6 +109,8 @@ class BadgesView(APIView):
         badges = {'home': [my_tasks(me).filter(done=False).count(), '']}
         if me.role == Role.OWNER:
             badges['leads'] = [Lead.objects.filter(owner__isnull=True).count(), 'red']
+            from portal.models import Signup
+            badges['signups'] = [Signup.objects.filter(seen=False).count(), 'red']
             submitted = Case.objects.filter(status=CaseStatus.SUBMITTED).count()
             if submitted:
                 badges['cases'] = [submitted, 'red']

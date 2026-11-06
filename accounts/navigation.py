@@ -32,7 +32,7 @@ TEAMS = {
     ]),
     'admin': ('Admin', 'gear', [
         'users', 'roles', 'doclinks', 'docfields', 'leadids', 'cpafirms', 'sheetimp',
-        'qlinks', 'farchive', 'cpamove', 'pcontrol', 'phvis', 'refrules', 'visibility',
+        'qlinks', 'farchive', 'cpamove', 'pcontrol', 'phvis', 'refrules', 'visibility', 'signups',
     ]),
     'owner': ('Owner', 'chart', ['owner', 'daily', 'scorecards']),
     'portal': ('Client portal', 'user', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs']),
@@ -105,6 +105,7 @@ SCREENS = {
     'cpamove': ('admin', 'Reassign CPA files', 'Reassign CPA files', 'Move open files from one CPA to another, e.g. when someone is on leave or leaves the firm. Every move is logged on the file.'),
     'pcontrol': ('admin', 'Client portal', 'Client portal', 'Choose what clients see on their dashboard, which pages are in their sidebar, and post banner notices.'),
     'phvis': ('admin', 'Mobile numbers', 'Mobile numbers', 'Choose which teams see clients’ full mobile numbers on cases, lists and the dialer. Hidden numbers can still be called from the CRM.'),
+    'signups': ('admin', 'New sign-ups', 'New sign-ups', 'Every client who created their own portal account: what they agreed to, who referred them, and who is working them. Assign them to agents.'),
     'visibility': ('admin', 'Who sees what', 'Who sees what', 'Choose which teams see clients’ fees, closed cases and the IRS status, and which can update it. Hidden items are not sent to the person’s browser at all.'),
     'refrules': ('admin', 'Referral rules', 'Referral rules', 'Set the reward per referral and milestone offers like “Refer 5 friends, file for free”. Clients see the offer and their progress in the portal.'),
     'owner': ('owner', 'Owner dashboard', 'Owner dashboard', 'Leads, cases, revenue and exceptions across every team, live.'),
