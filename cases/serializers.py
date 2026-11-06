@@ -101,6 +101,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     docsIn = serializers.SerializerMethodField()
     taxYear = serializers.IntegerField(source='tax_year', read_only=True)
     family = serializers.SerializerMethodField()
+    friendOff = serializers.SerializerMethodField()
     cpaBack = serializers.JSONField(source='cpa_back', read_only=True)
 
     class Meta:
@@ -109,7 +110,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
-            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'taxYear', 'family'
+            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'taxYear', 'family', 'friendOff'
         ]
 
     def get_oldFileNos(self, obj):
@@ -175,6 +176,13 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'lastFee': float(obj.quote.last_fee) if obj.quote.last_fee is not None and self._sees('prev') else None,
             'client': self._client_copy(obj.quote),
         }
+
+    def get_friendOff(self, obj):
+        """The referral discount a referred friend will get on their first invoice, until the invoice is made."""
+        if getattr(obj, 'invoice', None):
+            return 0
+        from billing.refmodel import friend_off_for
+        return float(friend_off_for(obj.lead))
 
     def get_family(self, obj):
         who = phones.viewer()

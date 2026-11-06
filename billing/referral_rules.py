@@ -1,7 +1,5 @@
-"""Admin → Referral rules: the reward rule, the offer shown to clients, and milestone offers ("refer 5 friends, file for free").
-
-Everything here is tracking: Billing applies a milestone by hand (a discount in the invoice, or a payment outside the CRM) and marks it applied.
-"""
+"""Admin -> Referral rules: the client's reward model. The first N paid referrals earn the client their fee back (no cash); after that every
+friend earns cash by friend type. The referred friend gets a fixed amount off their first invoice. Billing marks the fee refund as applied."""
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
@@ -14,8 +12,8 @@ from audit import core as audit
 from cases.models import Case
 from signin.staff import IsOwner
 
-from .models import Referral, ReferralGrant, ReferralOffer
-from .referrals import TRIGGERS, rule, state_of
+from .models import ReferralGrant
+from .refmodel import TRIGGERS, TYPES, by_referrer, fee_offer, priced, rule
 
 
 def live(current, today=None):
@@ -23,74 +21,61 @@ def live(current, today=None):
     return (not current.starts or current.starts <= today) and (not current.ends or today <= current.ends)
 
 
-def offer_json(o, earned=0):
-    return {'id': o.pk, 'n': o.n, 'type': o.type, 'value': float(o.value), 'on': o.on, 'label': o.label(), 'earned': earned}
-
-
-def successes(current):
-    """How many friends each client has referred whose reward counts (earned or already paid): {referrer case id: n}."""
-    out = {}
-    for r in Referral.objects.select_related('lead', 'lead__case'):
-        if state_of(r, current) in ('earned', 'paid'):
-            out[r.referrer_id] = out.get(r.referrer_id, 0) + 1
-    return out
-
-
 def snapshot():
     current = rule()
-    counts = successes(current)
-    offers = list(ReferralOffer.objects.all())
+    offer = fee_offer()
     on_program = live(current)
-    applied = {(g.referrer_id, g.offer_id): g for g in ReferralGrant.objects.select_related('applied_by')}
-    cases = {c.pk: c for c in Case.objects.filter(pk__in=counts).select_related('lead')}
+    applied = {g.referrer_id: g for g in ReferralGrant.objects.filter(offer=offer).select_related('applied_by')}
     grants = []
-    for o in offers:
-        if not o.on:
-            continue
-        for pk, n in counts.items():
-            g = applied.get((pk, o.pk))
-            if (on_program and n >= o.n) or g:  # an offer already applied stays listed even if the programme later ends
-                grants.append({'referrer': cases[pk].lead.name, 'referrer_id': cases[pk].case_id, 'offer_id': o.pk, 'label': o.label(), 'n': o.n,
-                               'applied': bool(g), 'applied_by': g.applied_by.full_name if g and g.applied_by else ''})
+    for rid, refs in by_referrer().items():
+        ok = sum(1 for p in priced(refs, current).values() if p['state'] in ('earned', 'paid'))
+        g = applied.get(rid)
+        if (on_program and ok >= current.fee_back_at) or g:  # a refund already applied stays listed even if the programme later ends
+            ref = refs[0].referrer
+            grants.append({'referrer': ref.lead.name, 'referrer_id': ref.case_id, 'offer_id': offer.pk, 'label': 'Your Taxpolis fee refunded', 'n': current.fee_back_at, 'count': ok,
+                           'applied': bool(g), 'applied_by': g.applied_by.full_name if g and g.applied_by else ''})
     return {
         'program': {'headline': current.headline, 'sub': current.sub, 'starts': current.starts, 'ends': current.ends, 'friend_off': float(current.friend_off), 'live': on_program},
-        'rule': {'amount': float(current.amount), 'cap': float(current.cap), 'trigger': current.trigger, 'commission': float(current.default_commission)},
+        'model': {'fee_back_at': current.fee_back_at, 'rates': {'student': float(current.rate_student), 'pro': float(current.rate_pro), 'biz': float(current.rate_biz)},
+                  'trigger': current.trigger, 'commission': float(current.default_commission)},
+        'types': [{'key': k, 'label': l, 'desc': d} for k, l, d in TYPES],
         'triggers': [{'key': k, 'label': l} for k, l in TRIGGERS],
-        'types': [{'key': k, 'label': l} for k, l in ReferralOffer.TYPES],
-        'offers': [offer_json(o, sum(1 for g in grants if g['offer_id'] == o.pk)) for o in offers],
         'grants': grants,
     }
-
-
-def clean_offer(data, current=None):
-    try:
-        n = int(data.get('n'))
-        value = Decimal(str(data.get('value') or 0))
-    except (TypeError, ValueError, InvalidOperation):
-        return None, 'Enter how many friends and the value as numbers.'
-    kind = data.get('type')
-    if not 1 <= n <= 100:
-        return None, 'Friends needed must be between 1 and 100.'
-    if kind not in dict(ReferralOffer.TYPES):
-        return None, 'Pick a reward.'
-    if kind in ('pct', 'cash') and value <= 0:
-        return None, 'Enter the value.'
-    if kind == 'pct' and value > 100:
-        return None, 'A discount cannot be over 100%.'
-    if kind in ('free', 'refund'):
-        value = Decimal('0')
-    clash = ReferralOffer.objects.filter(n=n, on=True)
-    if current:
-        clash = clash.exclude(pk=current.pk)
-    if clash.exists():
-        return None, f'There is already an offer at {n} friends.'
-    return (n, kind, value.quantize(Decimal('0.01'))), None
 
 
 class ReferralRulesView(APIView):
     permission_classes = APIView.permission_classes + [IsOwner]
 
     def get(self, request):
+        return Response(snapshot())
+
+
+class ModelView(APIView):
+    """Change the reward model: after how many paid referrals the fee is refunded, the cash rates by friend type, and when a friend counts."""
+
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def put(self, request):
+        d = request.data
+        try:
+            n = int(d.get('fee_back_at'))
+            rates = {k: Decimal(str((d.get('rates') or {}).get(k))) for k, _, _ in TYPES}
+        except (TypeError, ValueError, InvalidOperation):
+            return Response({'detail': 'Enter the number of referrals and the three rewards as numbers.'}, status=http.HTTP_400_BAD_REQUEST)
+        trigger = d.get('trigger', rule().trigger)
+        if not 1 <= n <= 100:
+            return Response({'detail': 'The fee refund must come after between 1 and 100 referrals.'}, status=http.HTTP_400_BAD_REQUEST)
+        if any(not 0 <= v <= 100000 for v in rates.values()):
+            return Response({'detail': 'Each reward must be between $0 and $100,000.'}, status=http.HTTP_400_BAD_REQUEST)
+        if trigger not in [t[0] for t in TRIGGERS]:
+            return Response({'detail': 'Pick when a friend counts.'}, status=http.HTTP_400_BAD_REQUEST)
+        current = rule()
+        current.fee_back_at, current.trigger = n, trigger
+        current.rate_student, current.rate_pro, current.rate_biz = (rates['student'].quantize(Decimal('0.01')), rates['pro'].quantize(Decimal('0.01')), rates['biz'].quantize(Decimal('0.01')))
+        current.save()
+        fee_offer()
+        audit.record(request, 'admin.referral_rules', 'Changed the referral rewards', f'fee back at {n} · ${rates["student"]}/${rates["pro"]}/${rates["biz"]}')
         return Response(snapshot())
 
 
@@ -121,65 +106,19 @@ class ProgramView(APIView):
         return Response(snapshot())
 
 
-class OffersView(APIView):
-    permission_classes = APIView.permission_classes + [IsOwner]
-
-    def post(self, request):
-        values, error = clean_offer(request.data)
-        if error:
-            return Response({'detail': error}, status=http.HTTP_400_BAD_REQUEST)
-        n, kind, value = values
-        o = ReferralOffer.objects.create(n=n, type=kind, value=value)
-        audit.record(request, 'admin.referral_rules', 'Added a referral offer', f'Refer {n} → {o.label()}')
-        return Response(snapshot(), status=http.HTTP_201_CREATED)
-
-
-class OfferView(APIView):
-    permission_classes = APIView.permission_classes + [IsOwner]
-
-    def put(self, request, pk):
-        o = ReferralOffer.objects.filter(pk=pk).first()
-        if not o:
-            return Response({'detail': 'Offer not found.'}, status=http.HTTP_404_NOT_FOUND)
-        if set(request.data) == {'on'}:
-            on = bool(request.data['on'])
-            if on and ReferralOffer.objects.filter(n=o.n, on=True).exclude(pk=o.pk).exists():
-                return Response({'detail': f'There is already an offer at {o.n} friends.'}, status=http.HTTP_400_BAD_REQUEST)
-            o.on = on
-            o.save(update_fields=['on'])
-            audit.record(request, 'admin.referral_rules', 'Turned a referral offer ' + ('on' if on else 'off'), f'Refer {o.n} → {o.label()}')
-            return Response(snapshot())
-        values, error = clean_offer(request.data, o)
-        if error:
-            return Response({'detail': error}, status=http.HTTP_400_BAD_REQUEST)
-        o.n, o.type, o.value = values
-        o.save()
-        audit.record(request, 'admin.referral_rules', 'Changed a referral offer', f'Refer {o.n} → {o.label()}')
-        return Response(snapshot())
-
-    def delete(self, request, pk):
-        o = ReferralOffer.objects.filter(pk=pk).first()
-        if not o:
-            return Response({'detail': 'Offer not found.'}, status=http.HTTP_404_NOT_FOUND)
-        label = f'Refer {o.n} → {o.label()}'
-        o.delete()  # rewards already applied are removed with it; the audit log keeps the record
-        audit.record(request, 'admin.referral_rules', 'Deleted a referral offer', label)
-        return Response(snapshot())
-
-
 class ApplyGrantView(APIView):
-    """Billing (or the Owner) marks a milestone as applied to the client."""
+    """Billing (or the Owner) marks the fee refund as given to the client."""
 
     def post(self, request):
         from accounts.models import Role
         if request.user.role not in (Role.OWNER, Role.BILLING):
             return Response({'detail': 'Only Billing can apply a reward.'}, status=http.HTTP_403_FORBIDDEN)
-        grant = next((g for g in snapshot()['grants'] if g['referrer_id'] == str(request.data.get('referrer', '')).upper() and g['offer_id'] == request.data.get('offer')), None)
+        grant = next((g for g in snapshot()['grants'] if g['referrer_id'] == str(request.data.get('referrer', '')).upper()), None)
         if not grant:
-            return Response({'detail': 'This client has not reached that offer.'}, status=http.HTTP_400_BAD_REQUEST)
+            return Response({'detail': 'This client has not reached the fee refund yet.'}, status=http.HTTP_400_BAD_REQUEST)
         if grant['applied']:
             return Response({'detail': 'This reward was already applied.'}, status=http.HTTP_400_BAD_REQUEST)
         case = Case.objects.get(case_id=grant['referrer_id'])
         ReferralGrant.objects.create(referrer=case, offer_id=grant['offer_id'], applied_by=request.user)
-        audit.record(request, 'billing.referral_grant', f'Applied a referral reward: {grant["label"]}', f'{case.case_id} · {case.lead.name}')
+        audit.record(request, 'billing.referral_grant', f'Refunded the fee: {grant["label"]}', f'{case.case_id} · {case.lead.name}')
         return Response(snapshot())

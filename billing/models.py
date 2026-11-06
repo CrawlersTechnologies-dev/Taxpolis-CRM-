@@ -21,6 +21,7 @@ class Invoice(models.Model):
     shared_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     reminders = models.PositiveSmallIntegerField(default=0)
     last_reminder_at = models.DateTimeField(null=True, blank=True)
+    friend_discount = models.DecimalField(max_digits=10, decimal_places=2, default=0)  # the part of `discount` that is the referred-friend $ off
 
     class Meta:
         ordering = ['-shared_at']
@@ -61,17 +62,20 @@ class Payment(models.Model):
 
 
 class ReferralRule(models.Model):
-    """The one referral rule (row 1): what a successful referral earns, and the default company commission."""
+    """The one referral rule (row 1). The first `fee_back_at` paid referrals earn the client their fee back (no cash); after that
+    every friend earns a cash reward by friend type. The referred friend gets `friend_off` off their first invoice."""
 
-    amount = models.DecimalField(max_digits=10, decimal_places=2, default=50)
     default_commission = models.DecimalField(max_digits=5, decimal_places=2, default=10)
-    cap = models.DecimalField(max_digits=10, decimal_places=2, default=0)  # most one client can be paid in a calendar month; 0 = no cap
     trigger = models.CharField(max_length=10, default='pay')  # when a referral counts: pay, filed or signup
-    headline = models.CharField(max_length=120, default='Refer friends, file for free')
-    sub = models.CharField(max_length=200, default='Every friend who files with Taxpolis gets you closer to a free return.')
+    fee_back_at = models.PositiveSmallIntegerField(default=5)
+    rate_student = models.DecimalField(max_digits=10, decimal_places=2, default=20)
+    rate_pro = models.DecimalField(max_digits=10, decimal_places=2, default=40)
+    rate_biz = models.DecimalField(max_digits=10, decimal_places=2, default=100)
+    headline = models.CharField(max_length=120, default='Refer 5 friends, get your Taxpolis fee back')
+    sub = models.CharField(max_length=200, default='After 5, earn $20 to $100 for every friend who files with us.')
     starts = models.DateField(null=True, blank=True)
     ends = models.DateField(null=True, blank=True)
-    friend_off = models.DecimalField(max_digits=10, decimal_places=2, default=0)  # what the referred friend gets off their first filing
+    friend_off = models.DecimalField(max_digits=10, decimal_places=2, default=20)  # what the referred friend gets off their first filing
 
 
 class Referral(models.Model):

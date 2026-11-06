@@ -46,8 +46,11 @@ def share_invoice(case, discount, channel, by):
         raise ValueError(f'Discount too big: the client would pay ${quote.total_amount - discount:,.2f}, below the minimum fee ${quote.fee_min:,.2f}. '
                          f'The most you can take off is ${quote.total_amount - quote.fee_min:,.2f}.')
     channel = channel if channel in ('Email + portal', 'WhatsApp + portal') else 'Email + portal'
-    invoice = Invoice.objects.create(case=case, number=Invoice.allocate_number(), fee=quote.total_amount, discount=discount,
+    friend = _friend_discount(case, quote.total_amount - discount)  # a referred friend gets a fixed amount off, on top of Billing's discount
+    invoice = Invoice.objects.create(case=case, number=Invoice.allocate_number(), fee=quote.total_amount, discount=discount + friend, friend_discount=friend,
                                      channel=channel, shared_by=by)
+    if friend:
+        CaseEvent.objects.create(case=case, kind='payment', by=by, at=timezone.now(), text=f'Referral discount {money(friend)} applied (referred by {case.lead.referral.referrer.lead.name})')
     _move(case, CaseStatus.INVOICED, f'Invoice {invoice.number} sent by {channel}: {money(invoice.total)}', by, 'invoice')
     Task.objects.filter(lead=case.lead, role=Role.BILLING, done=False).update(done=True, done_at=timezone.now())
     return invoice
@@ -220,3 +223,10 @@ def ask_for_numbers(case):
     if st['complete'] or Task.objects.filter(lead=case.lead, done=False, title__startswith=q.COLLECT_TASK).exists():
         return
     Task.objects.create(title=f'{q.COLLECT_TASK}{case.lead.name} ({st["have"]} of {st["need"]} numbers)', role=Role.BILLING, lead=case.lead, due_at=timezone.now() + timedelta(days=2))
+
+
+def _friend_discount(case, payable):
+    """The referral discount for a referred friend's first invoice, never more than leaves $1 to pay."""
+    from .refmodel import friend_off_for
+    off = friend_off_for(case.lead)
+    return max(Decimal('0'), min(off, payable - Decimal('1'))) if off else Decimal('0')

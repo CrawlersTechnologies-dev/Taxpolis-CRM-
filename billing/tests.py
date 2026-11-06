@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+from django.utils import timezone
 from decimal import Decimal
 from unittest import mock
 
@@ -293,18 +296,31 @@ class ReferralTests(BillingTestCase):
         self.refer()
         get = lambda: self.req(self.billing, 'get', '/api/billing/referrals').json()
         d = get()
-        self.assertEqual((d['rows'][0]['state'], d['totals']['pending']), ('pending', 50.0))
+        self.assertEqual((d['rows'][0]['state'], d['totals']['pending']), ('pending', 0.0))  # one of the first five: the fee refund, no cash
         self.confirm_friend()
         d = get()
-        self.assertEqual((d['rows'][0]['state'], d['totals']['earned'], d['by_referrer'][0]['successful']), ('earned', 50.0, 1))
+        self.assertEqual((d['rows'][0]['state'], d['totals']['earned'], d['by_referrer'][0]['successful']), ('earned', 0.0, 1))
+        # make it a cash friend: five others came before
         from django.core import mail
+        from leads.models import Lead as L
+        for n in range(5):
+            l = L.objects.create(lead_id=f'MT-16{n:02d}', name=f'Early {n}', email=f'early{n}@example.com', phone=f'21455504{n:02d}', source=self.friend.source, owner=self.agent, created_by=self.owner)
+            c, _ = case_services.get_or_create_case(l, self.agent, '1040')
+            c.status = CaseStatus.IN_PROGRESS
+            c.save()
+            Referral.objects.create(lead=l, referrer=self.case)
+        Referral.objects.filter(lead=self.friend).update(created_at=timezone.now() + timedelta(days=1))
+        self.friend_case.status_since = timezone.now() + timedelta(days=1)
+        self.friend_case.save()
+        d = get()
+        self.assertEqual([x['amount'] for x in d['rows'] if x['name'] == 'Rohit Friend'], [40.0])
         r = self.req(self.billing, 'post', '/api/billing/referrals/pay', {'referrer': self.case.case_id})
-        self.assertEqual((r.status_code, r.json()['paid'], r.json()['notified']), (200, 50.0, True))
+        self.assertEqual((r.status_code, r.json()['paid'], r.json()['notified']), (200, 40.0, True))
         self.assertEqual(mail.outbox[-1].to, ['kavita@example.com'])
         self.assertEqual(self.req(self.billing, 'post', '/api/billing/referrals/pay', {'referrer': self.case.case_id}).status_code, 400)  # nothing left
-        self.req(self.billing, 'put', '/api/billing/referrals', {'amount': 75, 'commission': 10})
+        self.req(self.owner, 'put', '/api/admin/referral-rules/model', {'fee_back_at': 5, 'rates': {'student': 1, 'pro': 75, 'biz': 1}})
         d = get()
-        self.assertEqual((d['rows'][0]['state'], d['rows'][0]['amount'], d['rule']['amount']), ('paid', 50.0, 75.0))  # the paid reward keeps its amount
+        self.assertEqual([(x['state'], x['amount']) for x in d['rows'] if x['name'] == 'Rohit Friend'], [('paid', 40.0)])  # the paid reward keeps its amount
         self.assertEqual(self.refer(self.billing).status_code, 400)  # cannot swap the referrer after paying
 
     def test_not_interested_lead_is_not_eligible(self):
@@ -316,11 +332,12 @@ class ReferralTests(BillingTestCase):
     def test_only_billing_and_owner_see_payouts_or_change_the_rule(self):
         for who in (self.agent, self.cpa):
             self.assertEqual(self.req(who, 'get', '/api/billing/referrals').status_code, 403)
-            self.assertEqual(self.req(who, 'put', '/api/billing/referrals', {'amount': 1}).status_code, 403)
+            self.assertEqual(self.req(who, 'put', '/api/billing/referrals', {'commission': 1}).status_code, 403)
             self.assertEqual(self.req(who, 'post', '/api/billing/referrals/pay', {'referrer': 'TX-1'}).status_code, 403)
-        self.assertEqual(self.req(self.billing, 'put', '/api/billing/referrals', {'amount': -5}).status_code, 400)
-        self.assertEqual(self.req(self.billing, 'put', '/api/billing/referrals', {'amount': 'abc'}).status_code, 400)
-        self.assertEqual(self.req(self.owner, 'put', '/api/billing/referrals', {'amount': 60, 'commission': 12}).json(), {'amount': 60.0, 'commission': 12.0, 'cap': 0.0, 'trigger': 'pay'})
+        self.assertEqual(self.req(self.billing, 'put', '/api/billing/referrals', {'commission': -5}).status_code, 400)
+        self.assertEqual(self.req(self.billing, 'put', '/api/billing/referrals', {'commission': 'abc'}).status_code, 400)
+        r = self.req(self.owner, 'put', '/api/billing/referrals', {'commission': 12}).json()
+        self.assertEqual((r['commission'], r['trigger'], r['fee_back_at']), (12.0, 'pay', 5))
 
 
 class DialerTests(BillingTestCase):
