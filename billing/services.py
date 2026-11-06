@@ -141,3 +141,70 @@ def email_client(invoice, reminder=False):
         text, ok = 'Email to the client could not be sent. Contact them another way.', False
     CaseEvent.objects.create(case=case, kind='invoice', text=text, by=None, at=timezone.now())
     return ok
+
+
+def _lines_diff(old, new):
+    """What Billing changed from the CPA's lines, in plain words."""
+    out = []
+    o = {l['svc']: l['amt'] for l in old}
+    n = {l['svc']: l['amt'] for l in new}
+    for svc, amt in n.items():
+        if svc not in o:
+            out.append(f'added “{svc}” ${amt:,.2f}')
+        elif abs(o[svc] - amt) > 0.004:
+            out.append(f'“{svc}” ${o[svc]:,.2f} → ${amt:,.2f}')
+    for svc in o:
+        if svc not in n:
+            out.append(f'removed “{svc}”')
+    return out
+
+
+@transaction.atomic
+def edit_client_copy(case, lines, note, from_refund, by):
+    """Billing words the fee lines the client will see (for example "Taxpolis fee, deducted from refund"). The total can't change:
+    the CPA's fee is the fee. The CPA's own lines are kept, and every edit is logged."""
+    if case.status not in (CaseStatus.BILLING, CaseStatus.INVOICED):
+        raise ValueError('The client version can be edited while the case is with Billing or waiting for payment.')
+    quote = getattr(case, 'quote', None)
+    if not quote:
+        raise ValueError('The CPA has not sent a fee yet.')
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 12:
+        raise ValueError('Give between 1 and 12 lines.')
+    clean, total = [], Decimal('0')
+    for l in lines:
+        svc = str(l.get('svc', '')).strip()[:100]
+        if not svc:
+            raise ValueError('Each line needs a description.')
+        amt = _amount(l.get('amt'), f'amount for {svc}')
+        if amt <= 0:
+            raise ValueError(f'The amount for {svc} must be more than zero.')
+        clean.append({'svc': svc, 'amt': float(amt)})
+        total += amt
+    if total != quote.total_amount:
+        raise ValueError(f'The lines add up to ${total:,.2f}, but the CPA\'s fee is ${quote.total_amount:,.2f}. The client version can reword and split the fee, not change it.')
+    note = str(note or '').strip()[:300]
+    changes = _lines_diff(quote.lines, clean)
+    if (note != quote.client_note or bool(from_refund) != quote.from_refund) and not changes:
+        changes = ['note or wording updated']
+    if not changes and quote.client_lines is None and not note and not from_refund:
+        raise ValueError('Nothing is different from the CPA’s version.')
+    log = list(quote.client_log or [])
+    log.insert(0, {'at': timezone.now().isoformat(), 'by': by.full_name, 'changes': changes or ['saved again']})
+    quote.client_lines, quote.client_note, quote.from_refund = clean, note, bool(from_refund)
+    quote.client_base, quote.client_log = quote.lines, log[:30]
+    quote.save(update_fields=['client_lines', 'client_note', 'from_refund', 'client_base', 'client_log'])
+    CaseEvent.objects.create(case=case, kind='quote', by=by, at=timezone.now(), text='Client version of the fee edited by ' + by.full_name + ' · ' + '; '.join(changes[:3]))
+    return quote
+
+
+@transaction.atomic
+def reset_client_copy(case, by):
+    quote = getattr(case, 'quote', None)
+    if not quote or quote.client_lines is None:
+        raise ValueError('There is no client version to remove.')
+    log = list(quote.client_log or [])
+    log.insert(0, {'at': timezone.now().isoformat(), 'by': by.full_name, 'changes': ['went back to the CPA version']})
+    quote.client_lines, quote.client_note, quote.from_refund, quote.client_base, quote.client_log = None, '', False, None, log[:30]
+    quote.save(update_fields=['client_lines', 'client_note', 'from_refund', 'client_base', 'client_log'])
+    CaseEvent.objects.create(case=case, kind='quote', by=by, at=timezone.now(), text='Client version removed; the client sees the CPA version (' + by.full_name + ')')
+    return quote

@@ -115,3 +115,31 @@ class StripeWebhookView(APIView):
             audit.record(request, 'billing.card_payment', f'Card payment from Stripe: {outcome}', number, result='ok' if outcome in ('recorded', 'already recorded') else 'alert',
                          label='Stripe')
         return Response(status=http.HTTP_200_OK)
+
+
+class ClientCopyView(APIView):
+    """Billing words the fee lines the client sees. POST saves, DELETE goes back to the CPA's version."""
+
+    def _case(self, request, case_id):
+        if request.user.role not in (Role.BILLING, Role.OWNER):
+            raise PermissionDenied('Only Billing can edit what the client sees.')
+        return get_case(request, case_id)
+
+    def post(self, request, case_id):
+        case = self._case(request, case_id)
+        d = request.data
+        try:
+            services.edit_client_copy(case, d.get('lines'), d.get('note'), d.get('from_refund'), request.user)
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'billing.client_copy', 'Edited the fee the client sees', case.case_id)
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+    def delete(self, request, case_id):
+        case = self._case(request, case_id)
+        try:
+            services.reset_client_copy(case, request.user)
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'billing.client_copy', 'Went back to the CPA version of the fee', case.case_id)
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)

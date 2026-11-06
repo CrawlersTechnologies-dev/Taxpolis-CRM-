@@ -225,6 +225,12 @@ class CaseQuote(models.Model):
     fee_min = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # the lowest the client may be asked to pay
     fee_max = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # where the pitch starts
     last_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # what the client paid last year, as the CPA knows it
+    # Billing's version of the fee lines, the one the client sees. The CPA's lines above are never changed by it.
+    client_lines = models.JSONField(null=True, blank=True)
+    client_note = models.CharField(max_length=300, blank=True)
+    from_refund = models.BooleanField(default=False)  # the Taxpolis fee is taken out of the refund
+    client_base = models.JSONField(null=True, blank=True)  # the CPA's lines when the client version was made, to spot a later CPA change
+    client_log = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

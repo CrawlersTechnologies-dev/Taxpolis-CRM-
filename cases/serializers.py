@@ -142,6 +142,13 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         return str(hash(obj.case_id) % 9000 + 1000)
 
     @staticmethod
+    def _client_copy(q):
+        if q.client_lines is None and not q.client_log:
+            return None
+        return {'lines': q.client_lines, 'note': q.client_note, 'fromRefund': q.from_refund, 'log': q.client_log[:5],
+                'stale': q.client_lines is not None and q.client_base != q.lines}
+
+    @staticmethod
     def _range(v):
         who = phones.viewer()
         return None if v is None or (who is not None and who.role in ('compliance', 'hr', 'process')) else float(v)
@@ -156,7 +163,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             return None
         if not self._sees('cur'):  # amounts are not sent at all
             return {'lines': [{'svc': l.get('svc'), 'amt': None} for l in obj.quote.lines], 'note': '', 'by': obj.quote.by.full_name if obj.quote.by else 'CPA', 'total': None,
-                    'feeMin': self._range(obj.quote.fee_min), 'feeMax': self._range(obj.quote.fee_max)}  # the range is for negotiating, so it stays visible
+                    'feeMin': self._range(obj.quote.fee_min), 'feeMax': self._range(obj.quote.fee_max), 'client': None}  # the range is for negotiating, so it stays visible
         return {
             'lines': obj.quote.lines,
             'note': obj.quote.note,
@@ -164,6 +171,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'total': float(obj.quote.total_amount),
             'feeMin': self._range(obj.quote.fee_min), 'feeMax': self._range(obj.quote.fee_max),
             'lastFee': float(obj.quote.last_fee) if obj.quote.last_fee is not None and self._sees('prev') else None,
+            'client': self._client_copy(obj.quote),
         }
 
     def get_docsIn(self, obj):

@@ -75,7 +75,8 @@ def invoice_json(c):
         return None
     quote = getattr(c, 'quote', None)
     payments = list(inv.payments.all())
-    return {'number': inv.number, 'sent_at': inv.shared_at, 'lines': quote.lines if quote else [], 'fee': float(inv.fee), 'discount': float(inv.discount),
+    return {'number': inv.number, 'sent_at': inv.shared_at, 'lines': (quote.client_lines if quote and quote.client_lines is not None else quote.lines) if quote else [],
+            'note': quote.client_note if quote and quote.client_lines is not None else '', 'from_refund': bool(quote and quote.client_lines is not None and quote.from_refund), 'fee': float(inv.fee), 'discount': float(inv.discount),
             'total': float(inv.total), 'paid': float(inv.paid), 'balance': float(inv.balance), 'settled': inv.balance <= 0,
             'can_pay': stripe.configured() and c.status == 'invoiced' and inv.balance > 0,
             'payments': [{'amount': float(p.amount), 'method': p.method, 'at': p.at} for p in payments]}
