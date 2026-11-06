@@ -149,5 +149,7 @@ def _create(request, rec, now):
         LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.CREATED, text=f'Referred by {referrer.lead.name} (referral link)')
     Signup.objects.get_or_create(lead=lead, defaults={'country': rec.country, 'consent': rec.consent, 'terms_version': TERMS_VERSION, 'ref_code': rec.ref if referrer else '', 'new_lead': created})
     profile, _ = Profile.objects.get_or_create(email=email, defaults={'role': Role.CLIENT, 'full_name': lead.name, 'status': Profile.Status.ACTIVE})
+    from .activity import record
+    record('signup', lead, None, 'referred' if referrer else 'portal')
     log_event(request, K.CLIENT_SIGNED_IN, email=email, profile=profile, detail='new sign-up, email verified')
     return profile

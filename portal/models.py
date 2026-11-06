@@ -84,6 +84,9 @@ class Signup(models.Model):
     seen = models.BooleanField(default=False)
 
 
+from .activity import ClientActivity  # noqa: E402,F401  (the activity log table)
+
+
 class InboxSeen(models.Model):
     """When the client last opened their inbox; anything newer counts as unread."""
 

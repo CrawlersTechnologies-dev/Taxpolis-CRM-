@@ -97,7 +97,7 @@ def tell_the_team(case, text):
     if not last or (now - last.at).total_seconds() > 600:
         CaseEvent.objects.create(case=case, kind='sheet', by_client=True, at=now, text=text)
         if case.status != CaseStatus.LINK_SHARED:
-            for who in {case.agent, case.review_cpa, case.exec_cpa} - {None}:
+            for who in {case.review_cpa, case.exec_cpa} - {None}:  # the agent hears about it through the client activity notice
                 Notification.objects.create(recipient=who, text=f'{case.lead.name} updated their tax notes sheet', lead=case.lead)
 
 
@@ -121,6 +121,8 @@ class MySheetView(APIView):
             return Response({'detail': next(iter(errors.values())), 'errors': errors}, status=http.HTTP_400_BAD_REQUEST)
         audit.record(request, 'questionnaire.save', 'Client saved the tax notes sheet', case.case_id)
         tell_the_team(case, 'Client updated the tax notes sheet')
+        from portal.activity import record
+        record('details', case.lead, case)
         return Response({**services.page(case), 'case_id': case.case_id, 'tax_year': case.tax_year, 'editable': True})
 
 
@@ -157,6 +159,8 @@ class MySheetImportView(APIView):
             return Response({'detail': f'{len(errors)} answer{"s" if len(errors) > 1 else ""} need fixing. Nothing was saved.', 'problems': list(errors.values())[:30]}, status=http.HTTP_400_BAD_REQUEST)
         audit.record(request, 'questionnaire.import', 'Client uploaded their filled tax notes sheet', case.case_id)
         tell_the_team(case, 'Client updated the tax notes sheet (Excel)')
+        from portal.activity import record
+        record('details', case.lead, case, 'Excel')
         return Response({**services.page(case), 'case_id': case.case_id, 'tax_year': case.tax_year, 'editable': True})
 
 

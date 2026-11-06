@@ -106,6 +106,10 @@ class MyCaseView(APIView):
         if lead:
             msgs = ClientMessage.objects.filter(lead__in=own_leads(request.user), channel='email', direction='out', delivery='sent').order_by('-at')[:6]
             emails = [{'subject': m.subject or '(no subject)', 'body': m.body[:300], 'at': m.at} for m in msgs]
+        from .activity import record
+        record('portal', lead, cases[0] if cases else None)
+        if any(getattr(c, 'invoice', None) or getattr(c, 'quote', None) for c in cases) and control.section_on('fee'):
+            record('estimate', lead, next(c for c in cases if getattr(c, 'invoice', None) or getattr(c, 'quote', None)))
         show = {k: control.section_on(k) for k, *_ in control.SECTIONS}
         out = sorted((case_json(c) for c in cases), key=lambda j: (not j['needs_action'], -j['tax_year']))  # the filing waiting for the client comes first
         for c in out:  # a hidden section is left out of what the server sends
@@ -185,6 +189,8 @@ class TicketsView(APIView):
                                   priority='Urgent' if category == 'IRS notice' else 'Normal', source=Ticket.Source.CLIENT, raised_by=request.user)
         TicketMessage.objects.create(ticket=t, kind=TicketMessage.Kind.CLIENT, text=text, at=t.created_at)
         audit.record(request, 'portal.ticket', 'Client raised a help request', f'{t.ticket_id} · {lead.name}')
+        from .activity import record
+        record('ticket', lead, None, category)
         return Response(ticket_json(t), status=http.HTTP_201_CREATED)
 
 

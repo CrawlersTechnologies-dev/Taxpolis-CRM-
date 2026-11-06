@@ -53,7 +53,7 @@ class AddDocumentTests(PortalExtraBase):
         self.assertEqual([(d.name, d.status, d.optional, d.via) for d in docs], [('1099-B from Robinhood · 1 of 2', 'uploaded', True, 'Client portal'), ('1099-B from Robinhood · 2 of 2', 'uploaded', True, 'Client portal')])
         self.assertTrue(self.case.history.filter(by_client=True, text__contains='added 2 files for “1099-B from Robinhood” · second employer (from the portal)').exists())
         self.assertTrue(AuditEntry.objects.filter(action='portal.add_doc').exists())
-        self.assertFalse(Notification.objects.exists())  # still at the link stage: nobody needs to be told yet
+        self.assertFalse(Notification.objects.filter(text__contains='after submitting').exists())  # still at the link stage: no "check it" alert (the agent only hears the normal upload activity)
 
     def test_after_submitting_the_team_is_told(self):
         self.case.status = 'submitted'

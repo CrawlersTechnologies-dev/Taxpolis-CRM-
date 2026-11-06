@@ -34,7 +34,7 @@ TEAMS = {
         'users', 'roles', 'doclinks', 'docfields', 'leadids', 'cpafirms', 'sheetimp',
         'qlinks', 'farchive', 'cpamove', 'pcontrol', 'phvis', 'refrules', 'visibility', 'signups',
     ]),
-    'owner': ('Owner', 'chart', ['owner', 'daily', 'scorecards']),
+    'owner': ('Owner', 'chart', ['owner', 'daily', 'scorecards', 'cact']),
     'portal': ('Client portal', 'user', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs']),
 }
 
@@ -109,6 +109,7 @@ SCREENS = {
     'visibility': ('admin', 'Who sees what', 'Who sees what', 'Choose which teams see clients’ fees, closed cases and the IRS status, and which can update it. Hidden items are not sent to the person’s browser at all.'),
     'refrules': ('admin', 'Referral rules', 'Referral rules', 'Set the reward per referral and milestone offers like “Refer 5 friends, file for free”. Clients see the offer and their progress in the portal.'),
     'owner': ('owner', 'Owner dashboard', 'Owner dashboard', 'Leads, cases, revenue and exceptions across every team, live.'),
+    'cact': ('owner', 'Client activity', 'Client activity', 'What clients do: sign up, open the link, upload, sign, pay, check their refund. Agents and teams are told as it happens.'),
     'daily': ('owner', 'Daily report', 'Daily report', 'Sent every morning by WhatsApp and email, built from live numbers.'),
     'scorecards': ('owner', 'Scorecards', 'Scorecards', 'Output per person across the workflow, calculated live.'),
     'portal': ('portal', 'My case', 'My case', ''),
@@ -167,7 +168,7 @@ ROLE_NAV = {
         ('hr', ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hradv', 'hrappr', 'hrbreak',
                 'myhr', 'hrme', 'leave', 'liveboard', 'shifts']),
         ('admin', TEAMS['admin'][2]),
-        ('owner', ['owner', 'daily', 'scorecards']),
+        ('owner', ['owner', 'daily', 'scorecards', 'cact']),
         ('portal', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs', 'ptools']),
     ],
     Role.CALLER: [

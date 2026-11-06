@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import data, extras, signups_admin, views
+from . import activity, data, extras, signups_admin, views
 
 urlpatterns = [
     path('portal/auth/request', views.RequestCodeView.as_view(), name='portal-request'),
@@ -15,6 +15,10 @@ urlpatterns = [
     path('portal/inbox', extras.InboxView.as_view(), name='portal-inbox'),
     path('portal/previous', extras.PreviousYearsView.as_view(), name='portal-previous'),
     path('portal/previous/ask', extras.AskOlderYearView.as_view(), name='portal-previous-ask'),
+    path('portal/activity', activity.ClientEventView.as_view(), name='portal-activity'),
+    path('owner/client-activity', activity.ReportView.as_view(), name='owner-client-activity'),
+    path('leads/<str:lead_id>/activity', activity.LeadActivityView.as_view(), name='lead-activity'),
+    path('cases/<str:case_id>/activity', activity.CaseActivityView.as_view(), name='case-activity'),
     path('portal/case', data.MyCaseView.as_view(), name='portal-case'),
     path('portal/details', data.MyDetailsView.as_view(), name='portal-details'),
     path('portal/tickets', data.TicketsView.as_view(), name='portal-tickets'),

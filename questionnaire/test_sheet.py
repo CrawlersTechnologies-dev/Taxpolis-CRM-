@@ -82,7 +82,7 @@ class PortalSheetTests(SheetCase):
         self.case.status = 'link_shared'
         self.case.save()
         self.c('put', '/api/portal/sheet', {'answers': {'occupation': 'A'}}, format='json')
-        self.assertFalse(Notification.objects.exists())
+        self.assertFalse(Notification.objects.filter(text__contains='updated their tax notes sheet').exists())  # the activity feed's own note is separate
         self.case.history.update(at=timezone.now() - timedelta(hours=1))  # long ago
         self.case.status = 'cpa_review'
         self.case.save()

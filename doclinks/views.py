@@ -72,7 +72,11 @@ class UploadPageView(PublicView):
         link, err = self.link_or_error(token)
         if err:
             return err
+        first = link.first_opened_at is None
         services.touch(link)
+        if first:
+            from portal.activity import record
+            record('link', link.case.lead, link.case)
         return Response(page_json(link))
 
 

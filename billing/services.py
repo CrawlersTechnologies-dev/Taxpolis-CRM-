@@ -92,6 +92,8 @@ def record_card_payment(invoice_number, amount, session_id):
     if invoice.case.status != CaseStatus.INVOICED or amount > invoice.balance:
         return 'needs a person'  # paid twice, or after the invoice was settled: Billing must look at it in Stripe
     _record(invoice.case, invoice, amount, CARD_METHOD, None, external_id=session_id)
+    from portal.activity import record
+    record('pay', invoice.case.lead, invoice.case, f'${amount:,.2f} · {CARD_METHOD}')
     return 'recorded'
 
 

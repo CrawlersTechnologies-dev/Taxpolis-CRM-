@@ -177,6 +177,8 @@ def portal_sign(request, case, name, agreed):
     for p in Profile.objects.filter(role=Role.SUPPORT, status=Profile.Status.ACTIVE):
         Notification.objects.create(recipient=p, lead=case.lead, text=f'{case.lead.name} signed Form 8879 in the portal · verify the signature')
     audit.record(request, 'esign.portal_signed', 'Client signed Form 8879 in the portal', case.case_id)
+    from portal.activity import record
+    record('sign', case.lead, case)
 
 
 def _event_client(case, text):

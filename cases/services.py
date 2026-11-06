@@ -201,6 +201,8 @@ def client_submit(case, by_client=True):
         else:
             for owner in Profile.objects.filter(role=Role.OWNER, status=Profile.Status.ACTIVE):
                 Notification.objects.create(recipient=owner, text=f'{case.lead.name} uploaded documents · no agent assigned', lead=case.lead)
+        from portal.activity import record
+        record('submit', case.lead, case)
         return case
     case.status = CaseStatus.SUBMITTED
     case.status_since = timezone.now()

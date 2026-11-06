@@ -145,6 +145,9 @@ def save_file(doc, uploaded, source, by=None, via='Document link', request=None)
     doc.file, doc.version, doc.status, doc.uploaded_at, doc.via, doc.remark = name, version, DocStatus.UPLOADED, timezone.now(), via, ''
     doc.save(update_fields=['file', 'version', 'status', 'uploaded_at', 'via', 'remark'])
     CaseEvent.objects.create(case=doc.case, kind='docs', text=f'{doc.name} uploaded (v{version})', by=by, by_client=source == 'link')
+    if source in ('link', 'portal'):
+        from portal.activity import record
+        record('upload', doc.case.lead, doc.case, doc.name)
     return doc
 
 
