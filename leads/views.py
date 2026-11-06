@@ -16,6 +16,7 @@ import xlsxio
 from audit import core as audit
 
 from . import contacts, importer, referred, services
+from messaging.bulk import can_message_all as message_all
 from accounts import phones
 
 from .models import US_STATES, Lead, LeadSource, Status, Visa
@@ -129,7 +130,7 @@ class LeadListView(APIView):
                 # Becomes "moved to Cases" when cases arrive (Phase D).
                 'moved': visible_leads(request.user, Lead.objects.filter(status=Status.CLIENT)).count(),
             },
-            'can': {**actions_for(request.user), 'ref_add': referred.allowed(request.user)},
+            'can': {**actions_for(request.user), 'ref_add': referred.allowed(request.user), 'message_all': message_all(request.user)},
         })
 
     def post(self, request):

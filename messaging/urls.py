@@ -1,12 +1,13 @@
 from django.urls import path
 
-from . import conversation_views as cv, views, whatsapp_views as wa
+from . import bulk, conversation_views as cv, views, whatsapp_views as wa
 
 urlpatterns = [
     path('templates', views.TemplateListView.as_view(), name='templates-list'),
     path('templates/<str:code>', views.TemplateDetailView.as_view(), name='template-detail'),
     path('templates/<str:code>/duplicate', views.TemplateDuplicateView.as_view(), name='template-duplicate'),
     path('templates/<str:code>/approve', views.TemplateApproveView.as_view(), name='template-approve'),
+    path('conversations/bulk', bulk.BulkSendView.as_view(), name='conversations-bulk'),
     path('conversations', cv.ConversationListView.as_view(), name='conversations-list'),
     path('conversations/<str:lead_id>', cv.ConversationView.as_view(), name='conversation'),
     path('conversations/<str:lead_id>/send', cv.ConversationSendView.as_view(), name='conversation-send'),
