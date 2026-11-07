@@ -97,8 +97,36 @@ class NotificationsView(APIView):
                          'unread': request.user.notifications.filter(read_at__isnull=True).count()})
 
     def post(self, request):
-        request.user.notifications.filter(read_at__isnull=True).update(read_at=timezone.now())
-        return Response({'unread': 0})
+        """Mark one update read (`id`) or, with no id, all of them."""
+        qs = request.user.notifications.filter(read_at__isnull=True)
+        nid = request.data.get('id')
+        if nid is not None:
+            qs = qs.filter(pk=nid) if str(nid).isdigit() else qs.none()
+        qs.update(read_at=timezone.now())
+        return Response({'unread': request.user.notifications.filter(read_at__isnull=True).count()})
+
+
+class AllNotificationsView(APIView):
+    """GET: every update this person has had, newest first, 25 at a time (`page`), optionally only the unread ones (`filter=unread`)
+    or those matching `q`. Nothing is marked read here: POST /work/notifications does that."""
+
+    PAGE = 25
+
+    def get(self, request):
+        qs = request.user.notifications.select_related('lead')
+        if request.query_params.get('filter') == 'unread':
+            qs = qs.filter(read_at__isnull=True)
+        q = request.query_params.get('q', '').strip()[:60]
+        if q:
+            qs = qs.filter(text__icontains=q)
+        try:
+            page = max(1, int(request.query_params.get('page', 1)))
+        except ValueError:
+            page = 1
+        total = qs.count()
+        start = (page - 1) * self.PAGE
+        return Response({'items': [notification_json(n) for n in qs[start:start + self.PAGE]], 'total': total, 'page': page,
+                         'pages': max(1, -(-total // self.PAGE)), 'unread': request.user.notifications.filter(read_at__isnull=True).count()})
 
 
 class BadgesView(APIView):
