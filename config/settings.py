@@ -232,3 +232,37 @@ REST_FRAMEWORK = {
     # Only views that name a throttle scope are limited (the public upload page).
     'DEFAULT_THROTTLE_RATES': {'upload_page': '300/hour', 'upload_file': '60/hour'},
 }
+
+
+# ---- Production (DJANGO_ENV=production in backend/.env) ----
+# Development and the tests are unchanged. In production the server refuses to start with unsafe settings,
+# forces HTTPS, and keeps cookies and headers locked down. See GO-LIVE.md.
+PRODUCTION = env('DJANGO_ENV').lower() == 'production' and 'test' not in sys.argv[1:2]
+if PRODUCTION:
+    SECURE_SSL_REDIRECT = env('SECURE_SSL_REDIRECT', 'true').lower() == 'true'
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')  # the host's proxy says the visit was https
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = False
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = 'same-origin'
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    X_FRAME_OPTIONS = 'DENY'
+    LOGGING = {
+        'version': 1, 'disable_existing_loggers': False,
+        'formatters': {'plain': {'format': '%(asctime)s %(levelname)s %(name)s: %(message)s'}},
+        'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'}},
+        'root': {'handlers': ['console'], 'level': 'WARNING'},
+        'loggers': {'django.request': {'handlers': ['console'], 'level': 'ERROR', 'propagate': False}},
+    }
+    from .prodcheck import problems as _problems
+    _bad = _problems({
+        'DEBUG': DEBUG, 'SECRET_KEY': SECRET_KEY, 'AUTH_TOKEN_SIGNING_KEY': AUTH_TOKEN_SIGNING_KEY, 'FIELD_ENCRYPTION_KEYS': FIELD_ENCRYPTION_KEYS,
+        'DEV_VIEW_AS': DEV_VIEW_AS, 'ALLOWED_HOSTS': ALLOWED_HOSTS, 'CORS_ALLOWED_ORIGINS': CORS_ALLOWED_ORIGINS, 'PORTAL_URL': PORTAL_URL,
+        'EMAIL_BACKEND': EMAIL_BACKEND, 'EMAIL_HOST_USER': EMAIL_HOST_USER, 'GOOGLE_CLIENT_ID': GOOGLE_CLIENT_ID,
+        'DB_ENGINE': DATABASES['default']['ENGINE'], 'SECURE_SSL_REDIRECT': SECURE_SSL_REDIRECT,
+    })
+    if _bad:
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured('Taxpolis will not start in production until these are fixed:\n - ' + '\n - '.join(_bad))

@@ -1,0 +1,3 @@
+-r requirements.txt
+# Only for the live server (Linux). gunicorn does not run on Windows.
+gunicorn==23.0.0
