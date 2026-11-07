@@ -28,7 +28,7 @@ TEAMS = {
         'callreview', 'archive', 'audit', 'incidents',
     ]),
     'hr': ('HR', 'user', [
-        'hrhome', 'hremp', 'hrletters', 'hrpay', 'hradv', 'hrappr', 'hrbreak',
+        'hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',
         'liveboard', 'leave', 'shifts', 'myhr', 'hrme',
     ]),
     'admin': ('Admin', 'gear', [
@@ -93,6 +93,7 @@ SCREENS = {
     'hremp': ('hr', 'Employees', 'Employees', 'Everyone on the team, with salary, documents and letter status.'),
     'hrletters': ('hr', 'Letters', 'Letters', 'Offer, appointment, warning, appraisal and relieving letters. See who opened, signed or acknowledged each one.'),
     'hrpay': ('hr', 'Payroll', 'Payroll and payslips', 'Monthly salary with loss of pay, break penalties and advance recovery. Track which payslips were sent and opened.'),
+    'hrinc': ('hr', 'Incentives', 'Incentives', 'Reward people for their results: set the rate per team, add incentives from their performance or by hand, approve them, and they are paid with that month’s salary.'),
     'hradv': ('hr', 'Advances', 'Salary advances', 'Advance requests, approvals and monthly recovery from salary.'),
     'hrappr': ('hr', 'Appraisals', 'Appraisals', 'Annual appraisal 2026 · rate each person, decide the increment and send the appraisal letter.'),
     'hrbreak': ('hr', 'Breaks', 'Break policy and penalties', 'Everyone gets a daily break. Extra minutes beyond it come from a monthly allowance. Crossing the allowance means loss of pay or a salary deduction.'),
@@ -175,7 +176,7 @@ ROLE_NAV = {
         ('comms', ['templates', 'comms']),
         ('chat', ['chat']),
         ('compliance', TEAMS['compliance'][2][:7] + ['callreview', 'archive', 'audit', 'incidents']),
-        ('hr', ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hradv', 'hrappr', 'hrbreak',
+        ('hr', ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',
                 'myhr', 'hrme', 'leave', 'liveboard', 'shifts']),
         ('admin', TEAMS['admin'][2]),
         ('owner', ['owner', 'daily', 'scorecards', 'cact']),
@@ -237,7 +238,7 @@ ROLE_NAV = {
     ],
     Role.HR: [
         ('home', ['home']),
-        ('hr', ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hradv', 'hrappr', 'hrbreak',
+        ('hr', ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',
                 'myhr', 'hrme', 'leave', 'liveboard', 'shifts']),
     ],
     Role.CLIENT: [

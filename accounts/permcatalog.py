@@ -53,7 +53,7 @@ MODULES = {
     'cases': ['cases', 'efiled'], 'process': ['review'], 'cpa': ['cpadesk', 'cpaleads'],
     'billing': ['billing', 'billdial', 'refpay'], 'support': ['esign', 'irsdues', 'tickets', 'inbox', 'kb'],
     'comms': ['templates', 'comms'], 'chat': ['chat'], 'compliance': _COMPLIANCE, 'hr': _MY_HR,
-    'hrmgr': ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hradv', 'hrappr', 'hrbreak', 'liveboard', 'shifts'],
+    'hrmgr': ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak', 'liveboard', 'shifts'],
     'owner': ['owner', 'daily', 'scorecards', 'cact'],
 }
 

@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 
 from audit import core as audit
 
-from . import advances, appraisals, calc, letters, payroll
+from . import advances, appraisals, calc, incentives, letters, payroll
 from .models import Advance, BreakPolicy, Letter, Payslip
 from .views import own_employee
 
@@ -25,6 +25,7 @@ class MyHrView(APIView):
             'letters': [letters.row(l) for l in mine],
             'todo': [letters.row(l) for l in mine if l.status in letters.OPEN],
             'payslips': [{'month': p.month, 'label': payroll.month_label(p.month), 'net': json.loads(p.data)['net'], 'sent_at': p.sent_at, 'viewed_at': p.viewed_at} for p in slips],
+            'incentives': [{'month': i.month, 'label': payroll.month_label(i.month), 'type': i.type, 'amount': i.amount, 'reason': i.reason, 'status': i.status} for i in e.incentives.exclude(status='rejected')],
             'advances': [advances.row(x) for x in Advance.objects.filter(employee=e).select_related('employee__profile', 'decided_by')],
             'break': {k: b[k] for k in ('used', 'over', 'allow', 'left', 'beyond', 'lop')} | {'penalty': b['penalty']},
             'policy': {'daily': BreakPolicy.get().daily, 'mode': BreakPolicy.get().mode},

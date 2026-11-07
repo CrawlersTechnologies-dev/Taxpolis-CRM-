@@ -211,3 +211,41 @@ class Letter(models.Model):
     @property
     def letter_id(self):
         return f'HRL-{self.pk:03d}'
+
+
+class IncentiveRates(models.Model):
+    """The incentive rate per team (one row). Only differences from the shipped rates need to be stored."""
+
+    data = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+
+class Incentive(models.Model):
+    """A reward added to one month's pay. HR adds it, the Owner approves it, and only approved ones reach the payslip."""
+
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='incentives')
+    month = models.CharField(max_length=7, db_index=True)  # 2026-10
+    type = models.CharField(max_length=40)
+    amount_enc = EncryptedTextField()  # rupees; pay figures are encrypted like salary
+    reason = models.CharField(max_length=200)
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(default=timezone.now)
+    status = models.CharField(max_length=10, default='pending', db_index=True)  # pending, approved, rejected
+    approved_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    auto = models.BooleanField(default=False)  # added from the performance suggestions
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    @property
+    def amount(self):
+        try:
+            return int(self.amount_enc or 0)
+        except ValueError:
+            return 0
+
+    @amount.setter
+    def amount(self, v):
+        self.amount_enc = str(int(v))

@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import advances, appraisals, leave, letters, myhr, overview, payroll, shifts, views
+from . import advances, appraisals, incentives, leave, letters, myhr, overview, payroll, shifts, views
 
 urlpatterns = [
     path('hr/employees', views.EmployeeListView.as_view(), name='hr-employees'),
@@ -33,6 +33,10 @@ urlpatterns = [
     path('hr/me/hr', myhr.MyHrView.as_view(), name='hr-me-hr'),
     path('hr/me/payslip/<str:month>', myhr.MyPayslipView.as_view(), name='hr-me-payslip'),
     path('hr/overview', overview.HrOverviewView.as_view(), name='hr-overview'),
+    path('hr/incentives', incentives.IncentivesView.as_view(), name='hr-incentives'),
+    path('hr/incentives/rates', incentives.RatesView.as_view(), name='hr-incentive-rates'),
+    path('hr/incentives/<int:pk>', incentives.IncentiveView.as_view(), name='hr-incentive'),
+    path('hr/incentives/<int:pk>/decide', incentives.DecideView.as_view(), name='hr-incentive-decide'),
     path('hr/payroll', payroll.PayrollView.as_view(), name='hr-payroll'),
     path('hr/payroll/send', payroll.SendView.as_view(), name='hr-payroll-send'),
     path('hr/payroll/<str:emp_id>/<str:month>', payroll.SlipView.as_view(), name='hr-slip'),

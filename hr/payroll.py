@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 
 from audit import core as audit
 
-from . import advances, calc
+from . import advances, calc, incentives
 from .models import Employee, Payslip, BreakPolicy
 from .views import get_employee, require_manager
 
@@ -46,8 +46,9 @@ def compute(employee, month, now, policy):
     brk_amt = round(b['beyond'] * g / (26 * 9 * 60)) if policy.mode == 'deduct' else 0
     pf, pt = min(1800, round(basic * 0.12)), (200 if g > 15000 else 0)
     adv = advances.due(employee, month)
+    inc = incentives.approved_total(employee, month)
     return {'gross': g, 'basic': basic, 'hra': hra, 'special': g - basic - hra, 'lop': lop, 'lop_amt': lop_amt, 'brk_over': b['beyond'],
-            'brk_amt': brk_amt, 'pf': pf, 'pt': pt, 'adv': adv, 'days': 30 - lop, 'net': g - lop_amt - brk_amt - pf - pt - adv}
+            'brk_amt': brk_amt, 'pf': pf, 'pt': pt, 'adv': adv, 'inc': inc, 'days': 30 - lop, 'net': g - lop_amt - brk_amt - pf - pt - adv + inc}
 
 
 def slip_for(employee, month, now, policy, saved=None):
@@ -85,7 +86,7 @@ class PayrollView(APIView):
             'months': [{'key': m, 'label': month_label(m), 'running': m == months[0]} for m in months], 'month': month, 'running': month == months[0],
             'rows': rows,
             'kpis': {'net': sum(r['net'] for r in rows), 'sent': sum(r['sent'] for r in rows), 'total': len(rows), 'opened': sum(1 for r in rows if r['viewed_at']),
-                     'lop_days': sum(r['lop'] for r in rows), 'lop_amount': sum(r['lop_amt'] + r['brk_amt'] for r in rows), 'advances': sum(r['adv'] for r in rows)},
+                     'incentives': sum(r.get('inc', 0) for r in rows), 'lop_days': sum(r['lop'] for r in rows), 'lop_amount': sum(r['lop_amt'] + r['brk_amt'] for r in rows), 'advances': sum(r['adv'] for r in rows)},
             'tracker': tracker,
         })
 
@@ -113,6 +114,8 @@ def email_body(e, month, d):
     lines += [f'Provident fund: -{inr(d["pf"])}', f'Professional tax: -{inr(d["pt"])}']
     if d['adv']:
         lines.append(f'Advance recovery: -{inr(d["adv"])}')
+    if d.get('inc'):
+        lines.append(f'Incentives: +{inr(d["inc"])}')
     lines += ['', f'Net pay: {inr(d["net"])}']
     return '\n'.join(lines)
 
