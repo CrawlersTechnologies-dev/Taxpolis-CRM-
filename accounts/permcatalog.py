@@ -118,7 +118,8 @@ CATALOG = [
     ]),
     ('Team chat', '', [('chat.groups', 'Create group chats', '', None, True)]),
     ('Sensitive data', '', [
-        ('data.ssn', 'See full SSN and bank details', '', None, True),
+        ('data.ssn', 'See full SSN and bank details', 'Reveals the full number on screen (with a reason, saved in the audit log). Without it the person sees only the last 4 digits, so they can still confirm details with the client.', None, True),
+        ('data.ssnEdit', 'Add or change SSN and bank details', 'Enter, replace or remove the SSN and bank account on a client. Separate from seeing them.', None, True),
         ('data.cdfxl', 'Download the tax notes sheet (Excel)', 'The Excel button on a client’s tax notes sheet. Anyone can still view the sheet on screen.', None, False),
     ]),
     ('Case hand-backs', 'Sending a file back to the previous team', [
@@ -165,6 +166,7 @@ def defaults(role):
     p['dl.create'] = p['dl.edit'] = p['dl.delete'] = False
     p['chat.groups'] = role in ('support', 'process', 'billing')
     p['data.ssn'] = role in (Role.OWNER, Role.PROCESS, Role.CPA)
+    p['data.ssnEdit'] = role in (Role.OWNER, Role.PROCESS, Role.CPA)
     p['lead.refAdd'] = role in (Role.CALLER, Role.BILLING, Role.SUPPORT)
     p['lead.altEdit'] = role == Role.CALLER
     p['data.cdfxl'] = role in (Role.PROCESS, Role.CPA)

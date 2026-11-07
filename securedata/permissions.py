@@ -11,6 +11,11 @@ def can_use_full_details(profile):
     return has(profile, 'data.ssn')
 
 
+def can_edit_details(profile):
+    """May enter, replace or remove SSN and bank details: the "Add or change" switch, separate from seeing them in full."""
+    return has(profile, 'data.ssnEdit')
+
+
 def lead_for(profile, lead_id):
     """The lead, if this person may see it directly or through one of their cases; else None."""
     lead = Lead.objects.filter(lead_id=lead_id.upper()).first()

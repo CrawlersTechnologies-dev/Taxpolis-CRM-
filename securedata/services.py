@@ -18,7 +18,7 @@ REVEALS_PER_HOUR = 30
 FIELDS = {'ssn': 'full SSN / ITIN', 'bank_routing': 'bank routing number', 'bank_account': 'bank account number'}
 
 
-def summary(lead, profile, can_full):
+def summary(lead, profile, can_full, can_change=None):
     """What a screen may show without decrypting anything: only last-4 digits."""
     d = ProtectedDetails.objects.filter(lead=lead).first()
     return {
@@ -28,7 +28,7 @@ def summary(lead, profile, can_full):
             'masked': mask_number(d.bank_last4) if d else '', 'routing_on_file': bool(d and d.bank_routing is not None),
         },
         'updated_at': d.updated_at if d else None,
-        'can_edit': can_full, 'can_reveal': can_full,
+        'can_edit': can_full if can_change is None else can_change, 'can_reveal': can_full,
         'cheque': cheque_summary(d, profile),
     }
 
@@ -84,9 +84,9 @@ def reveal(lead, field, by, request, reason):
     return format_ssn(value) if field == 'ssn' else value
 
 
-def require_full_access(profile, allowed):
+def require_full_access(profile, allowed, what='see more than the last 4 digits'):
     if not allowed:
-        raise PermissionDenied('Your role can see only the last 4 digits.')
+        raise PermissionDenied(f'Your role can’t {what}.')
 
 
 # ---- refund by paper cheque

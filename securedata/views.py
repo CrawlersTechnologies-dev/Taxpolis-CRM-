@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import services
-from .permissions import can_use_full_details, lead_for
+from .permissions import can_edit_details, can_use_full_details, lead_for
 
 
 class SaveSerializer(serializers.Serializer):
@@ -31,15 +31,15 @@ class ProtectedDetailsView(APIView):
 
     def get(self, request, lead_id):
         lead = get_lead(request, lead_id)
-        return Response(services.summary(lead, request.user, can_use_full_details(request.user)))
+        return Response(services.summary(lead, request.user, can_use_full_details(request.user), can_edit_details(request.user)))
 
     def put(self, request, lead_id):
         lead = get_lead(request, lead_id)
-        services.require_full_access(request.user, can_use_full_details(request.user))
+        services.require_full_access(request.user, can_edit_details(request.user), 'add or change SSN or bank details')
         s = SaveSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         services.save(lead, request.user, request, s.validated_data)
-        return Response(services.summary(lead, request.user, True))
+        return Response(services.summary(lead, request.user, can_use_full_details(request.user), True))
 
 
 class RevealView(APIView):
@@ -74,7 +74,7 @@ class ChequeView(APIView):
         if not was:
             for p in Profile.objects.filter(role__in=[Role.BILLING, Role.SUPPORT, Role.CPA], status=Profile.Status.ACTIVE):
                 Notification.objects.create(recipient=p, text=f'{lead.name} wants the refund by paper cheque', lead=lead)
-        return Response(services.summary(lead, request.user, can_use_full_details(request.user)))
+        return Response(services.summary(lead, request.user, can_use_full_details(request.user), can_edit_details(request.user)))
 
     def delete(self, request, lead_id):
         from cases.models import Case, CaseEvent
@@ -84,4 +84,4 @@ class ChequeView(APIView):
         case = Case.objects.filter(lead=lead).first()
         if case:
             CaseEvent.objects.create(case=case, kind='payment', by=request.user, at=timezone.now(), text='Refund switched back to direct deposit · bank details needed' if not services.has_refund_destination(getattr(lead, 'protected', None)) else 'Refund switched back to direct deposit')
-        return Response(services.summary(lead, request.user, can_use_full_details(request.user)))
+        return Response(services.summary(lead, request.user, can_use_full_details(request.user), can_edit_details(request.user)))
