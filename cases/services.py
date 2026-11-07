@@ -284,6 +284,25 @@ def claim_file_no(file_no):
 
 
 @transaction.atomic
+def correct_file_no(case, value):
+    """Fix a mistyped current file number. It must be new, valid and unused; it is also dropped from the old-numbers list if it was there."""
+    from .filetypes import OLD_NO_RE, old_list, set_old_nos
+    no = str(value or '').strip().upper()
+    if not OLD_NO_RE.match(no):
+        raise ValueError(f'"{no}" is not a valid file number (letters, digits, - and /, 3 to 24 characters).')
+    if no == case.file_no:
+        return no
+    if Case.objects.exclude(pk=case.pk).filter(file_no=no).exists():
+        raise ValueError(f'File number {no} is already used by another file.')
+    case.file_no = no
+    case.save(update_fields=['file_no'])
+    claim_file_no(no)
+    if no in old_list(case):
+        set_old_nos(case, [x for x in old_list(case) if x != no])
+    return no
+
+
+@transaction.atomic
 def approve_case(case, cpa: Profile, by: Profile, file_no: str = None):
     """Process team approves all documents and forwards to CPA for quoting."""
     if case.docs.filter(status=DocStatus.REJECTED).exists():

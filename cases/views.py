@@ -1,5 +1,6 @@
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status as http
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
@@ -12,8 +13,8 @@ from audit import core as audit
 from leads.models import Lead
 
 from . import filetypes, services
-from .models import Case, CaseStatus, DocField
-from .permissions import can_act_on_case, can_edit_file_info, visible_cases_queryset
+from .models import Case, CaseEvent, CaseStatus, DocField
+from .permissions import can_act_on_case, can_edit_file_info, can_fix_file_numbers, visible_cases_queryset
 from .serializers import CaseDetailSerializer
 
 
@@ -251,23 +252,32 @@ class CaseQuoteView(APIView):
 
 class CaseFileInfoView(APIView):
     """File type and old file numbers of one case. GET gives the choices, the file history and the possible earlier files
-    (returning client); POST changes them (Owner, Process, or the CPA on the file)."""
+    (returning client); POST changes them (Owner, Process, or the CPA on the file). A mistyped current file number is corrected with `file_no`."""
 
     def get(self, request, case_id):
         case = get_case(request, case_id)
         can = can_edit_file_info(request.user, case)
+        can_numbers = can_fix_file_numbers(request.user, case)
         return Response({
-            'can_edit': can, 'types': filetypes.all_types(), 'file_types': case.file_types, 'old_file_nos': filetypes.old_list(case),
-            'history': filetypes.history(case),
+            'can_edit': can, 'can_edit_numbers': can_numbers, 'types': filetypes.all_types(), 'file_types': case.file_types, 'old_file_nos': filetypes.old_list(case),
+            'history': filetypes.history(case), 'file_no': case.file_no, 'tax_year': case.tax_year,
+            'previous': filetypes.previous_file(case),
             'possible': filetypes.matches(case) if can else [],
         })
 
     def post(self, request, case_id):
         case = get_case(request, case_id)
-        if not can_edit_file_info(request.user, case):
-            raise PermissionDenied('Only the Owner, Process or the CPA on this file can change the file type or old file numbers.')
         data = request.data
+        numbers = 'file_no' in data or 'old_files' in data
+        if not (can_fix_file_numbers if numbers and 'file_types' not in data else can_edit_file_info)(request.user, case):
+            raise PermissionDenied('Only the Owner, Process or the CPA on this file can change the file type or file numbers.')
         try:
+            if 'file_no' in data:
+                old_no = case.file_no
+                new_no = services.correct_file_no(case, data['file_no'])
+                if new_no != old_no:
+                    CaseEvent.objects.create(case=case, kind='edit', text=f'File number corrected from {old_no or "none"} to {new_no} by {request.user.full_name}', by=request.user, at=timezone.now())
+                    audit.record(request, 'case.file_no', f'Corrected the file number: {old_no or "none"} to {new_no}', case.case_id)
             if 'file_types' in data:
                 case.file_types = filetypes.clean_types(data['file_types'], request.user)
                 case.save(update_fields=['file_types'])

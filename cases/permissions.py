@@ -32,6 +32,11 @@ def can_edit_file_info(profile, case: Case):
     return profile.role == Role.CPA and profile.id in (case.review_cpa_id, case.exec_cpa_id)
 
 
+def can_fix_file_numbers(profile, case: Case):
+    """Correct the current file number or edit the old ones. Same people as above, and the Owner even after the file is closed."""
+    return profile.role == Role.OWNER or can_edit_file_info(profile, case)
+
+
 def can_act_on_case(profile, case: Case):
     """Can this profile take an action at the current stage of this case?"""
     if profile.role == Role.OWNER:

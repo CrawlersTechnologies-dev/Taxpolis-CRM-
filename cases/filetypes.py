@@ -163,6 +163,12 @@ def history(case):
     return sorted(items, key=lambda i: -(i['year'] or 0))
 
 
+def previous_file(case):
+    """The client's file from the year before (the newest earlier-year file linked to this one), or None."""
+    earlier = [h for h in history(case) if not h['current'] and h['year'] and h['year'] < case.tax_year]
+    return earlier[0] if earlier else None
+
+
 def search_q(q, can_see_full):
     """Extra case-search conditions: an old file number, or an old-sheet file found by number, name, email or phone
     that belongs to a case (linked by number, or the same client)."""
