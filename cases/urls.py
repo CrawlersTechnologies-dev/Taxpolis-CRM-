@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import docfields, firms, views
+from . import docfields, firms, ownertools, views
 
 urlpatterns = [
     path('admin/doc-fields', docfields.FieldsView.as_view(), name='admin-doc-fields'),
@@ -9,6 +9,7 @@ urlpatterns = [
     path('admin/cpa-firms', firms.FirmsView.as_view(), name='admin-cpa-firms'),
     path('admin/cpa-firms/<int:pk>', firms.FirmView.as_view(), name='admin-cpa-firm'),
     path('admin/cpa-firms/<int:pk>/default', firms.DefaultFirmView.as_view(), name='admin-cpa-firm-default'),
+    path('admin/cases/<str:case_id>/override', ownertools.CaseOverrideView.as_view(), name='case-override'),
     path('cases', views.CaseListView.as_view(), name='cases-list'),
     path('cases/meta', views.CaseMetaView.as_view(), name='cases-meta'),
     path('cases/from-lead/<str:lead_id>', views.CaseFromLeadView.as_view(), name='cases-from-lead'),

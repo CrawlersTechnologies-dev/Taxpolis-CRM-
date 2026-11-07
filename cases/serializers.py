@@ -218,8 +218,8 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         if not self._sees('cur'):
             return {'id': inv.number, 'sharedAt': to_ms(inv.shared_at), 'discount': None, 'reminders': inv.reminders, 'channel': inv.channel,
                     'payments': [{'amt': None, 'method': p.method, 't': to_ms(p.at)} for p in inv.payments.all()]}
-        return {'id': inv.number, 'sharedAt': to_ms(inv.shared_at), 'discount': float(inv.discount), 'reminders': inv.reminders,
-                'channel': inv.channel, 'payments': [{'amt': float(p.amount), 'method': p.method, 't': to_ms(p.at)} for p in inv.payments.all()]}
+        return {'id': inv.number, 'fee': float(inv.fee), 'sharedAt': to_ms(inv.shared_at), 'discount': float(inv.discount), 'reminders': inv.reminders,
+                'channel': inv.channel, 'payments': [{'id': p.pk, 'card': bool(p.external_id), 'amt': float(p.amount), 'method': p.method, 't': to_ms(p.at)} for p in inv.payments.all()]}
 
     def get_esign(self, obj):
         sig = getattr(obj, 'signature', None)  # the esign app's request, if the CPA has sent one
