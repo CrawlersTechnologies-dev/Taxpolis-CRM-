@@ -82,6 +82,7 @@ def build(now):
 
 class SigninListView(APIView):
     def get(self, request):
+        from . import loginalerts
         require(request.user)
         now = timezone.now()
         rows = build(now)
@@ -97,6 +98,7 @@ class SigninListView(APIView):
             'kpis': {'week': sum(1 for r in rows if r['ok'] and r['at'] >= week), 'failed': sum(1 for r in rows if not r['ok']),
                      'to_review': sum(1 for r in rows if tests['sus'](r)), 'people': len({r['email'] for r in rows if r['ok']})},
             'filter': f,
+            'alerts': loginalerts.recent(),
         })
 
 

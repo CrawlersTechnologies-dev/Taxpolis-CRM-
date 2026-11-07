@@ -33,7 +33,7 @@ TEAMS = {
     ]),
     'admin': ('Admin', 'gear', [
         'users', 'roles', 'doclinks', 'docfields', 'leadids', 'cpafirms', 'sheetimp',
-        'qlinks', 'farchive', 'cpamove', 'pcontrol', 'phvis', 'refrules', 'reflds', 'visibility', 'signups',
+        'qlinks', 'farchive', 'cpamove', 'pcontrol', 'phvis', 'refrules', 'reflds', 'visibility', 'signups', 'loginalerts',
     ]),
     'owner': ('Owner', 'chart', ['owner', 'daily', 'scorecards', 'teamrep', 'health', 'cact']),
     'portal': ('Client portal', 'user', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs']),
@@ -114,6 +114,7 @@ SCREENS = {
     'cpamove': ('admin', 'Reassign CPA files', 'Reassign CPA files', 'Move open files from one CPA to another, e.g. when someone is on leave or leaves the firm. Every move is logged on the file.'),
     'pcontrol': ('admin', 'Client portal', 'Client portal', 'Choose what clients see on their dashboard, which pages are in their sidebar, and post banner notices.'),
     'phvis': ('admin', 'Mobile numbers', 'Mobile numbers', 'Choose which teams see clients’ full mobile numbers on cases, lists and the dialer. Hidden numbers can still be called from the CRM.'),
+    'loginalerts': ('admin', 'Login alerts', 'Login alerts', 'Get told when a team member signs in from somewhere unusual, or for every sign-in. Choose what counts as suspicious and who gets the message.'),
     'signups': ('admin', 'New sign-ups', 'New sign-ups', 'Every client who created their own portal account: what they agreed to, who referred them, and who is working them. Assign them to agents.'),
     'visibility': ('admin', 'Who sees what', 'Who sees what', 'Choose which teams see clients’ fees, closed cases and the IRS status, and which can update it. Hidden items are not sent to the person’s browser at all.'),
     'reflds': ('admin', 'Referral leads', 'Referral leads', 'Friends that clients referred by phone, WhatsApp or email, added by Agents, Billing and Support. Assign them to agents now, or download the list.'),

@@ -35,4 +35,7 @@ def log_event(request, kind, email='', profile=None, detail=''):
         else:
             who = profile.full_name if profile else event.email
             audit.record(request, action, text, event.email if profile else '', result, user=profile, label=who)
+    if kind == AuthEvent.Kind.SIGNED_IN or kind in (AuthEvent.Kind.GOOGLE_REJECTED, AuthEvent.Kind.OTP_WRONG, AuthEvent.Kind.OTP_EXPIRED, AuthEvent.Kind.OTP_LOCKED, AuthEvent.Kind.TOTP_WRONG, AuthEvent.Kind.TOTP_LOCKED):
+        from compliance import loginalerts  # alerts must never get in the way of signing in
+        loginalerts.check(event)
     return event

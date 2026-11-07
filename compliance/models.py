@@ -94,3 +94,39 @@ class SigninReview(models.Model):
     result = models.CharField(max_length=40)
     by = models.ForeignKey(Profile, null=True, on_delete=models.SET_NULL, related_name='+')
     at = models.DateTimeField(default=timezone.now)
+
+
+class LoginAlertSettings(models.Model):
+    """Who is told about suspicious sign-ins, and what counts as suspicious (the row with id 1)."""
+
+    on = models.BooleanField(default=True)
+    mode = models.CharField(max_length=4, default='sus')  # sus = suspicious only, all = every sign-in
+    rules = models.JSONField(default=dict)  # rule key -> on/off; a missing key is on
+    fail_n = models.PositiveSmallIntegerField(default=3)
+    recipients = models.JSONField(default=list)  # [{id, name, email, phone, on}]
+    updated_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    @classmethod
+    def get(cls):
+        row, made = cls.objects.get_or_create(pk=1)
+        if made:
+            row.rules = {k: True for k in ('fail', 'ip', 'device', 'conc', 'odd')}
+            row.save(update_fields=['rules'])
+        return row
+
+
+class LoginAlert(models.Model):
+    """One alert that was sent (or a test), kept as a log."""
+
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+    event = models.ForeignKey('signin.AuthEvent', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    person = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    email = models.EmailField(blank=True)
+    kind = models.CharField(max_length=5)  # sus, info or test
+    flags = models.JSONField(default=list)
+    body = models.TextField()
+    to = models.JSONField(default=list)
+    status = models.CharField(max_length=120)
+
+    class Meta:
+        ordering = ['-at', '-id']
