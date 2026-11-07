@@ -19,6 +19,7 @@ urlpatterns = [
     path('leads/<str:lead_id>', views.LeadDetailView.as_view(), name='lead'),
     path('leads/<str:lead_id>/alt-contact', views.LeadAltContactView.as_view(), name='lead-alt-contact'),
     path('leads/<str:lead_id>/status', views.LeadStatusView.as_view(), name='lead-status'),
+    path('leads/<str:lead_id>/notes', views.LeadNotesView.as_view(), name='lead-notes'),
     path('leads/<str:lead_id>/remarks', views.LeadRemarkView.as_view(), name='lead-remarks'),
     path('leads/<str:lead_id>/notify', views.LeadNotifyView.as_view(), name='lead-notify'),
     path('leads/<str:lead_id>/second-agent', views.LeadSecondAgentView.as_view(), name='lead-second-agent'),

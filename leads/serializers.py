@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 from django.utils import timezone
@@ -6,7 +7,7 @@ from rest_framework import serializers
 from accounts.models import Profile, Role
 
 from .models import Lead, LeadEvent, LeadSource, Status
-from .permissions import ROW_ACTIONS, actions_for
+from .permissions import ROW_ACTIONS, actions_for, can_see_source
 
 # Statuses a person can pick. "Client" is set when a case starts (Phase D).
 SETTABLE_STATUSES = [s for s in Status if s != Status.CLIENT]
@@ -26,12 +27,13 @@ class LeadListSerializer(serializers.ModelSerializer):
     phone = serializers.SerializerMethodField()
     owner = serializers.SerializerMethodField()
     source = serializers.SerializerMethodField()
+    remarks = serializers.SerializerMethodField()
     untouched = serializers.SerializerMethodField()
     can = serializers.SerializerMethodField()
 
     class Meta:
         model = Lead
-        fields = ['lead_id', 'name', 'visa', 'state', 'phone', 'status', 'status_label', 'owner', 'source',
+        fields = ['lead_id', 'name', 'visa', 'state', 'phone', 'status', 'status_label', 'owner', 'source', 'remarks',
                   'created_at', 'last_touch_at', 'untouched', 'can']
 
     def get_can(self, lead):
@@ -45,7 +47,11 @@ class LeadListSerializer(serializers.ModelSerializer):
         return person(lead.owner)
 
     def get_source(self, lead):
-        return {'prefix': lead.source.prefix, 'name': lead.source.name}
+        return {'prefix': lead.source.prefix, 'name': lead.source.name} if can_see_source(self.context['request'].user) else None
+
+    def get_remarks(self, lead):
+        text = getattr(lead, 'latest_remark', None) or lead.notes
+        return (text or '')[:160]
 
     def get_untouched(self, lead):
         # The prototype's red "untouched 24h" tag: assigned, still New, no activity for a day.
@@ -73,10 +79,12 @@ class LeadDetailSerializer(LeadListSerializer):
     mine = serializers.SerializerMethodField()
     case = serializers.SerializerMethodField()
     alt_phone = serializers.SerializerMethodField()
+    previous_agents = serializers.SerializerMethodField()
+    prev_year = serializers.SerializerMethodField()
 
     class Meta(LeadListSerializer.Meta):
         fields = LeadListSerializer.Meta.fields + [
-            'email', 'alt_phone', 'alt_email', 'notes', 'callback_at', 'consent_call', 'consent_whatsapp', 'consent_sms',
+            'previous_agents', 'prev_year', 'email', 'alt_phone', 'alt_email', 'notes', 'callback_at', 'consent_call', 'consent_whatsapp', 'consent_sms',
             'created_by', 'second_agent', 'events', 'mine', 'case',
         ]
 
@@ -91,6 +99,22 @@ class LeadDetailSerializer(LeadListSerializer):
         docs = list(case.docs.values_list('status', flat=True))
         return {'id': case.case_id, 'status': case.status, 'collecting': case.status in ('link_shared', 'resubmission'),
                 'docs_total': len(docs), 'docs_uploaded': sum(1 for s in docs if s != 'missing')}
+
+    def get_previous_agents(self, lead):
+        """Agents who had this lead before the current one, oldest first (from the assignment history)."""
+        names = []
+        for e in lead.events.all():
+            if e.kind == 'assigned':
+                m = re.search(r'\(was (.+)\)$', e.text)
+                if m and m.group(1) not in names and (not lead.owner or m.group(1) != lead.owner.full_name):
+                    names.append(m.group(1))
+        return names
+
+    def get_prev_year(self, lead):
+        from cases.filetypes import previous_year
+        from cases.models import current_tax_year
+        case = getattr(lead, 'case', None)
+        return previous_year(lead, case.tax_year if case else current_tax_year())
 
     def get_created_by(self, lead):
         return person(lead.created_by)

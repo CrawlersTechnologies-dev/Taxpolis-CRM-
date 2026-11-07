@@ -2,7 +2,7 @@ import math
 import re
 from datetime import timedelta
 
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -19,8 +19,8 @@ from . import contacts, importer, referred, services
 from messaging.bulk import can_message_all as message_all
 from accounts import phones
 
-from .models import US_STATES, Lead, LeadSource, Status, Visa
-from .permissions import access_text, actions_for, can, scope, visible_leads
+from .models import US_STATES, Lead, LeadEvent, LeadSource, Status, Visa
+from .permissions import access_text, actions_for, can, can_see_source, scope, visible_leads
 from .serializers import (
     SETTABLE_STATUSES, AssignSerializer, LeadDetailSerializer, LeadEditSerializer, LeadIdSerializer,
     LeadListSerializer, LeadWriteSerializer, SecondAgentSerializer, StatusSerializer, TextSerializer, person,
@@ -58,7 +58,8 @@ class LeadListView(APIView):
     def get(self, request):
         require(request.user, 'view')
         p = request.query_params
-        base = visible_leads(request.user, Lead.objects.select_related('owner', 'source'))
+        latest = LeadEvent.objects.filter(lead=OuterRef('pk'), kind='remark').order_by('-at').values('text')[:1]
+        base = visible_leads(request.user, Lead.objects.select_related('owner', 'source').annotate(latest_remark=Subquery(latest)))
 
         q = p.get('q', '').strip()
         tokens = [t for t in re.split(r'[\s,;]+', q.lower()) if t]
@@ -79,7 +80,7 @@ class LeadListView(APIView):
             base = base.filter(owner__isnull=True)
         elif p.get('agent', '').isdigit():
             base = base.filter(owner_id=int(p['agent']))
-        if p.get('source'):
+        if p.get('source') and can_see_source(request.user):
             base = base.filter(source__prefix=p['source'])
         if p.get('visa'):
             base = base.filter(visa=p['visa'])
@@ -204,6 +205,23 @@ class LeadStatusView(APIView):
         services.set_status(lead, request.user, s.validated_data['status'], s.validated_data.get('callback_at'),
                             s.validated_data.get('note', ''))
         audit.record(request, 'lead.status', 'Changed lead status', f"{about(lead)} → {s.validated_data['status']}")
+        return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
+
+
+class LeadNotesView(APIView):
+    """The lead's Remarks text (what the agent knows about the client): anyone who may add remarks may edit it."""
+
+    def post(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        require(request.user, 'remark', lead)
+        text = str(request.data.get('notes', '')).strip()
+        if len(text) > 2000:
+            raise ValidationError('Remarks can be up to 2,000 characters.')
+        lead.notes = text
+        lead.last_touch_at = timezone.now()
+        lead.save(update_fields=['notes', 'last_touch_at'])
+        LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.EDITED, by=request.user, text='Remarks updated')
+        audit.record(request, 'lead.notes', 'Updated the lead remarks', about(lead))
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
 
 
@@ -347,7 +365,7 @@ class LeadMetaView(APIView):
             'settable_statuses': [{'key': s.value, 'label': s.label} for s in SETTABLE_STATUSES],
             'visas': [v.value for v in Visa],
             'states': US_STATES,
-            'sources': [{'prefix': s.prefix, 'name': s.name} for s in LeadSource.objects.all()],
+            'sources': [{'prefix': s.prefix, 'name': s.name} for s in LeadSource.objects.all()] if can_see_source(request.user) else [],
             'agents': [person(a) for a in services.agents()] if show_agents else [],
             'scope': scope(request.user),
             'can': actions_for(request.user),

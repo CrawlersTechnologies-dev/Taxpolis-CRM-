@@ -144,3 +144,8 @@ def access_text(profile):
     if 'assign' in actions:
         parts.append('add and assign leads')
     return f'You can {_join(parts)}. Your Admin sets these permissions.' if parts else ''
+
+
+def can_see_source(profile):
+    """Where a lead came from matters to the people who add and assign leads. Everyone else sees Remarks instead."""
+    return profile.role == Role.OWNER or can(profile, 'add') or can(profile, 'assign')

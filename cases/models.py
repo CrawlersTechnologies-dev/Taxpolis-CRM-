@@ -5,6 +5,11 @@ from django.utils import timezone
 from accounts.models import Profile
 
 
+def current_tax_year():
+    """The return being filed now covers last year (2026 -> 2025), and rolls over on 1 January by itself."""
+    return timezone.localdate().year - 1
+
+
 class FileTypeOption(models.Model):
     """A file type someone added (for example Schedule F or Form 5472), offered to everyone from then on."""
 
@@ -84,7 +89,7 @@ class Case(models.Model):
     case_id = models.CharField(max_length=20, unique=True)
     file_no = models.CharField(max_length=30, unique=True, null=True, blank=True)
     lead = models.OneToOneField('leads.Lead', on_delete=models.PROTECT, related_name='case')
-    tax_year = models.PositiveSmallIntegerField(default=2025)
+    tax_year = models.PositiveSmallIntegerField(default=current_tax_year)  # the return being filed now covers last year
     status = models.CharField(max_length=30, choices=CaseStatus.choices, default=CaseStatus.LINK_SHARED, db_index=True)
     status_since = models.DateTimeField(default=timezone.now, db_index=True)
     return_type = models.CharField(max_length=100, default='Federal + State')

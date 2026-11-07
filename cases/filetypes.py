@@ -83,6 +83,28 @@ def _why(lead, email, phone, name):
     return ''
 
 
+def previous_year(lead, tax_year):
+    """The newest earlier-year file of the same client, with the agent who handled it: {year, agent, fileNo} or None."""
+    cond = Q(lead__name__iexact=lead.name)
+    for e in (lead.email_key, lead.alt_email_key):
+        if e:
+            cond |= Q(lead__email_key=e) | Q(lead__alt_email_key=e)
+    for key in (lead.phone_key, lead.alt_phone_key):
+        if len(key) == 10:
+            cond |= Q(lead__phone_key=key) | Q(lead__alt_phone_key=key)
+    older = (Case.objects.filter(cond, tax_year__lt=tax_year).exclude(lead_id=lead.pk).select_related('agent').order_by('-tax_year').first())
+    if older:
+        return {'year': older.tax_year, 'agent': older.agent.full_name if older.agent else '', 'fileNo': older.file_no or older.case_id}
+    pc = Q(name__iexact=lead.name)
+    for e in (lead.email_key, lead.alt_email_key):
+        if e:
+            pc |= Q(email__iexact=e)
+    past = PastFile.objects.filter(pc, year__lt=tax_year).order_by('-year').first()
+    if past:
+        return {'year': past.year, 'agent': past.agent_name, 'fileNo': past.file_no}
+    return None
+
+
 def matches(case):
     """Earlier files that look like this client: closed files of earlier years and files from the old sheet.
     Files already linked are left out. Newest year first."""

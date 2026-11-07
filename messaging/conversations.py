@@ -63,7 +63,8 @@ def variables_for(profile, lead):
     try:
         year = lead.case.tax_year
     except Exception:
-        year = 2025
+        from cases.models import current_tax_year
+        year = current_tax_year()
     return {
         'first_name': (lead.name.split() or [''])[0], 'full_name': lead.name, 'agent_name': lead.owner.full_name if lead.owner else '',
         'sender_name': profile.full_name, 'tax_year': str(year), 'company': 'Taxpolis',
