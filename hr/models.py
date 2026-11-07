@@ -65,10 +65,25 @@ class Attendance(models.Model):
     break_started = models.DateTimeField(null=True, blank=True)
     auto_closed = models.BooleanField(default=False)  # they forgot to clock out and the system closed the day
     note = models.CharField(max_length=300, blank=True)  # why they clocked out early
+    last_active = models.DateTimeField(null=True, blank=True)  # the last time the browser said they were working
 
     class Meta:
         ordering = ['-date']
         constraints = [models.UniqueConstraint(fields=['profile', 'date'], name='one_attendance_per_day')]
+
+
+class AttendanceRules(models.Model):
+    """Rules for idle time and automatic clock-in and clock-out (the row with id 1). 0 minutes means that rule is off."""
+
+    idle_break = models.PositiveIntegerField(default=10)  # idle this long: an automatic break starts
+    idle_out = models.PositiveIntegerField(default=60)    # idle this long: clocked out
+    auto_in = models.BooleanField(default=False)          # clock in when they sign in
+    auto_out = models.BooleanField(default=False)         # clock out when they sign out
+    updated_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    @classmethod
+    def get(cls):
+        return cls.objects.get_or_create(pk=1)[0]
 
 
 LEAVE_QUOTA = {'Casual': 12, 'Sick': 8, 'Earned': 15}  # days per calendar year

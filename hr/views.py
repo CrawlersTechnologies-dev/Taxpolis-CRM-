@@ -198,6 +198,8 @@ class LiveBoardView(APIView):
     def get(self, request):
         require_manager(request.user)
         now = timezone.now()
+        from . import attrules
+        attrules.sweep_all(now)
         rows = []
         for e in Employee.objects.select_related('profile'):
             status, row = calc.live_status(e, now)
@@ -229,6 +231,8 @@ def recent_days(e, now):
 
 
 def my_state(e, now):
+    from . import attrules
+    attrules.sweep_user(e.profile, now)
     status, row = calc.live_status(e, now)
     month = calc.current_month(now)
     rows = calc.month_rows(e.profile, month)
@@ -242,7 +246,8 @@ def my_state(e, now):
         'late_minutes': row.late_minutes if row else 0, 'recent': recent_days(e, now),
         'month': month, 'days': [{'date': r.date, 'late': r.late_minutes > 0, 'worked': calc.worked_minutes(r, now)} for r in rows],
         'break': {k: b[k] for k in ('used', 'over', 'allow', 'left', 'beyond', 'lop')},
-        'policy': policy_json(p), 'today': calc.ist(now).date(),
+        'policy': policy_json(p), 'today': calc.ist(now).date(), 'rules': attrules.rules_json(),
+        'auto_break': bool(row and row.break_started and row.break_kind == attrules.IDLE_KIND),
     }
 
 
@@ -267,7 +272,7 @@ class ClockInView(APIView):
         day, late = calc.shift_day_and_late(e, now)
         if Attendance.objects.filter(profile=request.user, date=day).exists():
             raise ValidationError('You have already worked today’s shift.')
-        Attendance.objects.create(profile=request.user, date=day, clock_in=now, late_minutes=late)
+        Attendance.objects.create(profile=request.user, date=day, clock_in=now, late_minutes=late, last_active=now)
         return Response(my_state(e, now), status=http.HTTP_201_CREATED)
 
 
@@ -328,5 +333,6 @@ class BreakEndView(APIView):
             raise ValidationError('You are not on a break.')
         now = timezone.now()
         end_break(row, now)
-        row.save(update_fields=['break_minutes', 'break_started', 'break_kind'])
+        row.last_active = now
+        row.save(update_fields=['break_minutes', 'break_started', 'break_kind', 'last_active'])
         return Response(my_state(e, now))

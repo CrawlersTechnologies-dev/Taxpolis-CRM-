@@ -1,0 +1,93 @@
+from datetime import date, timedelta
+
+from django.utils import timezone
+
+from audit.models import AuditEntry
+
+from .models import Attendance, AttendanceRules
+from .tests import HrTestCase
+
+
+class AttendanceRulesTests(HrTestCase):
+    def me(self, method, path, data=None, who=None):
+        return getattr(self.as_(who or self.anita), method)('/api/hr/' + path, data or {}, format='json')
+
+    def clock_in(self, minutes_ago=0):
+        row = Attendance.objects.create(profile=self.anita, date=timezone.localdate(), clock_in=timezone.now() - timedelta(minutes=minutes_ago),
+                                        last_active=timezone.now() - timedelta(minutes=minutes_ago))
+        return row
+
+    def test_defaults_and_hr_changes_them_with_checks(self):
+        self.assertEqual(self.me('get', 'attendance-rules').json(), {'idle_break': 10, 'idle_out': 60, 'auto_in': False, 'auto_out': False})
+        body = {'idle_break': 15, 'idle_out': 90, 'auto_in': True, 'auto_out': True}
+        self.assertEqual(self.me('put', 'attendance-rules', body).status_code, 403)  # an agent cannot
+        self.assertEqual(self.mgr('put', 'attendance-rules', body).status_code, 200)
+        self.assertTrue(AuditEntry.objects.filter(action='hr.attendance_rules').exists())
+        for bad in ({'idle_break': 2}, {'idle_break': 'x'}, {'idle_out': 10}, {'idle_break': 30, 'idle_out': 20}, {'auto_in': 'yes'}):
+            r = self.mgr('put', 'attendance-rules', {**body, **bad})
+            self.assertEqual(r.status_code, 400, bad)
+        self.assertEqual(AttendanceRules.get().idle_break, 15)
+
+    def test_idle_ten_minutes_starts_an_automatic_break_and_returning_ends_it(self):
+        row = self.clock_in(minutes_ago=25)
+        s = self.me('get', 'me/attendance').json()
+        self.assertEqual((s['status'], s['auto_break']), ('break', True))
+        self.assertEqual(self.mgr('get', 'live').json()['counts']['break'], 1)
+        s = self.me('post', 'me/activity').json()
+        self.assertEqual((s['status'], s['auto_break']), ('online', False))
+        row.refresh_from_db()
+        self.assertTrue(24 <= row.break_minutes <= 26, row.break_minutes)  # the idle time counted as break
+
+    def test_idle_an_hour_clocks_out_at_the_last_activity(self):
+        row = self.clock_in(minutes_ago=90)
+        s = self.me('post', 'me/activity').json()
+        self.assertEqual(s['status'], 'off')
+        row.refresh_from_db()
+        self.assertTrue(row.auto_closed and row.clock_out and row.break_minutes == 0)
+        self.assertLess(abs((row.clock_out - row.clock_in).total_seconds()), 5)  # last active was at clock-in
+        self.assertIn('automatically', row.note)
+
+    def test_a_break_they_started_is_never_touched_by_the_idle_rules(self):
+        row = self.clock_in(minutes_ago=120)
+        Attendance.objects.filter(pk=row.pk).update(break_started=timezone.now() - timedelta(minutes=100), break_kind='Lunch')
+        self.me('get', 'me/attendance')
+        row.refresh_from_db()
+        self.assertIsNone(row.clock_out)
+        self.assertEqual(row.break_kind, 'Lunch')
+
+    def test_rules_set_to_zero_are_off(self):
+        self.mgr('put', 'attendance-rules', {'idle_break': 0, 'idle_out': 0, 'auto_in': False, 'auto_out': False})
+        row = self.clock_in(minutes_ago=300)
+        self.assertEqual(self.me('post', 'me/activity').json()['status'], 'online')
+        row.refresh_from_db()
+        self.assertIsNone(row.clock_out)
+
+    def test_sign_in_asks_or_clocks_in_by_the_rule(self):
+        s = self.me('post', 'me/session-start').json()
+        self.assertEqual((s['ask_clock_in'], s['auto_in_done'], s['status']), (True, False, 'off'))
+        self.mgr('put', 'attendance-rules', {'idle_break': 10, 'idle_out': 60, 'auto_in': True, 'auto_out': False})
+        s = self.me('post', 'me/session-start').json()
+        self.assertEqual((s['ask_clock_in'], s['auto_in_done'], s['status']), (False, True, 'online'))
+        self.assertTrue(AuditEntry.objects.filter(action='hr.clock.auto_in').exists())
+        s = self.me('post', 'me/session-start').json()  # signing in again while clocked in does nothing
+        self.assertEqual((s['ask_clock_in'], s['auto_in_done']), (False, False))
+        self.assertEqual(Attendance.objects.filter(profile=self.anita).count(), 1)
+
+    def test_no_prompt_when_the_shift_was_already_worked(self):
+        Attendance.objects.create(profile=self.anita, date=timezone.localdate(), clock_in=timezone.now() - timedelta(hours=9), clock_out=timezone.now() - timedelta(hours=1))
+        s = self.me('post', 'me/session-start').json()
+        self.assertFalse(s['ask_clock_in'])
+
+    def test_sign_out_clocks_out_or_reports_still_clocked_in(self):
+        self.assertEqual(self.me('post', 'me/sign-out-check').json()['open'], False)
+        row = self.clock_in()
+        r = self.me('post', 'me/sign-out-check').json()
+        self.assertEqual((r['open'], r['auto_out_done']), (True, False))
+        row.refresh_from_db()
+        self.assertIsNone(row.clock_out)
+        self.mgr('put', 'attendance-rules', {'idle_break': 10, 'idle_out': 60, 'auto_in': False, 'auto_out': True})
+        r = self.me('post', 'me/sign-out-check').json()
+        self.assertEqual((r['open'], r['auto_out_done']), (False, True))
+        row.refresh_from_db()
+        self.assertIsNotNone(row.clock_out)
+        self.assertTrue(AuditEntry.objects.filter(action='hr.clock.auto_out').exists())
