@@ -1,11 +1,14 @@
 from django.urls import path
 
-from . import referred, sources, views
+from . import dialer, referred, sources, views
 
 urlpatterns = [
     path('admin/lead-sources', sources.LeadSourcesView.as_view(), name='lead-sources'),
     path('admin/lead-sources/<int:pk>', sources.LeadSourceView.as_view(), name='lead-source'),
     path('leads', views.LeadListView.as_view(), name='leads'),
+    path('leads/dialer', dialer.DialerView.as_view(), name='leads-dialer'),
+    path('leads/analytics', dialer.AnalyticsView.as_view(), name='leads-analytics'),
+    path('leads/agent-referrals', dialer.AgentReferralsView.as_view(), name='leads-agent-referrals'),
     path('leads/meta', views.LeadMetaView.as_view(), name='leads-meta'),
     path('leads/assign', views.LeadAssignView.as_view(), name='leads-assign'),
     path('leads/import', views.LeadImportView.as_view(), name='leads-import'),

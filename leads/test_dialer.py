@@ -1,0 +1,80 @@
+from datetime import timedelta
+
+from django.utils import timezone
+
+from audit.models import AuditEntry
+
+from .models import Lead, LeadCall
+from .test_api import LeadApiTestCase
+
+
+class DialerTests(LeadApiTestCase):
+    def get(self, path, who=None):
+        return self.as_(who or self.anita).get('/api/leads/' + path)
+
+    def log(self, lead, outcome, who=None, **extra):
+        return self.as_(who or self.anita).post('/api/leads/dialer', {'lead': lead.lead_id, 'outcome': outcome, **extra}, format='json')
+
+    def test_queue_shows_only_my_callable_leads_new_first(self):
+        Lead.objects.filter(pk=self.lead_a.pk).update(status='new')
+        Lead.objects.create(name='No Consent', phone='3105550101', source=self.mt, owner=self.anita, consent_call=False)
+        Lead.objects.create(name='Stop', phone='3105550102', source=self.mt, owner=self.anita, status='dnc')
+        Lead.objects.create(name='Done', phone='3105550103', source=self.mt, owner=self.anita, status='not_interested')
+        d = self.get('dialer').json()
+        self.assertEqual([r['name'] for r in d['queue']], ['Imran Das'])
+        self.assertEqual(d['counts']['all'], 1)
+
+    def test_a_due_callback_comes_first(self):
+        a = Lead.objects.create(name='Later', phone='3105550104', source=self.mt, owner=self.anita, status='callback', callback_at=timezone.now() + timedelta(days=1))
+        b = Lead.objects.create(name='Due', phone='3105550105', source=self.mt, owner=self.anita, status='callback', callback_at=timezone.now() - timedelta(hours=1))
+        names = [r['name'] for r in self.get('dialer').json()['queue']]
+        self.assertEqual(names[0], 'Due')
+        self.assertTrue(self.get('dialer').json()['queue'][0]['due'])
+
+    def test_logging_a_call_saves_it_and_moves_the_lead(self):
+        r = self.log(self.lead_a, 'interested', minutes=4, notes='Wants a quote')
+        self.assertEqual(r.status_code, 201)
+        self.lead_a.refresh_from_db()
+        self.assertEqual(self.lead_a.status, 'interested')
+        c = LeadCall.objects.get()
+        self.assertEqual((c.minutes, c.by), (4, self.anita))
+        self.assertTrue(AuditEntry.objects.filter(action='lead.call').exists())
+        self.assertEqual(self.get('dialer').json()['today'], 1)
+
+    def test_callback_needs_a_future_time(self):
+        self.assertEqual(self.log(self.lead_a, 'callback').status_code, 400)
+        self.assertEqual(self.log(self.lead_a, 'callback', callback_at='2020-01-01T10:00:00Z').status_code, 400)
+        when = (timezone.now() + timedelta(days=1)).isoformat()
+        self.assertEqual(self.log(self.lead_a, 'callback', callback_at=when).status_code, 201)
+        self.lead_a.refresh_from_db()
+        self.assertIsNotNone(self.lead_a.callback_at)
+
+    def test_do_not_call_outcome_takes_it_off_the_queue(self):
+        self.log(self.lead_a, 'dnc')
+        self.assertEqual(self.get('dialer').json()['queue'], [])
+
+    def test_cannot_call_someone_elses_lead_or_use_a_bad_outcome(self):
+        self.assertEqual(self.log(self.lead_d, 'interested').status_code, 400)  # Dev's lead
+        self.assertEqual(self.log(self.lead_a, 'hacked').status_code, 400)
+        self.assertEqual(LeadCall.objects.count(), 0)
+        for who in (self.process, self.cpa, self.compliance):
+            self.assertEqual(self.get('dialer', who).status_code, 403, who.role)
+
+    def test_analytics_for_an_agent_and_for_the_owner(self):
+        self.log(self.lead_a, 'interested', minutes=3)
+        Lead.objects.filter(pk=self.lead_d.pk).update(status='new')
+        self.log(self.lead_d, 'no_answer', who=self.dev)
+        mine = self.get('analytics').json()
+        self.assertEqual((mine['kpis']['calls'], mine['kpis']['interested'], mine['kpis']['minutes']), (1, 1, 3))
+        self.assertFalse(mine['all_scope'])
+        self.assertNotIn('agents', mine)
+        allc = self.get('analytics?range=all', self.owner).json()
+        self.assertEqual(allc['kpis']['calls'], 2)
+        self.assertEqual({a['name']: a['calls'] for a in allc['agents']}, {'Anita K.': 1, 'Dev S.': 1})
+        one = self.get(f'analytics?agent={self.dev.pk}', self.owner).json()
+        self.assertEqual(one['kpis']['calls'], 1)
+
+    def test_agent_referrals_list_only_my_clients(self):
+        self.assertEqual(self.get('agent-referrals').status_code, 200)
+        self.assertEqual(self.get('agent-referrals').json()['kpis']['clients'], 0)
+        self.assertEqual(self.get('agent-referrals', self.cpa).status_code, 403)

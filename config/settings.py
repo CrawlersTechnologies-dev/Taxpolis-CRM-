@@ -106,6 +106,7 @@ INSTALLED_APPS = [
     'compliance',
     'ownerdesk',
     'boards',
+    'search',
     'hr',
     'portal',
     'doclinks',

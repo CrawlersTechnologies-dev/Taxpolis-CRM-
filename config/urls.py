@@ -43,6 +43,7 @@ urlpatterns = [
     path('api/', include('compliance.urls')),
     path('api/', include('ownerdesk.urls')),
     path('api/', include('boards.urls')),
+    path('api/', include('search.urls')),
     path('api/', include('hr.urls')),
     path('api/', include('portal.urls')),
     path('api/', include('doclinks.urls')),

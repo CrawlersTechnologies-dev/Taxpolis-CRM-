@@ -1,0 +1,170 @@
+"""The agent's Dialer (a call queue with one-tap outcomes), Analytics from those calls, and the agent's Referrals page.
+
+There is no telephone system connected yet: the agent rings from their own phone (the number is a tap-to-call link) and logs the outcome here.
+Leads that have not agreed to calls, or are marked Do not call, never appear in the queue."""
+from collections import Counter
+from datetime import timedelta, timezone as dt_timezone
+
+from django.db.models import Q
+from django.utils import timezone
+from rest_framework import status as http
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts import phones
+from accounts.models import Profile, Role
+from audit import core as audit
+
+from . import services
+from .models import Lead, LeadCall
+from .permissions import ALL, can, scope, visible_leads
+
+OUTCOMES = [('interested', 'Interested'), ('callback', 'Call back'), ('no_answer', 'No answer'), ('not_interested', 'Not interested'), ('wrong', 'Wrong number'), ('dnc', 'Do not call')]
+OUTCOME_KEYS = [k for k, _ in OUTCOMES]
+CONNECTED = ('interested', 'callback', 'not_interested')
+QUEUE_SETS = [('new', 'New'), ('no_answer', 'No answer'), ('callback', 'Call back'), ('interested', 'Interested')]
+SET_KEYS = [k for k, _ in QUEUE_SETS]
+
+
+def need_call(user):
+    if not can(user, 'call'):
+        raise PermissionDenied('Your role can’t use the dialer.')
+
+
+def _base(user):
+    return visible_leads(user, Lead.objects.filter(consent_call=True).exclude(status='dnc').exclude(owner__isnull=True))
+
+
+def queue(user, chosen, now):
+    qs = _base(user).filter(status__in=SET_KEYS if chosen == 'all' else [chosen]).select_related('source').prefetch_related('calls')
+    rows = []
+    for l in qs:
+        calls = list(l.calls.all())
+        last = calls[0] if calls else None
+        due = l.status == 'callback' and l.callback_at and l.callback_at <= now
+        rank = 0 if due else {'new': 1, 'callback': 2, 'no_answer': 3, 'interested': 4}[l.status]
+        rows.append({'lead_id': l.lead_id, 'name': l.name, 'phone': phones.shown(l.phone), 'alt_phone': phones.shown(l.alt_phone), 'state': l.state, 'visa': l.visa,
+                     'status': l.status, 'status_label': l.get_status_display(), 'callback_at': l.callback_at, 'due': bool(due), 'notes': l.notes[:300],
+                     'created_at': l.created_at, 'calls': len(calls),
+                     'last_call': {'outcome': last.get_outcome_display(), 'notes': last.notes, 'at': last.at, 'by': last.by.full_name if last.by else ''} if last else None,
+                     '_k': (rank, l.callback_at.timestamp() if l.callback_at else 0, l.created_at.timestamp())})
+    rows.sort(key=lambda r: r['_k'])
+    for r in rows:
+        r.pop('_k')
+    return rows
+
+
+class DialerView(APIView):
+    def get(self, request):
+        need_call(request.user)
+        chosen = request.query_params.get('set', 'all')
+        chosen = chosen if chosen in SET_KEYS else 'all'
+        now = timezone.now()
+        counts = Counter(_base(request.user).filter(status__in=SET_KEYS).values_list('status', flat=True))
+        counts['all'] = sum(counts.values())
+        start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        today = LeadCall.objects.filter(by=request.user, at__gte=start)
+        return Response({'queue': queue(request.user, chosen, now), 'counts': dict(counts), 'sets': [{'key': k, 'label': l} for k, l in QUEUE_SETS],
+                         'outcomes': [{'key': k, 'label': l} for k, l in OUTCOMES], 'today': today.count()})
+
+    def post(self, request):
+        need_call(request.user)
+        lead = _base(request.user).filter(lead_id=str(request.data.get('lead', '')).upper()).first()
+        if not lead or not can(request.user, 'call', lead):
+            raise ValidationError('That lead can’t be called by you right now.')
+        outcome = request.data.get('outcome')
+        if outcome not in OUTCOME_KEYS:
+            raise ValidationError('Pick the outcome of the call.')
+        notes = str(request.data.get('notes', '')).strip()[:1000]
+        try:
+            minutes = max(0, min(int(request.data.get('minutes') or 0), 240))
+        except (TypeError, ValueError):
+            minutes = 0
+        cb = None
+        if outcome == 'callback':
+            from django.utils.dateparse import parse_datetime
+            cb = parse_datetime(str(request.data.get('callback_at') or ''))
+            if not cb or cb <= timezone.now():
+                raise ValidationError('Choose a call-back time in the future.')
+            if timezone.is_naive(cb):
+                cb = timezone.make_aware(cb, dt_timezone.utc)
+        LeadCall.objects.create(lead=lead, by=request.user, outcome=outcome, minutes=minutes, notes=notes)
+        services.set_status(lead, request.user, outcome, cb, notes)
+        audit.record(request, 'lead.call', f'Logged a call: {dict(OUTCOMES)[outcome]}', f'{lead.lead_id} · {lead.name}')
+        return Response({'ok': True}, status=http.HTTP_201_CREATED)
+
+
+# ---- Analytics ----
+
+RANGES = {'7': 7, '30': 30, 'all': None}
+
+
+class AnalyticsView(APIView):
+    def get(self, request):
+        need_call(request.user)
+        rng = request.query_params.get('range', '7')
+        rng = rng if rng in RANGES else '7'
+        now = timezone.now()
+        since = now - timedelta(days=RANGES[rng]) if RANGES[rng] else None
+        all_scope = scope(request.user) == ALL
+        agent = None
+        if all_scope and request.query_params.get('agent'):
+            agent = Profile.objects.filter(pk=request.query_params['agent'], role=Role.CALLER).first()
+        calls = LeadCall.objects.select_related('lead', 'by')
+        leads = visible_leads(request.user, Lead.objects.all())
+        if not all_scope:
+            calls = calls.filter(by=request.user)
+        elif agent:
+            calls, leads = calls.filter(by=agent), leads.filter(owner=agent)
+        if since:
+            calls, leads = calls.filter(at__gte=since), leads.filter(created_at__gte=since)
+        calls = list(calls)
+        outcomes = Counter(c.outcome for c in calls)
+        days = Counter(c.at.astimezone(timezone.get_current_timezone()).date() for c in calls)
+        span = RANGES[rng] or 30
+        per_day = [{'date': d, 'n': days.get(d, 0)} for d in (timezone.localdate() - timedelta(days=i) for i in range(min(span, 30) - 1, -1, -1))]
+        funnel = Counter(leads.values_list('status', flat=True))
+        out = {'range': rng, 'all_scope': all_scope, 'agent': agent.pk if agent else None,
+               'kpis': {'calls': len(calls), 'connected': sum(outcomes[k] for k in CONNECTED), 'interested': outcomes['interested'], 'minutes': sum(c.minutes for c in calls),
+                        'leads': leads.count(), 'clients': funnel['client']},
+               'per_day': per_day, 'outcomes': [{'key': k, 'label': l, 'n': outcomes[k]} for k, l in OUTCOMES],
+               'funnel': [{'key': k, 'label': dict(Lead._meta.get_field('status').choices)[k], 'n': funnel[k]} for k in ('new', 'no_answer', 'callback', 'interested', 'not_interested', 'wrong', 'dnc', 'client')],
+               'recent': [{'at': c.at, 'lead_id': c.lead.lead_id, 'name': c.lead.name, 'outcome': c.get_outcome_display(), 'minutes': c.minutes, 'by': c.by.full_name if c.by else '', 'notes': c.notes}
+                          for c in sorted(calls, key=lambda c: c.at, reverse=True)[:15]]}
+        if all_scope:
+            per = []
+            for p in Profile.objects.filter(role=Role.CALLER, status='active').order_by('full_name'):
+                mine = [c for c in calls if c.by_id == p.pk]
+                got = Counter(c.outcome for c in mine)
+                per.append({'id': p.pk, 'name': p.full_name, 'calls': len(mine), 'connected': sum(got[k] for k in CONNECTED), 'interested': got['interested'], 'minutes': sum(c.minutes for c in mine)})
+            out['agents'] = per
+        return Response(out)
+
+
+# ---- the agent's Referrals page ----
+
+class AgentReferralsView(APIView):
+    """Clients to ask for referrals: their link, how many friends came through it, and how many became paying clients."""
+
+    def get(self, request):
+        from django.conf import settings
+        from billing.models import Referral
+        from cases.models import Case
+        if not can(request.user, 'view') and request.user.role != Role.OWNER:
+            raise PermissionDenied('Your role can’t open this page.')
+        cases = Case.objects.exclude(status__in=['link_shared', 'submitted', 'returned', 'resubmission']).exclude(ref_code='').select_related('lead')
+        if scope(request.user) != ALL:
+            cases = cases.filter(agent=request.user)
+        cases = list(cases.order_by('-created_at')[:300])
+        refs = list(Referral.objects.filter(referrer__in=cases).select_related('lead', 'lead__case', 'referrer__lead').order_by('-created_at'))
+        by_case = {}
+        for r in refs:
+            by_case.setdefault(r.referrer_id, []).append(r)
+        won = lambda r: getattr(r.lead, 'case', None) and r.lead.case.status in ('paid', 'in_progress', 'esign', 'verified', 'filed', 'closed')
+        return Response({
+            'kpis': {'clients': len(cases), 'friends': len(refs), 'won': sum(1 for r in refs if won(r))},
+            'clients': [{'case_id': c.case_id, 'name': c.lead.name, 'code': c.ref_code, 'link': f'{settings.PORTAL_URL}/?ref={c.ref_code}', 'status': c.get_status_display(),
+                         'friends': len(by_case.get(c.pk, [])), 'won': sum(1 for r in by_case.get(c.pk, []) if won(r))} for c in cases],
+            'friends': [{'name': r.lead.name, 'lead_id': r.lead.lead_id, 'by': r.referrer.lead.name, 'at': r.created_at,
+                         'status': r.lead.case.get_status_display() if getattr(r.lead, 'case', None) else r.lead.get_status_display()} for r in refs[:100]]})

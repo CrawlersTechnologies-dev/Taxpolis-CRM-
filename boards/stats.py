@@ -40,9 +40,9 @@ def agent(u, since):
     from billing.models import Payment
     from cases.models import Case
     from filing.models import CaseFiling
-    from leads.models import Lead, LeadEvent
+    from leads.models import Lead, LeadCall
     leads = Lead.objects.filter(Q(owner=u) | Q(second_agent=u), **_w(since, 'created_at')).count()
-    notes = LeadEvent.objects.filter(by=u, kind='remark', **_w(since, 'at'))
+    notes = LeadCall.objects.filter(by=u, **_w(since, 'at'))
     cases = Case.objects.filter(agent=u, **_w(since, 'created_at'))
     pays = Payment.objects.filter(invoice__case__agent=u, **_w(since, 'at'))
     conv = cases.filter(file_no__isnull=False).count()

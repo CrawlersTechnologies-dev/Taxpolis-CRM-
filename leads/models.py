@@ -1,6 +1,7 @@
 import re
 
 from django.db import models, transaction
+from django.utils import timezone
 
 from accounts.models import Profile
 
@@ -149,3 +150,20 @@ class LeadEvent(models.Model):
 
     def __str__(self):
         return f'{self.lead.lead_id}: {self.text}'
+
+
+class LeadCall(models.Model):
+    """One call an agent made to a lead, logged from the Dialer."""
+
+    lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name='calls')
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    outcome = models.CharField(max_length=20, choices=Status.choices)
+    minutes = models.PositiveSmallIntegerField(default=0)
+    notes = models.CharField(max_length=1000, blank=True)
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ['-at', '-id']
+
+    def get_outcome_label(self):
+        return self.get_outcome_display()
