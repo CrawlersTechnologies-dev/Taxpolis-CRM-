@@ -66,7 +66,7 @@ class SidebarAndScreenTests(SignedInTestCase):
         me = self.client.get('/api/me').json()
         self.assertEqual(
             [(s['key'], [i['key'] for i in s['items']]) for s in me['sidebar']],
-            [('home', ['home']), ('leads', ['leads', 'dialer', 'agrefs', 'analytics']),
+            [('home', ['home']), ('leads', ['leads', 'dialer', 'agrefs', 'analytics', 'lbag']),
              ('cases', ['cases', 'efiled']), ('inhouse', ['inhouse']), ('comms', ['templates', 'comms']), ('chat', ['chat']),
              ('hr', ['myhr', 'hrme', 'leave'])],
         )
@@ -75,7 +75,7 @@ class SidebarAndScreenTests(SignedInTestCase):
     def test_cpa_and_hr_see_only_their_desks(self):
         self.sign_in_as(Role.CPA)
         self.assertEqual(self.screens_in_sidebar(),
-                         {'home', 'cases', 'efiled', 'inhouse', 'cpadesk', 'cpaleads', 'myhr', 'hrme', 'leave'})
+                         {'home', 'cases', 'efiled', 'inhouse', 'cpadesk', 'cpaleads', 'lbcpa', 'myhr', 'hrme', 'leave'})
         self.sign_in_as(Role.HR)
         self.assertEqual(self.screens_in_sidebar(), {
             'home', 'hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',
@@ -107,10 +107,10 @@ class SidebarAndScreenTests(SignedInTestCase):
     def test_tabs_show_only_screens_the_role_can_open(self):
         self.sign_in_as(Role.CALLER)
         tabs = self.client.get('/api/screens/leads').json()['tabs']
-        self.assertEqual([t['key'] for t in tabs], ['leads', 'dialer', 'analytics', 'agrefs'])
+        self.assertEqual([t['key'] for t in tabs], ['leads', 'dialer', 'analytics', 'agrefs', 'lbag'])
         self.sign_in_as(Role.OWNER)
         tabs = self.client.get('/api/screens/billing').json()['tabs']
-        self.assertEqual([t['label'] for t in tabs], ['Invoices & payments', 'Auto dialer', 'Referral payouts'])
+        self.assertEqual([t['label'] for t in tabs], ['Invoices & payments', 'Auto dialer', 'Referral payouts', 'Leaderboard'])
 
     def test_compliance_sees_other_teams_read_only(self):
         self.sign_in_as(Role.COMPLIANCE)

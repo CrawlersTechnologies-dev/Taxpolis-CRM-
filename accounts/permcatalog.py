@@ -49,12 +49,12 @@ _COMPLIANCE = ['cmphome', 'cmpcomms', 'cmpleads', 'cmpsla', 'cmpact', 'cmplogins
                'callreview', 'archive', 'audit', 'incidents']
 _MY_HR = ['myhr', 'hrme', 'leave']
 MODULES = {
-    'leads': ['leads', 'agrefs'], 'dialer': ['dialer'], 'analytics': ['analytics'], 'import': ['import'],
-    'cases': ['cases', 'efiled'], 'process': ['review'], 'cpa': ['cpadesk', 'cpaleads'],
-    'billing': ['billing', 'billdial', 'refpay'], 'support': ['esign', 'irsdues', 'tickets', 'inbox', 'kb'],
+    'leads': ['leads', 'agrefs', 'lbag'], 'dialer': ['dialer'], 'analytics': ['analytics'], 'import': ['import'],
+    'cases': ['cases', 'efiled'], 'process': ['review', 'lbproc'], 'cpa': ['cpadesk', 'cpaleads', 'lbcpa'],
+    'billing': ['billing', 'billdial', 'refpay', 'lbbil'], 'support': ['esign', 'irsdues', 'tickets', 'inbox', 'kb', 'lbsup'],
     'comms': ['templates', 'comms'], 'chat': ['chat'], 'compliance': _COMPLIANCE, 'hr': _MY_HR,
     'hrmgr': ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak', 'liveboard', 'shifts'],
-    'owner': ['owner', 'daily', 'scorecards', 'cact'],
+    'owner': ['owner', 'daily', 'scorecards', 'teamrep', 'health', 'cact'],
 }
 
 # Lead switch -> the lead actions it allows (leads/permissions.py).
