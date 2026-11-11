@@ -39,6 +39,7 @@ def sweep_row(row, now, r=None):
 
 def sweep_all(now):
     """Used by the live board so people who walked away show as on a break or out."""
+    calc.close_stale(now)
     r = AttendanceRules.get()
     if not r.idle_break:
         return
@@ -47,6 +48,7 @@ def sweep_all(now):
 
 
 def sweep_user(user, now):
+    calc.close_stale(now)
     row = Attendance.objects.filter(profile=user, clock_out__isnull=True).first()
     if row:
         sweep_row(row, now)

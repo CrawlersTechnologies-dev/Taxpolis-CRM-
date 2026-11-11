@@ -70,9 +70,27 @@ def month_rows(profile, month):
     return Attendance.objects.filter(profile=profile, date__year=year, date__month=mon)
 
 
+STALE_HOURS = 20  # a day still open this long after clock-in was forgotten
+
+
+def close_stale(now=None):
+    """Close days nobody clocked out of. An automatic idle break that was still running is dropped (it would otherwise grow for ever
+    and be counted as break time in the pay), and the day ends at a normal length. Returns how many were closed."""
+    now = now or timezone.now()
+    n = 0
+    for row in Attendance.objects.filter(clock_out__isnull=True, clock_in__lt=now - timedelta(hours=STALE_HOURS)):
+        row.break_started, row.break_kind = None, ''
+        row.clock_out = min(now, row.clock_in + timedelta(hours=9) + timedelta(minutes=row.break_minutes))
+        row.auto_closed = True
+        row.save(update_fields=['break_started', 'break_kind', 'clock_out', 'auto_closed'])
+        n += 1
+    return n
+
+
 def break_month(employee, month=None, now=None, policy=None):
     """Extra-break use and any penalty for one person in one month."""
     now = now or timezone.now()
+    close_stale(now)
     policy = policy or BreakPolicy.get()
     month = month or current_month(now)
     rows = list(month_rows(employee.profile, month))

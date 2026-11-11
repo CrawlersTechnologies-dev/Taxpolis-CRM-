@@ -24,16 +24,10 @@ class Command(BaseCommand):
         escalate_overdue()
         self.stdout.write('Checked overdue in-house tickets.')
 
-        from hr import attrules
+        from hr import attrules, calc
         from hr.models import Attendance
         attrules.sweep_all(now)
-        stale = Attendance.objects.filter(clock_out__isnull=True, clock_in__lt=now - timedelta(hours=20))
-        n = 0
-        for row in stale:
-            row.clock_out = min(now, row.clock_in + timedelta(hours=9) + timedelta(minutes=row.break_minutes))
-            row.break_started, row.auto_closed = None, True
-            row.save(update_fields=['clock_out', 'break_started', 'auto_closed'])
-            n += 1
+        n = calc.close_stale(now)
         self.stdout.write(f'Closed {n} forgotten attendance day(s); idle rules applied.')
 
         if daily:

@@ -94,3 +94,13 @@ class AttendanceRulesTests(HrTestCase):
         row.refresh_from_db()
         self.assertIsNotNone(row.clock_out)
         self.assertTrue(AuditEntry.objects.filter(action='hr.clock.auto_out').exists())
+
+    def test_a_forgotten_day_is_closed_and_its_idle_break_never_reaches_the_pay(self):
+        from . import calc
+        row = self.clock_in(minutes_ago=60 * 24 * 6)  # opened six days ago and never closed
+        self.me('get', 'me/attendance')  # the idle rule starts an automatic break on it
+        s = calc.break_month(self.emp)  # reading the break figures closes the stale day first
+        row.refresh_from_db()
+        self.assertTrue(row.auto_closed and row.clock_out and row.break_started is None)
+        self.assertLess(row.break_minutes, 5)  # nothing like six days of break
+        self.assertLess(s['used'], 5)
