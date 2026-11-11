@@ -68,7 +68,7 @@ SCREENS = {
     'cpaleads': ('cpa', 'My leads', 'My leads', 'Track every client from estimate to filing. Assign clients with pending dues or missing bank details to Support.'),
     'billing': ('billing', 'Invoices and payments', 'Invoices and payments', 'Send CPA estimates to clients, share payment links, collect bank details and confirm payments so the CPA can start filing.'),
     'billdial': ('billing', 'Auto dialer', 'Auto dialer', 'Call clients one after another: estimates to discuss, payments pending and missing bank details.'),
-    'refpay': ('billing', 'Referral payouts', 'Referral payouts', 'Pay the rewards Marketing’s referral programme has earned. Reward amount and rules are set by Marketing.'),
+    'refpay': ('billing', 'Referral payouts', 'Referral payouts', 'Pay the cash rewards clients have earned for referring friends. The reward amounts and rules are set by the Owner in Admin → Referral rules.'),
     'esign': ('support', 'E-signatures', 'E-signatures', 'After the CPA finishes, contact the client to sign, then verify the signature so the CPA can close the case.'),
     'irsdues': ('support', 'IRS dues', 'IRS dues', 'Clients who asked us to help them pay what they owe the IRS or the state. Billing sends them here; help once the return is filed, then mark them cleared.'),
     'inhouse': ('inhouse', 'Internal tickets', 'Internal tickets', 'Requests between teams about a client: what you raised and what was raised to you. Reply, resolve, and the person who raised it is told.'),
