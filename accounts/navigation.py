@@ -87,7 +87,7 @@ SCREENS = {
     'cmpwarn': ('compliance', 'Warnings and notices', 'Warnings and notices', 'Every notice and warning sent to the team, and whether they acknowledged it.'),
     'callreview': ('compliance', 'Call & email review', 'Call & email review', 'Every agent call and email is recorded, archived and scanned for risky language. Flagged items land here for review.'),
     'archive': ('compliance', 'Message archive', 'Message archive', 'Every email, WhatsApp, SMS, ticket and portal message, searchable. Read-only.'),
-    'audit': ('compliance', 'Audit log', 'Audit log', 'Who viewed, edited, exported or signed what, and when. Tamper-proof; only the Owner can delete.'),
+    'audit': ('compliance', 'Audit log', 'Audit log', 'Who viewed, edited, exported or signed what, and when. Tamper-proof: entries can never be edited or deleted by anyone, and Verify log proves nothing was removed.'),
     'incidents': ('compliance', 'Incidents', 'Incidents', 'Complaints, suspicious access and corrective actions, with owner and status.'),
     'hrhome': ('hr', 'Overview', 'HR overview', 'People, payroll, letters and attendance for the whole team.'),
     'hremp': ('hr', 'Employees', 'Employees', 'Everyone on the team, with salary, documents and letter status.'),
