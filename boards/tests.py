@@ -65,7 +65,7 @@ class BoardTests(HrTestCase):
         CaseReview.objects.create(case=case, by=self.process, result='approved')
         CaseReview.objects.create(case=case, by=self.process, result='returned')
         r = self.get('boards/process?period=').json()['rows'][0]
-        self.assertEqual((r['rev'], r['appr'], r['ret'], r['rate']), (2, 1, 1, 50))
+        self.assertEqual((r['done'], r['appr'], r['ret'], r['rate']), (2, 1, 1, 50))
         now = timezone.now()
         t = Ticket.objects.create(lead=self.lead_a, subject='x', channel='Portal', category='Other', source='client', owner=self.support, first_response_at=now - timedelta(minutes=50))
         Ticket.objects.filter(pk=t.pk).update(status='closed', closed_at=now, created_at=now - timedelta(hours=1), csat=5)
@@ -107,3 +107,13 @@ class BoardTests(HrTestCase):
         a = {r['name']: r for r in self.get('owner/health').json()['rows']}['Anita K.']
         self.assertEqual((a['overdue'], a['back_score'], a['score']), (2, 70, 94))
         self.assertEqual(self.get('owner/health', self.anita).status_code, 403)
+
+    def test_process_without_fee_access_still_sees_how_many_files_were_reviewed(self):
+        case = self.paid_case()
+        CaseReview.objects.create(case=case, by=self.process, result='approved')
+        d = self.get('boards/process?period=', self.process).json()
+        self.assertFalse(d['fees'])
+        self.assertEqual(d['rows'][0]['done'], 1)
+        self.assertIn('done', [c['key'] for c in d['columns']])
+        self.assertEqual(d['rank'], 'done')
+        self.assertEqual(d['kpis'][0]['v'], 1)

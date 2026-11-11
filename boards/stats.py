@@ -68,7 +68,7 @@ def process(u, since):
     from cases.models import CaseReview
     r = CaseReview.objects.filter(by=u, **_w(since, 'at'))
     n, ok = r.count(), r.filter(result='approved').count()
-    return {'rev': n, 'appr': ok, 'ret': n - ok, 'rate': round(ok / n * 100) if n else None}
+    return {'done': n, 'appr': ok, 'ret': n - ok, 'rate': round(ok / n * 100) if n else None}
 
 
 def cpa(u, since):
@@ -109,9 +109,9 @@ TEAMS = {
                 [('rev', 'Revenue collected', 0), ('close', 'Closings', 0), ('rate', 'Collection rate', 0), ('sent', 'Invoices sent', 0)],
                 ['sent', 'close', 'rev', 'conf'], 'close'),
     'process': (Role.PROCESS, process, 'Process',
-                [('rev', 'Reviewed', 'n'), ('appr', 'Approved', 'n'), ('ret', 'Returned', 'n'), ('rate', 'Approval rate', '%')],
-                [('rev', 'Files reviewed', 0), ('appr', 'Approved', 0), ('rate', 'Approval rate', 0)],
-                ['rev', 'appr', 'ret'], 'rev'),
+                [('done', 'Reviewed', 'n'), ('appr', 'Approved', 'n'), ('ret', 'Returned', 'n'), ('rate', 'Approval rate', '%')],
+                [('done', 'Files reviewed', 0), ('appr', 'Approved', 0), ('rate', 'Approval rate', 0)],
+                ['done', 'appr', 'ret'], 'done'),
     'cpa': (Role.CPA, cpa, 'CPA',
             [('est', 'Estimates', 'n'), ('filed', 'Returns filed', 'n'), ('closed', 'Closed', 'n'), ('rev', 'Fee revenue', '$'), ('open', 'Open now', 'n')],
             [('filed', 'Returns filed', 0), ('est', 'Estimates prepared', 0), ('closed', 'Cases closed', 0), ('rev', 'Fee revenue', 0)],
@@ -175,7 +175,7 @@ def kpis(team, rows, fee):
                 {'l': 'Payments confirmed', 'v': t('conf')}]
     if team == 'process':
         from cases.models import Case
-        return [{'l': 'Files reviewed', 'v': t('rev')}, {'l': 'Approved', 'v': t('appr')}, {'l': 'Returned to agent', 'v': t('ret')},
+        return [{'l': 'Files reviewed', 'v': t('done')}, {'l': 'Approved', 'v': t('appr')}, {'l': 'Returned to agent', 'v': t('ret')},
                 {'l': 'Waiting for review', 'v': Case.objects.filter(status='submitted').count(), 'd': 'now'}]
     if team == 'cpa':
         return [{'l': 'Estimates prepared', 'v': t('est')}, {'l': 'Returns filed', 'v': t('filed')}, {'l': 'Cases closed', 'v': t('closed')}, {'l': 'Open files', 'v': t('open'), 'd': 'with CPAs now'}]
