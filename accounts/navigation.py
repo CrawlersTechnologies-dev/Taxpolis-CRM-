@@ -188,7 +188,6 @@ ROLE_NAV = {
                 'myhr', 'hrme', 'leave', 'liveboard', 'shifts']),
         ('admin', TEAMS['admin'][2]),
         ('owner', ['owner', 'daily', 'scorecards', 'teamrep', 'health', 'cact']),
-        ('portal', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs', 'ptools']),
     ],
     Role.CALLER: [
         ('home', ['home']),

@@ -92,7 +92,7 @@ def dashboard(now):
     leads_total = Lead.objects.count()
     converted = Case.objects.count()
     closed = list(Case.objects.filter(closed_at__isnull=False))
-    cycle = round(sum((c.closed_at - c.created_at).total_seconds() for c in closed) / len(closed) / 86400, 1) if closed else None
+    cycle = round(sum(max(0, (c.closed_at - c.created_at).total_seconds()) for c in closed) / len(closed) / 86400, 1) if closed else None
     by_step = {}
     for c in cases:
         by_step[c.status] = by_step.get(c.status, 0) + 1

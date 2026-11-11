@@ -58,8 +58,9 @@ class SidebarAndScreenTests(SignedInTestCase):
         self.sign_in_as(Role.OWNER)
         me = self.client.get('/api/me').json()
         self.assertEqual(me['home'], 'owner')
-        self.assertTrue({'users', 'roles', 'owner', 'import', 'audit', 'hrpay', 'portal'} <= self.screens_in_sidebar())
+        self.assertTrue({'users', 'roles', 'owner', 'import', 'audit', 'hrpay'} <= self.screens_in_sidebar())
         self.assertNotIn('home', self.screens_in_sidebar())
+        self.assertNotIn('portal', self.screens_in_sidebar())  # the client's own screens: the Owner opens them with View as a client
 
     def test_agent_sidebar_matches_prototype_in_order(self):
         self.sign_in_as(Role.CALLER)
