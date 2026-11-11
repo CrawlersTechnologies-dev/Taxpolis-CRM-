@@ -40,6 +40,26 @@ class PortalDataTests(LeadApiTestCase):
         emails = self.api.get('/api/portal/case').json()['emails']
         self.assertEqual([e['subject'] for e in emails], ['Your link'])
 
+    def test_a_closed_case_says_so_to_the_client(self):
+        Case.objects.filter(pk=self.case.pk).update(status='closed')
+        c = self.api.get('/api/portal/case').json()['cases'][0]
+        self.assertEqual(c['headline'], 'Your return is filed and your case is closed')
+
+    def test_the_invoice_email_is_kept_on_the_clients_timeline_and_shows_in_the_portal(self):
+        from billing import services as billing_services
+        from billing.models import Invoice
+        inv = Invoice.objects.create(case=self.case, number='INV-9', fee=220, discount=0, shared_at=self.case.created_at, channel='Email + portal')
+        self.assertTrue(billing_services.email_client(inv))
+        emails = self.api.get('/api/portal/case').json()['emails']
+        self.assertEqual([e['subject'] for e in emails], ['Your Taxpolis invoice is ready'])
+
+    def test_case_ssn_last4_is_never_invented(self):
+        from cases.serializers import CaseDetailSerializer
+        self.assertEqual(CaseDetailSerializer(self.case).data['ssn4'], '')
+        ProtectedDetails.objects.create(lead=self.lead_a, ssn='123456789', ssn_last4='6789')
+        self.case.refresh_from_db()
+        self.assertEqual(CaseDetailSerializer(Case.objects.get(pk=self.case.pk)).data['ssn4'], '6789')
+
     def test_details_show_only_last_four_digits(self):
         ProtectedDetails.objects.create(lead=self.lead_a, ssn='123456789', ssn_last4='6789', bank_name='Chase', bank_account='000111222333', bank_last4='2333')
         d = self.api.get('/api/portal/details').json()['people'][0]

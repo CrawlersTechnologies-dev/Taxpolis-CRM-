@@ -22,7 +22,7 @@ class LoginAlertTests(LeadApiTestCase):
         mail.outbox.clear()
 
     def put(self, over=None, who=None):
-        body = {'on': True, 'mode': 'sus', 'fail_n': 3, 'rules': {k: True for k in loginalerts.KEYS}, 'recipients': [RECIPIENT], **(over or {})}
+        body = {'on': True, 'mode': 'sus', 'fail_n': 3, 'rules': {k: k != 'odd' for k in loginalerts.KEYS}, 'recipients': [RECIPIENT], **(over or {})}
         return self.as_(who or self.owner).put('/api/admin/login-alerts', body, format='json')
 
     def sign_in(self, ip='103.1.1.1', ua=WIN, ago=0, who=None):
@@ -41,6 +41,18 @@ class LoginAlertTests(LeadApiTestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ['owner.alerts@example.com'])
         self.assertIn('WhatsApp to 1 waiting for a provider', a.status)
+
+    def test_odd_hours_flags_only_between_4_and_8_india_time_whatever_the_clock_is_now(self):
+        from datetime import datetime, timezone as tz
+        self.put({'rules': {k: k == 'odd' for k in loginalerts.KEYS}})
+        self.sign_in(ago=600)
+        for hour, expect in ((5, True), (12, False)):
+            e = AuthEvent.objects.create(kind='signed_in', email=self.anita.email, profile=self.anita, ip='103.1.1.1', user_agent=WIN)
+            # 05:00 / 12:00 India time (UTC+5:30) on a fixed day, so the test does not depend on when it runs
+            AuthEvent.objects.filter(pk=e.pk).update(at=datetime(2026, 3, 3, hour, 0, tzinfo=tz.utc) - timedelta(hours=5, minutes=30))
+            e.refresh_from_db()
+            a = loginalerts.check(e)
+            self.assertEqual(bool(a and any('Odd hours' in f for f in a.flags)), expect, hour)
 
     def test_same_device_and_address_is_not_suspicious(self):
         self.sign_in(ago=600)

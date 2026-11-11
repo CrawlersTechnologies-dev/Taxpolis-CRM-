@@ -141,8 +141,9 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         return obj.exec_cpa.full_name if obj.exec_cpa else None
 
     def get_ssn4(self, obj):
-        # Last 4 digits placeholder until SSN encryption phase
-        return str(hash(obj.case_id) % 9000 + 1000)
+        # The real last 4 digits, only if they were saved; never an invented number.
+        details = getattr(obj.lead, 'protected', None)
+        return (details.ssn_last4 if details and details.ssn_last4 else '')
 
     @staticmethod
     def _client_copy(q):

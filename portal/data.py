@@ -42,8 +42,9 @@ HEADLINE = {
     'esign': ('Your return is ready to sign', 'Check your email and sign Form 8879. Our support team can help if you get stuck.'),
     'verified': ('Signature verified', 'Your CPA is completing the final filing steps.'),
     'filed': ('Your return is filed', 'Our support team will share the filing confirmation and next steps with you shortly.'),
-    'closed': ('Your return is filed', 'Thank you for choosing Taxpolis.'),
+    'closed': ('Your return is filed and your case is closed', 'Thank you for choosing Taxpolis.'),
 }
+SIGNED_WAIT = ('Thank you, you have signed', 'Our support team is checking your signature. Your CPA files your return right after.')
 DOC_LABEL = {'missing': 'Needed', 'uploaded': 'Received', 'approved': 'Approved', 'rejected': 'Being checked'}
 MAX_TICKETS_PER_HOUR = 5
 
@@ -84,6 +85,8 @@ def invoice_json(c):
 
 def case_json(c):
     head, sub = HEADLINE[c.status]
+    if c.status == 'esign' and hasattr(c, 'signature') and c.signature.status == 'signed':
+        head, sub = SIGNED_WAIT
     docs = [{'id': d.pk, 'name': d.name, 'status': d.status, 'label': 'Re-send needed' if d.status == 'missing' and d.remark else DOC_LABEL[d.status],
              'remark': d.remark if d.status == 'missing' else ''} for d in c.docs.all()]
     return {

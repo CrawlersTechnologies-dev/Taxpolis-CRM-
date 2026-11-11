@@ -146,6 +146,9 @@ def email_client(invoice, reminder=False):
     except Exception:
         text, ok = 'Email to the client could not be sent. Contact them another way.', False
     CaseEvent.objects.create(case=case, kind='invoice', text=text, by=None, at=timezone.now())
+    from messaging.models import ClientMessage  # kept on the client's timeline, so the portal's email list and the message archive show it
+    ClientMessage.objects.create(lead=lead, channel='email', direction='out', subject=subject, body=body, template_name='invoice', delivery='sent' if ok else 'failed',
+                                 error='' if ok else 'The email could not be sent.')
     return ok
 
 
