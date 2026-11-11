@@ -18,12 +18,12 @@ class AttendanceRulesTests(HrTestCase):
         return row
 
     def test_defaults_and_hr_changes_them_with_checks(self):
-        self.assertEqual(self.me('get', 'attendance-rules').json(), {'idle_break': 10, 'idle_out': 60, 'auto_in': False, 'auto_out': False})
-        body = {'idle_break': 15, 'idle_out': 90, 'auto_in': True, 'auto_out': True}
+        self.assertEqual(self.me('get', 'attendance-rules').json(), {'idle_break': 10, 'auto_in': False, 'auto_out': False})
+        body = {'idle_break': 15, 'auto_in': True, 'auto_out': True}
         self.assertEqual(self.me('put', 'attendance-rules', body).status_code, 403)  # an agent cannot
         self.assertEqual(self.mgr('put', 'attendance-rules', body).status_code, 200)
         self.assertTrue(AuditEntry.objects.filter(action='hr.attendance_rules').exists())
-        for bad in ({'idle_break': 2}, {'idle_break': 'x'}, {'idle_out': 10}, {'idle_break': 30, 'idle_out': 20}, {'auto_in': 'yes'}):
+        for bad in ({'idle_break': 2}, {'idle_break': 'x'}, {'idle_break': 500}, {'auto_in': 'yes'}):
             r = self.mgr('put', 'attendance-rules', {**body, **bad})
             self.assertEqual(r.status_code, 400, bad)
         self.assertEqual(AttendanceRules.get().idle_break, 15)
@@ -38,14 +38,17 @@ class AttendanceRulesTests(HrTestCase):
         row.refresh_from_db()
         self.assertTrue(24 <= row.break_minutes <= 26, row.break_minutes)  # the idle time counted as break
 
-    def test_idle_an_hour_clocks_out_at_the_last_activity(self):
-        row = self.clock_in(minutes_ago=90)
-        s = self.me('post', 'me/activity').json()
-        self.assertEqual(s['status'], 'off')
+    def test_idle_for_hours_stays_a_break_and_never_clocks_out(self):
+        row = self.clock_in(minutes_ago=180)
+        s = self.me('get', 'me/attendance').json()
+        self.assertEqual((s['status'], s['auto_break']), ('break', True))
         row.refresh_from_db()
-        self.assertTrue(row.auto_closed and row.clock_out and row.break_minutes == 0)
-        self.assertLess(abs((row.clock_out - row.clock_in).total_seconds()), 5)  # last active was at clock-in
-        self.assertIn('automatically', row.note)
+        self.assertIsNone(row.clock_out)
+        s = self.me('post', 'me/activity').json()  # back at the computer
+        self.assertEqual((s['status'], s['auto_break']), ('online', False))
+        row.refresh_from_db()
+        self.assertIsNone(row.clock_out)
+        self.assertTrue(178 <= row.break_minutes <= 181, row.break_minutes)  # the whole absence counted as break
 
     def test_a_break_they_started_is_never_touched_by_the_idle_rules(self):
         row = self.clock_in(minutes_ago=120)
@@ -56,7 +59,7 @@ class AttendanceRulesTests(HrTestCase):
         self.assertEqual(row.break_kind, 'Lunch')
 
     def test_rules_set_to_zero_are_off(self):
-        self.mgr('put', 'attendance-rules', {'idle_break': 0, 'idle_out': 0, 'auto_in': False, 'auto_out': False})
+        self.mgr('put', 'attendance-rules', {'idle_break': 0, 'auto_in': False, 'auto_out': False})
         row = self.clock_in(minutes_ago=300)
         self.assertEqual(self.me('post', 'me/activity').json()['status'], 'online')
         row.refresh_from_db()
@@ -65,7 +68,7 @@ class AttendanceRulesTests(HrTestCase):
     def test_sign_in_asks_or_clocks_in_by_the_rule(self):
         s = self.me('post', 'me/session-start').json()
         self.assertEqual((s['ask_clock_in'], s['auto_in_done'], s['status']), (True, False, 'off'))
-        self.mgr('put', 'attendance-rules', {'idle_break': 10, 'idle_out': 60, 'auto_in': True, 'auto_out': False})
+        self.mgr('put', 'attendance-rules', {'idle_break': 10, 'auto_in': True, 'auto_out': False})
         s = self.me('post', 'me/session-start').json()
         self.assertEqual((s['ask_clock_in'], s['auto_in_done'], s['status']), (False, True, 'online'))
         self.assertTrue(AuditEntry.objects.filter(action='hr.clock.auto_in').exists())
@@ -85,7 +88,7 @@ class AttendanceRulesTests(HrTestCase):
         self.assertEqual((r['open'], r['auto_out_done']), (True, False))
         row.refresh_from_db()
         self.assertIsNone(row.clock_out)
-        self.mgr('put', 'attendance-rules', {'idle_break': 10, 'idle_out': 60, 'auto_in': False, 'auto_out': True})
+        self.mgr('put', 'attendance-rules', {'idle_break': 10, 'auto_in': False, 'auto_out': True})
         r = self.me('post', 'me/sign-out-check').json()
         self.assertEqual((r['open'], r['auto_out_done']), (False, True))
         row.refresh_from_db()

@@ -121,7 +121,8 @@ class InboxTests(PortalExtraBase):
     def test_opening_it_marks_everything_read_and_new_items_count_again(self):
         self.c('post', '/api/portal/inbox')
         self.assertEqual(self.c('get', '/api/portal/inbox').json()['unread'], 0)
-        ClientMessage.objects.create(lead=self.lead, channel='email', direction='out', subject='Another', body='y', delivery='sent')
+        from datetime import timedelta  # the Windows clock ticks about every 15 ms, so make the new message clearly later
+        ClientMessage.objects.create(lead=self.lead, channel='email', direction='out', subject='Another', body='y', delivery='sent', at=timezone.now() + timedelta(seconds=1))
         self.assertEqual(self.c('get', '/api/portal/inbox').json()['unread'], 1)
 
     def test_a_resolved_ticket_shows_and_other_clients_see_nothing_of_it(self):

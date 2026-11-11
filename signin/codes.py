@@ -152,6 +152,23 @@ def _is_uuid(value):
         return False
 
 
+def tell_support(request, profile):
+    """A notice (never the code) to the central support address when an agent asks for a sign-in code, so odd requests can be spotted."""
+    to = getattr(settings, 'SUPPORT_NOTICE_EMAIL', '')
+    if not to or profile.role != 'caller':
+        return
+    try:
+        ip = request.META.get('REMOTE_ADDR', 'unknown') if request else 'unknown'
+        ua = (request.META.get('HTTP_USER_AGENT', '') if request else '')[:120]
+        lines = [f'{profile.full_name} ({profile.email}) asked for a sign-in code at {timezone.now():%Y-%m-%d %H:%M} UTC.',
+                 f'Network address: {ip}', f'Device: {ua or "unknown"}', '',
+                 'The code was sent only to their own email address. If they did not ask for it, tell the Owner.']
+        body = chr(10).join(lines)
+        send_mail(f'Taxpolis: sign-in code requested by {profile.full_name}', body, settings.DEFAULT_FROM_EMAIL, [to], fail_silently=True)
+    except Exception:
+        pass
+
+
 def send_code(request, profile, google_sub, kind=AuthEvent.Kind.OTP_SENT):
     """Make a new code, store its hash, email it. Older unused codes stop working."""
     check_send_allowed(profile)
@@ -169,4 +186,5 @@ def send_code(request, profile, google_sub, kind=AuthEvent.Kind.OTP_SENT):
         settings.DEFAULT_FROM_EMAIL, [profile.email],
     )
     log_event(request, kind, email=profile.email, profile=profile, detail=f'expires in {CODE_MINUTES} min')
+    tell_support(request, profile)
     return record

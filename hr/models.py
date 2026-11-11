@@ -76,7 +76,6 @@ class AttendanceRules(models.Model):
     """Rules for idle time and automatic clock-in and clock-out (the row with id 1). 0 minutes means that rule is off."""
 
     idle_break = models.PositiveIntegerField(default=10)  # idle this long: an automatic break starts
-    idle_out = models.PositiveIntegerField(default=60)    # idle this long: clocked out
     auto_in = models.BooleanField(default=False)          # clock in when they sign in
     auto_out = models.BooleanField(default=False)         # clock out when they sign out
     updated_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')

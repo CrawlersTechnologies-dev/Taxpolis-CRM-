@@ -175,3 +175,26 @@ class OurTokenTests(TransactionTestCase):
         token, _ = issue_token(self.agent)
         Profile.objects.filter(pk=self.agent.pk).update(status=Profile.Status.DEACTIVATED)
         self.assertEqual(self.call(token).status_code, 403)
+
+
+@override_settings(GOOGLE_CLIENT_ID=CLIENT_ID, SUPPORT_NOTICE_EMAIL='support@taxpolis.example')
+class SupportNoticeTests(GoogleTestCase):
+    def test_an_agent_code_request_sends_the_support_address_a_notice_without_the_code(self):
+        agent = Profile.objects.create(email='agent.one@example.com', full_name='Anita K.', role=Role.CALLER)
+        self.sign_in(google_token(agent.email, sub='google-agent'))
+        to_agent = [m for m in mail.outbox if m.to == [agent.email]]
+        notice = [m for m in mail.outbox if m.to == ['support@taxpolis.example']]
+        self.assertEqual((len(to_agent), len(notice)), (1, 1))
+        code = re.search(r'\b(\d{6})\b', to_agent[0].body).group(1)
+        self.assertNotIn(code, notice[0].subject + notice[0].body)
+        self.assertIn('Anita K.', notice[0].body)
+
+    def test_other_roles_do_not_trigger_the_notice(self):
+        self.sign_in(google_token(self.owner.email, sub='google-owner'))
+        self.assertEqual([m for m in mail.outbox if m.to == ['support@taxpolis.example']], [])
+
+    @override_settings(SUPPORT_NOTICE_EMAIL='')
+    def test_nothing_is_sent_when_no_support_address_is_set(self):
+        agent = Profile.objects.create(email='agent.two@example.com', full_name='Rahul M.', role=Role.CALLER)
+        self.sign_in(google_token(agent.email, sub='google-agent-2'))
+        self.assertEqual(len(mail.outbox), 1)

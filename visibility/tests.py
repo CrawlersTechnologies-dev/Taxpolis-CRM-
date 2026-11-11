@@ -47,7 +47,17 @@ class VisibilityTests(APITestCase):
         r = self.detail(self.process).json()  # Process default: no fees
         self.assertTrue(r['feeHidden'])
         self.assertEqual((r['quote']['total'], r['quote']['lines'][0]['amt']), (None, None))
-        self.assertNotIn('200', self.detail(self.process).content.decode())
+        numbers = []
+
+        def walk(x):  # every number in the reply: the fee must not be among them (a text search for "200" also matches ids and dates)
+            if isinstance(x, dict):
+                [walk(v) for v in x.values()]
+            elif isinstance(x, list):
+                [walk(v) for v in x]
+            elif isinstance(x, (int, float)) and not isinstance(x, bool):
+                numbers.append(x)
+        walk(self.detail(self.process).json())
+        self.assertNotIn(200, numbers)
         r = self.detail(self.cpa).json()
         self.assertEqual((r['feeHidden'], r['quote']['total']), (False, 200.0))
         self.assertEqual(self.detail(self.owner).json()['quote']['total'], 200.0)

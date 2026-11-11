@@ -59,6 +59,9 @@ STRIPE_WEBHOOK_SECRET = env('STRIPE_WEBHOOK_SECRET')
 # Testing aid (Owner can open the app as a sample person). Off unless DEBUG and this are both true.
 DEV_VIEW_AS = env('DEV_VIEW_AS', 'false').lower() == 'true'
 
+# Every time an agent asks for a sign-in code, this address gets a notice (who, when, from where). The code itself goes only to the agent's own email.
+SUPPORT_NOTICE_EMAIL = env('SUPPORT_NOTICE_EMAIL')
+
 # Email. Development prints emails in the Django terminal (console backend).
 # A real provider is chosen later by setting these in backend/.env; no code change.
 EMAIL_BACKEND = env('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')

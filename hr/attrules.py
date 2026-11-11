@@ -1,4 +1,4 @@
-"""Attendance rules: an idle person is put on a break, then clocked out; staff can be clocked in at sign-in and out at sign-out.
+"""Attendance rules: an idle person is put on an automatic break (and stays on it, however long, until they are active again); staff can be clocked in at sign-in and out at sign-out.
 
 The browser sends a small "I'm active" signal while the person is working. Idle time is worked out from the last signal, and the
 rules are applied later (when they return, or when anyone looks at the live board), so nothing depends on a timer running."""
@@ -20,7 +20,7 @@ IDLE_KIND = 'Idle'
 
 def rules_json(r=None):
     r = r or AttendanceRules.get()
-    return {'idle_break': r.idle_break, 'idle_out': r.idle_out, 'auto_in': r.auto_in, 'auto_out': r.auto_out}
+    return {'idle_break': r.idle_break, 'auto_in': r.auto_in, 'auto_out': r.auto_out}
 
 
 def sweep_row(row, now, r=None):
@@ -30,14 +30,8 @@ def sweep_row(row, now, r=None):
         return row
     last = max(row.last_active or row.clock_in, row.clock_in)
     idle = (now - last).total_seconds() / 60
-    if r.idle_out and idle >= r.idle_out:
-        # Gone for too long: the day ends when they were last active, and the idle stretch is not a break.
-        row.break_started, row.break_kind = None, ''
-        row.clock_out = last
-        row.auto_closed = True
-        row.note = f'Clocked out automatically after {r.idle_out} min idle'
-        row.save(update_fields=['break_started', 'break_kind', 'clock_out', 'auto_closed', 'note'])
-    elif r.idle_break and idle >= r.idle_break and not row.break_started:
+    # Being away never clocks anyone out: the idle time simply counts as a break, however long it lasts, until they are active again.
+    if r.idle_break and idle >= r.idle_break and not row.break_started:
         row.break_started, row.break_kind = last, IDLE_KIND
         row.save(update_fields=['break_started', 'break_kind'])
     return row
@@ -46,7 +40,7 @@ def sweep_row(row, now, r=None):
 def sweep_all(now):
     """Used by the live board so people who walked away show as on a break or out."""
     r = AttendanceRules.get()
-    if not (r.idle_break or r.idle_out):
+    if not r.idle_break:
         return
     for row in Attendance.objects.filter(clock_out__isnull=True):
         sweep_row(row, now, r)
@@ -66,16 +60,13 @@ class RulesView(APIView):
     def put(self, request):
         require_manager(request.user)
         out = {}
-        for k, lo, hi in (('idle_break', 5, 120), ('idle_out', 15, 480)):
-            try:
-                v = int(request.data.get(k))
-            except (TypeError, ValueError):
-                raise ValidationError('Enter the minutes as whole numbers.')
-            if v != 0 and not lo <= v <= hi:
-                raise ValidationError(f'Minutes must be 0 (off) or between {lo} and {hi}.')
-            out[k] = v
-        if out['idle_break'] and out['idle_out'] and out['idle_out'] <= out['idle_break']:
-            raise ValidationError('Clock-out must come later than the automatic break.')
+        try:
+            v = int(request.data.get('idle_break'))
+        except (TypeError, ValueError):
+            raise ValidationError('Enter the minutes as a whole number.')
+        if v != 0 and not 5 <= v <= 120:
+            raise ValidationError('Minutes must be 0 (off) or between 5 and 120.')
+        out['idle_break'] = v
         for k in ('auto_in', 'auto_out'):
             if not isinstance(request.data.get(k), bool):
                 raise ValidationError('Send on or off for the sign-in and sign-out switches.')
@@ -86,7 +77,7 @@ class RulesView(APIView):
         r.updated_by = request.user
         r.save()
         audit.record(request, 'hr.attendance_rules', 'Changed the attendance rules',
-                     f'break {r.idle_break} min · clock-out {r.idle_out} min · auto clock-in {"on" if r.auto_in else "off"} · auto clock-out {"on" if r.auto_out else "off"}')
+                     f'idle break {r.idle_break} min · auto clock-in {"on" if r.auto_in else "off"} · auto clock-out {"on" if r.auto_out else "off"}')
         return Response(rules_json(r))
 
 
