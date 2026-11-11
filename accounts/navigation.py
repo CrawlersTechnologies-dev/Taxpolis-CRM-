@@ -58,7 +58,7 @@ SCREENS = {
     'home': ('home', 'My work', 'My work', ''),
     'leads': ('leads', 'Leads', 'Leads', 'Add or upload leads, then assign them to agents. Duplicates are blocked by phone and email.'),
     'import': ('leads', 'Upload leads', 'Upload leads', 'Upload a CSV of leads. Duplicates are skipped, and you can assign the new leads to an agent in one step.'),
-    'dialer': ('leads', 'Dialer', 'Dialer', 'Call your leads from here. Every call is recorded and logged to the lead automatically.'),
+    'dialer': ('leads', 'Dialer', 'Dialer', 'Your call queue. Ring from your own phone, then log what happened in one step; it is saved on the lead and counted in Analytics.'),
     'agrefs': ('leads', 'Referrals', 'Referrals', 'Ask your clients to refer friends. Every friend who signs up with their link is tracked to the client and to you.'),
     'analytics': ('leads', 'Analytics', 'Analytics', 'Agent activity across calls, document links and leads handled.'),
     'cases': ('cases', 'Case tracker', 'Case tracker', 'Every case from document link to closure, with who it’s waiting on.'),
@@ -83,7 +83,7 @@ SCREENS = {
     'cmpleads': ('compliance', 'Lead watch', 'Lead watch', 'Leads that were ignored, missed or left without follow-up, by team member.'),
     'cmpsla': ('compliance', 'Response SLA', 'Response SLA', 'Client messages nobody has answered. WhatsApp and SMS within 1 hour; email, tickets and portal messages within 4 hours.'),
     'cmpact': ('compliance', 'Agent activity', 'Agent activity', 'What each team member did over the last 7 days: sign-ins, attendance, calls, messages, lead and case updates.'),
-    'cmplogins': ('compliance', 'Sign-in monitor', 'Sign-in monitor', 'Every staff sign-in with location and device. Failed attempts, new devices, new countries, odd hours and shared accounts are flagged.'),
+    'cmplogins': ('compliance', 'Sign-in monitor', 'Sign-in monitor', 'Every staff sign-in with its network address and device. Failed attempts, new devices or addresses and odd hours are flagged.'),
     'cmpwarn': ('compliance', 'Warnings and notices', 'Warnings and notices', 'Every notice and warning sent to the team, and whether they acknowledged it.'),
     'callreview': ('compliance', 'Call & email review', 'Call & email review', 'Every agent call and email is recorded, archived and scanned for risky language. Flagged items land here for review.'),
     'archive': ('compliance', 'Message archive', 'Message archive', 'Every email, WhatsApp, SMS, ticket and portal message, searchable. Read-only.'),
@@ -249,8 +249,7 @@ ROLE_NAV = {
                 'myhr', 'hrme', 'leave', 'liveboard', 'shifts']),
     ],
     Role.CLIENT: [
-        # Previous years, referrals and tax tools join this list as they are built; until then a client sees only real screens.
-        ('portal', ['portal', 'pdetails', 'phelp', 'ptools']),
+        ('portal', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs', 'ptools']),
     ],
 }
 

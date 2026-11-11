@@ -79,11 +79,11 @@ class PortalDataTests(LeadApiTestCase):
         self.assertEqual(self.api.get('/api/portal/tickets').json()['tickets'], [])
         self.assertEqual(self.api.post(f'/api/portal/tickets/{t.ticket_id}/reply', {'text': 'Trying to reply to it'}, format='json').status_code, 404)
 
-    def test_the_client_menu_has_only_real_screens(self):
-        self.assertEqual(self.api.get('/api/screens/pprev').status_code, 403)
-        self.assertEqual(self.api.get('/api/screens/myrefs').status_code, 403)
-        for ok in ('portal', 'pdetails', 'phelp', 'ptools'):
+    def test_the_client_menu_has_only_the_client_screens(self):
+        for ok in ('portal', 'pdetails', 'pprev', 'phelp', 'myrefs', 'ptools'):
             self.assertEqual(self.api.get('/api/screens/' + ok).status_code, 200, ok)
+        for staff_only in ('leads', 'owner', 'audit', 'billing'):
+            self.assertEqual(self.api.get('/api/screens/' + staff_only).status_code, 403, staff_only)
 
     def test_staff_are_refused_by_the_portal_apis(self):
         # as_() reuses one test client, so this signs in as the agent from here on
