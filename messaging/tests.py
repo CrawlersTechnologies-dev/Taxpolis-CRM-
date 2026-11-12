@@ -166,6 +166,19 @@ class ArticleTests(LeadApiTestCase):
         self.assertEqual(self.as_(self.support).delete(f'/api/articles/{aid}').status_code, 204)
         self.assertFalse(Article.objects.exists())
 
+    def test_an_article_has_a_category_and_a_hindi_answer_and_counts_its_uses(self):
+        r = self.post(self.support, category='Refunds', body_hi='रिफंड 2–3 सप्ताह में आता है।')
+        self.assertEqual(r.status_code, 201, r.content)
+        a = r.json()
+        self.assertEqual((a['category'], a['languages'], a['body_hi'][:6]), ('Refunds', 'EN, HI', 'रिफंड '))
+        self.assertEqual(self.as_(self.support).post(f"/api/articles/{a['id']}/use").json()['uses'], 1)
+        self.assertEqual(self.as_(self.support).post(f"/api/articles/{a['id']}/use").json()['uses'], 2)
+        self.assertEqual(self.as_(self.compliance).post(f"/api/articles/{a['id']}/use").json()['uses'], 3)  # anyone who may read can count a use
+        self.assertEqual(self.as_(self.anita).post(f"/api/articles/{a['id']}/use").status_code, 403)
+        self.assertIn('Refunds', self.as_(self.support).get('/api/articles').json()['categories'])
+        self.assertEqual(self.post(self.support, category='Weather').status_code, 400)
+        self.assertEqual(self.post(self.support, body_hi='SSN 123-45-6789').status_code, 400)
+
     def test_compliance_reads_but_cannot_change(self):
         aid = self.post(self.support).json()['id']
         self.assertEqual(len(self.as_(self.compliance).get('/api/articles').json()['articles']), 1)

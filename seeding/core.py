@@ -334,8 +334,17 @@ def seed(lead_count=120):
         ('How long does filing take?', 'Once documents are approved and the invoice is paid, most returns are filed within 3 working days.', True, 16),
         ('Amending a return', 'If you need to correct a filed return, we prepare Form 1040-X. Send the original return and any IRS letter, and a CPA will quote the amendment.', False, 7),
     ]
+    hindi_text = {  # sample Hindi answers for the articles marked as also in Hindi
+        'Where is my refund?': 'IRS द्वारा आपका रिटर्न स्वीकार करने के बाद संघीय रिफंड आमतौर पर 2–3 सप्ताह में आता है। IRS के "Where’s My Refund?" पेज पर अपना SSN, फाइलिंग स्टेटस और सही रिफंड राशि डालकर स्थिति देखें।',
+        'How to e-sign Form 8879': 'Taxpolis का "Sign your return" ईमेल खोलें, Review and sign दबाएँ, विवरण जाँचें और अपना पूरा नाम टाइप करें। इसमें लगभग दो मिनट लगते हैं।',
+        'What is FBAR?': 'यदि वर्ष में किसी भी समय आपके विदेशी खातों की कुल राशि $10,000 से अधिक रही, तो FinCEN 114 (FBAR) भरना ज़रूरी है। इसमें भारत के NRE और NRO खाते भी शामिल हैं।',
+        'Payment options from India': 'आप बैंक ट्रांसफर, Wise, Razorpay या Zelle से भुगतान कर सकते हैं। ट्रांसफर का संदर्भ नंबर अपने एजेंट को बताएँ ताकि बिलिंग टीम जल्दी पुष्टि कर सके।',
+        'How long does filing take?': 'दस्तावेज़ मंज़ूर होने और इनवॉइस का भुगतान होने के बाद ज़्यादातर रिटर्न 3 कार्य दिवसों में फाइल हो जाते हैं।',
+    }
+    category_of = {'Where is my refund?': 'Refunds', 'How to e-sign Form 8879': 'Signing', 'What is FBAR?': 'Filing & FBAR', 'Documents needed for H1B filing': 'Documents',
+                   'Payment options from India': 'Filing & FBAR', 'What is FATCA 8938?': 'Filing & FBAR', 'How long does filing take?': 'Filing & FBAR', 'Amending a return': 'Filing & FBAR'}
     for title, body, hindi, uses in articles:
-        Article.objects.create(title=title, body=body, hindi=hindi, uses=uses, created_by=support)
+        Article.objects.create(title=title, body=body, hindi=hindi, body_hi=hindi_text.get(title, ''), category=category_of.get(title, 'General'), uses=uses, created_by=support)
 
     # Sample conversations on the first twelve demo leads (made-up text; a few break the rules, for Compliance to find later).
     def talk(lead, channel, direction, body, minutes_ago, subject='', template='', seen=True):

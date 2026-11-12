@@ -16,9 +16,12 @@ def template_json(t, channels):
     }
 
 
+ARTICLE_CATEGORIES = ['Filing & FBAR', 'Documents', 'Signing', 'Refunds', 'General']
+
+
 def article_json(a):
-    return {'id': a.pk, 'title': a.title, 'body': a.body, 'hindi': a.hindi, 'languages': 'EN, HI' if a.hindi else 'EN',
-            'uses': a.uses, 'updated_at': a.updated_at}
+    return {'id': a.pk, 'title': a.title, 'body': a.body, 'body_hi': a.body_hi, 'hindi': a.hindi, 'languages': 'EN, HI' if a.hindi else 'EN',
+            'category': a.category, 'uses': a.uses, 'updated_at': a.updated_at}
 
 
 class TemplateSerializer(serializers.Serializer):
@@ -35,6 +38,8 @@ class ArticleSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=200)
     body = serializers.CharField(max_length=4000)
     hindi = serializers.BooleanField(required=False)
+    body_hi = serializers.CharField(max_length=4000, required=False, allow_blank=True)
+    category = serializers.ChoiceField(choices=ARTICLE_CATEGORIES, required=False)
 
 
 def get_template(request, code):
@@ -100,7 +105,7 @@ class ArticleListView(APIView):
     def get(self, request):
         if not services.can_read_articles(request.user):
             raise PermissionDenied('Your role can’t open the Knowledge base.')
-        return Response({'articles': [article_json(a) for a in Article.objects.all()],
+        return Response({'articles': [article_json(a) for a in Article.objects.all()], 'categories': ARTICLE_CATEGORIES,
                          'can_manage': services.can_manage_articles(request.user)})
 
     def post(self, request):
@@ -128,3 +133,13 @@ class ArticleDetailView(APIView):
     def delete(self, request, pk):
         services.delete_article(request, request.user, self._get(request, pk))
         return Response(status=http.HTTP_204_NO_CONTENT)
+
+
+class ArticleUseView(ArticleDetailView):
+    """Count one use (the answer was copied or pasted into a WhatsApp reply), so the most useful answers rise to the top."""
+
+    def post(self, request, pk):
+        article = self._get(request, pk)
+        Article.objects.filter(pk=article.pk).update(uses=article.uses + 1)
+        article.refresh_from_db()
+        return Response({'uses': article.uses})

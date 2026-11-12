@@ -91,6 +91,18 @@ class Referral(models.Model):
     paid_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
 
 
+class ReferralAsk(models.Model):
+    """An agent asked a client to refer friends (by WhatsApp, email or SMS). Kept so the screen can show when each client was last asked."""
+
+    case = models.ForeignKey('cases.Case', on_delete=models.CASCADE, related_name='referral_asks')
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    channel = models.CharField(max_length=20)
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-at', '-id']
+
+
 class BillingCall(models.Model):
     """A call Billing made (or tried) to a client about the estimate, a payment or bank details. Logged by hand after the call."""
 

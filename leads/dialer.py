@@ -67,6 +67,8 @@ class DialerView(APIView):
         today = LeadCall.objects.filter(by=request.user, at__gte=start)
         return Response({'queue': queue(request.user, chosen, now), 'counts': dict(counts), 'sets': [{'key': k, 'label': l} for k, l in QUEUE_SETS],
                          'outcomes': [{'key': k, 'label': l} for k, l in OUTCOMES], 'today': today.count(),
+                         'recent': [{'name': c.lead.name, 'lead_id': c.lead.lead_id, 'outcome': c.get_outcome_display(), 'minutes': c.minutes, 'at': c.at}
+                                    for c in LeadCall.objects.filter(by=request.user).select_related('lead').order_by('-at')[:8]],
                          'stats': {'calls': today.count(), 'connected': today.filter(outcome__in=CONNECTED).count(), 'minutes': sum(today.values_list('minutes', flat=True)),
                                    'callbacks': _base(request.user).filter(status='callback').count()}})
 
@@ -152,6 +154,29 @@ class AnalyticsView(APIView):
 
 # ---- the agent's Referrals page ----
 
+ASK_CHANNELS = ('WhatsApp', 'Email', 'SMS', 'Phone call')
+
+
+class AgentReferralAskView(APIView):
+    """The agent records that they asked a client to refer friends. The ask itself is sent by the agent (WhatsApp, email, SMS or a call)."""
+
+    def post(self, request):
+        from billing.models import ReferralAsk
+        from cases.models import Case
+        if not can(request.user, 'view') and request.user.role != Role.OWNER:
+            raise PermissionDenied('Your role can’t do this.')
+        case = Case.objects.filter(case_id=str(request.data.get('case', '')).upper()).exclude(ref_code='').first()
+        if scope(request.user) != ALL and case and case.agent_id != request.user.pk:
+            case = None
+        if not case:
+            raise ValidationError('That client is not one of yours.')
+        channel = request.data.get('channel')
+        if channel not in ASK_CHANNELS:
+            raise ValidationError('Choose how you asked.')
+        ReferralAsk.objects.create(case=case, by=request.user, channel=channel)
+        audit.record(request, 'referral.ask', f'Asked a client to refer friends ({channel})', f'{case.case_id} · {case.lead.name}')
+        return Response({'ok': True}, status=http.HTTP_201_CREATED)
+
 class AgentReferralsView(APIView):
     """Clients to ask for referrals: their link, how many friends came through it, and how many became paying clients."""
 
@@ -180,6 +205,10 @@ class AgentReferralsView(APIView):
                 row = per.setdefault(a.pk, {'name': a.full_name, 'friends': 0, 'won': 0})
                 row['friends'] += 1
                 row['won'] += 1 if won(r) else 0
+        from billing.models import ReferralAsk
+        asked = {}
+        for a in ReferralAsk.objects.filter(case__in=cases).select_related('by'):
+            asked.setdefault(a.case_id, a)  # newest first, so the first one seen is the last time
         status_of = lambda r: r.lead.case.get_status_display() if getattr(r.lead, 'case', None) else r.lead.get_status_display()
         return Response({
             'added': [{'name': r.lead.name, 'lead_id': r.lead.lead_id, 'by': r.referrer.lead.name, 'via': r.via, 'at': r.created_at, 'status': status_of(r)} for r in mine[:50]],
@@ -187,6 +216,7 @@ class AgentReferralsView(APIView):
             'by_agent': sorted(per.values(), key=lambda x: (-x['won'], -x['friends'])),
             'kpis': {'clients': len(cases), 'friends': len(refs), 'won': sum(1 for r in refs if won(r))},
             'clients': [{'case_id': c.case_id, 'name': c.lead.name, 'code': c.ref_code, 'link': f'{settings.PORTAL_URL}/?ref={c.ref_code}', 'status': c.get_status_display(),
+                         'last_asked': {'at': asked[c.pk].at, 'channel': asked[c.pk].channel, 'by': asked[c.pk].by.full_name if asked[c.pk].by else ''} if c.pk in asked else None,
                          'friends': len(by_case.get(c.pk, [])), 'won': sum(1 for r in by_case.get(c.pk, []) if won(r))} for c in cases],
             'friends': [{'name': r.lead.name, 'lead_id': r.lead.lead_id, 'by': r.referrer.lead.name, 'at': r.created_at,
                          'status': r.lead.case.get_status_display() if getattr(r.lead, 'case', None) else r.lead.get_status_display()} for r in refs[:100]]})

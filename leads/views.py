@@ -368,6 +368,6 @@ class LeadMetaView(APIView):
             'sources': [{'prefix': s.prefix, 'name': s.name} for s in LeadSource.objects.all()] if can_see_source(request.user) else [],
             'agents': [person(a) for a in services.agents()] if show_agents else [],
             'scope': scope(request.user),
-            'can': actions_for(request.user),
+            'can': {**actions_for(request.user), 'ref_add': referred.allowed(request.user)},
             'access_text': access_text(request.user),
         })

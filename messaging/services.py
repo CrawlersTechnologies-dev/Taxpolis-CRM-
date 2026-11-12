@@ -159,11 +159,12 @@ def _clean_article(data):
     title, body = (data.get('title') or '').strip(), (data.get('body') or '').strip()
     if len(title) < 3 or not body:
         raise ValidationError('Add a title and the answer.')
-    for text in (title, body):
+    body_hi = (data.get('body_hi') or '').strip()
+    for text in (title, body, body_hi):
         kind = sensitive_kind(text)
         if kind:
             raise ValidationError(f'The article seems to contain a {kind}. Remove it.')
-    return dict(title=title, body=body, hindi=bool(data.get('hindi')))
+    return dict(title=title, body=body, body_hi=body_hi, hindi=bool(body_hi) or bool(data.get('hindi')), category=data.get('category') or 'General')
 
 
 def _require_articles(profile):

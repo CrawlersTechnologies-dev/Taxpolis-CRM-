@@ -82,6 +82,14 @@ class DialerTests(LeadApiTestCase):
         self.assertEqual(funnel['Contacted'], 1)
         self.assertIn('Sent to Process', funnel)
 
+    def test_the_dialer_lists_my_recent_calls_newest_first(self):
+        self.log(self.lead_a, 'interested', minutes=4)
+        self.log(self.lead_a, 'no_answer')
+        recent = self.get('dialer').json()['recent']
+        self.assertEqual([r['outcome'] for r in recent], ['No answer', 'Interested'])
+        self.assertEqual(recent[1]['minutes'], 4)
+        self.assertEqual(self.get('dialer', self.dev).json()['recent'], [])  # another agent's calls are not mine
+
     def test_the_dialer_shows_todays_session_numbers(self):
         self.log(self.lead_a, 'interested', minutes=4)
         st = self.get('dialer').json()['stats']
@@ -99,6 +107,26 @@ class DialerTests(LeadApiTestCase):
         self.assertEqual([(x['name'], x['via']) for x in d['added']], [('Fred Friend', 'WhatsApp')])
         self.assertEqual(d['referred'][0]['agent'], 'Anita K.')
         self.assertEqual(d['by_agent'], [{'name': 'Anita K.', 'friends': 1, 'won': 0}])
+
+    def test_an_agent_records_asking_a_client_to_refer_and_the_screen_shows_when(self):
+        from cases import services as case_services
+        case = case_services.get_or_create_case(self.lead_a, self.anita, '1040')[0]
+        case.status, case.ref_code = 'in_progress', 'ANI11'
+        case.save()
+        self.assertIsNone(self.get('agent-referrals').json()['clients'][0]['last_asked'])
+        r = self.as_(self.anita).post('/api/leads/agent-referrals/ask', {'case': case.case_id, 'channel': 'WhatsApp'}, format='json')
+        self.assertEqual(r.status_code, 201)
+        asked = self.get('agent-referrals').json()['clients'][0]['last_asked']
+        self.assertEqual((asked['channel'], asked['by']), ('WhatsApp', 'Anita K.'))
+        self.assertTrue(AuditEntry.objects.filter(action='referral.ask').exists())
+        for bad in ({'case': case.case_id, 'channel': 'Pigeon'}, {'case': 'TX-0000', 'channel': 'Email'}):
+            self.assertEqual(self.as_(self.anita).post('/api/leads/agent-referrals/ask', bad, format='json').status_code, 400)
+        # another agent cannot record an ask for a client who is not theirs
+        self.assertEqual(self.as_(self.dev).post('/api/leads/agent-referrals/ask', {'case': case.case_id, 'channel': 'Email'}, format='json').status_code, 400)
+
+    def test_the_screens_can_ask_whether_this_person_may_add_a_referred_friend(self):
+        self.assertTrue(self.get('meta').json()['can']['ref_add'])  # agents may by default
+        self.assertFalse(self.get('meta', self.compliance).json()['can']['ref_add'])
 
     def test_agent_referrals_list_only_my_clients(self):
         self.assertEqual(self.get('agent-referrals').status_code, 200)

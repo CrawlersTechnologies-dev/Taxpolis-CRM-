@@ -52,6 +52,8 @@ class Article(models.Model):
     title = models.CharField(max_length=200)
     body = models.TextField()
     hindi = models.BooleanField(default=False)  # also available in Hindi
+    body_hi = models.TextField(blank=True)  # the answer in Hindi
+    category = models.CharField(max_length=30, default='General')  # one of ARTICLE_CATEGORIES
     uses = models.PositiveIntegerField(default=0)
     created_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     updated_at = models.DateTimeField(default=timezone.now)
