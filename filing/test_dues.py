@@ -168,7 +168,7 @@ class DirectDebitTests(DuesTestCase):
 
     def test_reusing_the_refund_account(self):
         from securedata.models import ProtectedDetails
-        ProtectedDetails.objects.create(lead=self.lead, bank_name='Wells Fargo', bank_routing=ROUTING, bank_account='555566667777', bank_last4='7777')
+        ProtectedDetails.objects.update_or_create(lead=self.lead, defaults=dict(bank_name='Wells Fargo', bank_routing=ROUTING, bank_account='555566667777', bank_last4='7777'))
         r = self.call(self.billing, 'put', self.base('/debit'), {'fed': 700, 'state': 0, 'same': True, 'date': FUTURE, 'via': 'Email', 'authorised': True})
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual((r.json()['debit']['bank'], r.json()['debit']['last4'], r.json()['debit']['same']), ('Wells Fargo', '7777', True))

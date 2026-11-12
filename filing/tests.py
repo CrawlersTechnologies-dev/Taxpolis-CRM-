@@ -26,6 +26,8 @@ class FilingTestCase(APITestCase):
         self.case = self.make_case(self.lead, '1040 + State')
 
     def make_case(self, lead, ret, status=CaseStatus.VERIFIED):
+        from securedata.models import ProtectedDetails
+        ProtectedDetails.objects.get_or_create(lead=lead, defaults={'ssn_last4': '1234'})  # an SSN is on file, so filing is not blocked
         case, _ = case_services.get_or_create_case(lead, self.agent, ret)
         case.status, case.exec_cpa, case.file_no = status, self.cpa, f'TP-{lead.pk:04d}'
         case.save()

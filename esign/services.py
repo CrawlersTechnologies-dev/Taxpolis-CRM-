@@ -43,6 +43,8 @@ def start(request, case, by, summary, instructions):
     if not can_act_on_case(by, case) or case.status != CaseStatus.IN_PROGRESS:
         raise PermissionDenied('Only the assigned CPA can finish filing work, and only while it is in progress.')
     summary, instructions = _text(summary, 'a work summary', 3, 1000), _text(instructions, 'instructions for Support', 3, 500)
+    from securedata.ssnrule import require_ssn
+    require_ssn(request, case, by, 'finish filing work')
     SignatureRequest.objects.create(case=case, work_summary=summary, sent_by=by)
     case.status, case.status_since, case.support_note = CaseStatus.ESIGN, timezone.now(), instructions
     case.save(update_fields=['status', 'status_since', 'support_note'])

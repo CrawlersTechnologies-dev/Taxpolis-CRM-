@@ -91,7 +91,7 @@ class ArchiveTests(AdminToolsTestCase):
         r = self.get(self.owner, f'/api/admin/filed-archive/{self.closed.case_id}')
         self.assertEqual(r.status_code, 200)
         d = r.json()
-        self.assertEqual(d['ssn4'], '0000')
+        self.assertEqual(d['ssn4'], '1234')
         self.assertNotIn('ssn"', json.dumps(d))
         self.assertTrue(d['docs'])
         self.assertTrue(AuditEntry.objects.filter(action='archive.view').exists())

@@ -35,6 +35,9 @@ class EsignTestCase(TestCase):
         mt = LeadSource.objects.get(prefix='MT')
         self.lead_a = Lead.objects.create(name='Aarav Mehta', phone='2145550101', email='aarav@x.com', source=mt, owner=self.anita)
         self.lead_r = Lead.objects.create(name='Rohit Sharma', phone='2145550102', email='rohit@x.com', source=mt, owner=self.rahul)
+        from securedata.models import ProtectedDetails
+        for l in (self.lead_a, self.lead_r):  # an SSN is on file, so filing steps are not blocked (see securedata/test_ssnrule.py)
+            ProtectedDetails.objects.create(lead=l, ssn_last4='1234')
         self.case_a, _ = case_services.get_or_create_case(self.lead_a, self.anita)
         self.case_r, _ = case_services.get_or_create_case(self.lead_r, self.rahul)
         self.support = self.person(Role.SUPPORT, 'Farah S.')

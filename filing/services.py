@@ -33,6 +33,8 @@ def file_return(request, case, by, refund_status, paper, e_filed, copy_shared):
         raise ValidationError('Pick the refund status.')
     if not (e_filed and copy_shared):
         raise ValidationError('Confirm that the return was submitted and that a copy was shared in the portal.')
+    from securedata.ssnrule import require_ssn
+    require_ssn(request, case, by, 'mark filed')
     now = timezone.now()
     method = METHODS[1] if paper else METHODS[0]
     CaseFiling.objects.create(case=case, filed_at=now, filed_by=by, method=method, fed_updated_at=now,

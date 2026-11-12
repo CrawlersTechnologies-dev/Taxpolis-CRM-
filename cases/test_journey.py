@@ -32,6 +32,9 @@ class WholeJourneyTests(APITestCase):
     def test_a_client_goes_from_lead_to_closed_case(self):
         lead = self.ok(self.owner, 'post', '/leads', {'name': 'Journey Client', 'phone': '4155550142', 'email': 'journey@example.com', 'visa': 'H1B', 'state': 'California', 'source': 'MT', 'owner': self.agent.pk})
         lead_id = lead['lead_id'] if 'lead_id' in lead else lead['id']
+        from securedata.models import ProtectedDetails
+        from leads.models import Lead
+        ProtectedDetails.objects.create(lead=Lead.objects.get(lead_id=lead_id), ssn_last4='4321')  # an SSN is on file
         case = self.ok(self.agent, 'post', f'/cases/from-lead/{lead_id}', {'return_type': 'Federal + State'})
         cid = case['id']
         self.assertEqual(case['status'], 'link_shared')
