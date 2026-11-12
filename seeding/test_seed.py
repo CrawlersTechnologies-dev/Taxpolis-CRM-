@@ -17,6 +17,9 @@ def run(*args):
     return out.getvalue()
 
 
+HISTORY_LEADS = 42  # 7 earlier-year clients + 35 more cases this year, made by seeding/extra.py
+
+
 class SeedDemoTests(TestCase):
     def setUp(self):
         # Real rows that must survive everything the command does.
@@ -28,7 +31,7 @@ class SeedDemoTests(TestCase):
     def test_seed_adds_marked_sample_data(self):
         run('--leads', '40')
         demo_leads = Lead.objects.filter(email_key__endswith='@' + DEMO_DOMAIN)
-        self.assertEqual(demo_leads.count(), 40)
+        self.assertEqual(demo_leads.count(), 40 + HISTORY_LEADS)  # the 40 asked for, plus the leads behind the sample history (see extra.py)
         self.assertEqual(Profile.objects.filter(email__endswith='@' + DEMO_DOMAIN).count(), 11)
         self.assertTrue(Task.objects.exists())
         self.assertTrue(Notification.objects.filter(recipient=self.owner).exists())
@@ -54,7 +57,7 @@ class SeedDemoTests(TestCase):
         run('--leads', '12')
         run('--wipe')
         run('--leads', '12')
-        self.assertEqual(Lead.objects.filter(email_key__endswith='@' + DEMO_DOMAIN).count(), 12)
+        self.assertEqual(Lead.objects.filter(email_key__endswith='@' + DEMO_DOMAIN).count(), 12 + HISTORY_LEADS)
 
     def test_bad_lead_count_is_refused(self):
         with self.assertRaises(CommandError):
@@ -123,3 +126,43 @@ class SeedClientActivityTests(TestCase):
         self.assertTrue(ClientActivity.objects.filter(event='upload').exists())
         run('--wipe')
         self.assertEqual(ClientActivity.objects.count(), 0)
+
+
+class SeedHistoryTests(TestCase):
+    """The richer sample data: earlier years, old-sheet files, every stage, and the features that need history."""
+
+    def setUp(self):
+        Profile.objects.create(email='boss@real.com', full_name='Boss', role=Role.OWNER, status='active')
+        run('--leads', '40')
+
+    def test_returning_clients_have_last_years_file_and_old_sheet_files(self):
+        from cases.models import Case, current_tax_year
+        from filing.models import PastFile
+        earlier = Case.objects.filter(tax_year=current_tax_year() - 1, status='closed')
+        self.assertEqual(earlier.count(), 7)
+        self.assertTrue(all(c.exec_cpa_id and c.agent_id and c.invoice.paid > 0 for c in earlier))  # who handled it, and what the client paid
+        self.assertEqual(PastFile.objects.filter(note='[sample]').count(), 11)
+        linked = Case.objects.exclude(old_file_nos='').filter(tax_year=current_tax_year())
+        self.assertGreaterEqual(linked.count(), 3)  # returning clients whose old file is already linked
+        self.assertEqual(sum(1 for c in linked if c.old_file_nos.split(',')[0].startswith('TP-18')), linked.count())
+
+    def test_every_stage_is_represented_with_the_states_the_screens_filter_on(self):
+        from cases.models import Case
+        from filing.models import CaseFiling
+        got = set(Case.objects.values_list('status', flat=True))
+        self.assertTrue({'link_shared', 'submitted', 'returned', 'resubmission', 'cpa_review', 'billing', 'invoiced', 'paid', 'in_progress', 'esign', 'verified', 'filed', 'closed'} <= got)
+        self.assertTrue({'received', 'accepted', 'rejected', 'done', 'filed'} <= set(CaseFiling.objects.values_list('fed_status', flat=True)))
+        self.assertTrue(Case.objects.filter(return_kind='AMD').exists() and Case.objects.filter(extension_filed=True).exists())
+        self.assertTrue(CaseFiling.objects.filter(method='Paper filing').exists())
+        self.assertTrue(Case.objects.exclude(bill_disposition='').exists())
+        self.assertGreaterEqual(len({tuple(c.file_types) for c in Case.objects.all()}), 4)  # several file types, including none set
+
+    def test_money_referrals_and_hr_history_exist_and_wipe_cleanly(self):
+        from billing.models import Invoice, Payment, Referral, ReferralAsk
+        from filing.models import PastFile
+        from hr.models import Incentive
+        self.assertTrue(Invoice.objects.exists() and Payment.objects.count() > 5)
+        self.assertTrue(Referral.objects.filter(paid_at__isnull=False).exists() and ReferralAsk.objects.exists())
+        self.assertEqual({i.status for i in Incentive.objects.all()}, {'approved', 'pending', 'rejected'})
+        run('--wipe')
+        self.assertEqual((PastFile.objects.count(), Incentive.objects.count(), Referral.objects.count()), (0, 0, 0))

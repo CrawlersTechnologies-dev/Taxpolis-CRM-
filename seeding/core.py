@@ -65,6 +65,8 @@ def wipe():
     Invoice.objects.filter(case__lead__email_key__endswith='@' + DEMO_DOMAIN).delete()
     Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).delete()
     StrayMessage.objects.filter(phone__startswith=STRAY_PREFIX).delete()  # sample unknown WhatsApp numbers
+    from filing.models import PastFile
+    PastFile.objects.filter(note='[sample]').delete()  # sample old-sheet files
     # Any chat with a demo person in it (the real Owner's chats with real colleagues are left alone).
     Channel.objects.filter(members__profile__email__iendswith='@' + DEMO_DOMAIN).distinct().delete()
     # Templates and articles made by demo staff (their rows would otherwise be left behind without an author).
@@ -563,6 +565,9 @@ def seed(lead_count=120):
                                            notes='Sample call')
             LeadCall.objects.filter(pk=call.pk).update(at=now - timedelta(days=random.randint(0, 9), hours=random.randint(0, 8), minutes=random.randint(0, 59)))
 
+    from .extra import enrich
+    extra_info = enrich(created, staff, now, rng, owner)  # earlier-year files, old-sheet files and more cases in every stage
+
     # What the sample clients did (opened the link, uploaded, signed, paid ...), so Owner → Client activity has a feed to show. No notifications are sent for these.
     from portal.activity import ClientActivity
     stage = {s.value: i for i, s in enumerate(CaseStatus)}
@@ -581,5 +586,5 @@ def seed(lead_count=120):
         for lead in mine[:4]:
             Notification.objects.create(recipient=person, text=f'New lead assigned: {lead.name} (sample data)', lead=lead)
             notified += 1
-    return {'staff': len(staff), 'leads': len(created), 'made-up protected details': protected, 'tasks': Task.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(),
+    return {**extra_info, 'staff': len(staff), 'leads': len(created), 'made-up protected details': protected, 'tasks': Task.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(),
             'late-stage cases': len(free_leads), 'chats': Channel.objects.filter(members__profile__email__iendswith='@' + DEMO_DOMAIN).distinct().count(), 'messages': ClientMessage.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'templates': len(templates), 'articles': len(articles), 'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'internal tickets': InhouseTicket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}
