@@ -1,0 +1,62 @@
+from rest_framework.test import APITestCase
+
+from accounts.models import Profile, Role
+from leads.models import LeadSource
+from signin.tokens import issue_token
+
+from .models import Case, CaseStatus
+
+
+class WholeJourneyTests(APITestCase):
+    """One client from a new lead to a closed case, every step done through the API by the role that owns it."""
+
+    def setUp(self):
+        mk = lambda e, r, n: Profile.objects.create(email=e, role=r, full_name=n, status='active')
+        self.owner = mk('boss@firm.test', Role.OWNER, 'Boss')
+        self.agent = mk('anita@firm.test', Role.CALLER, 'Anita K.')
+        self.process = mk('nandini@firm.test', Role.PROCESS, 'Nandini P.')
+        self.cpa = mk('meera@firm.test', Role.CPA, 'Meera Rao')
+        self.billing = mk('kiran@firm.test', Role.BILLING, 'Kiran B.')
+        self.support = mk('farah@firm.test', Role.SUPPORT, 'Farah S.')
+        LeadSource.objects.get_or_create(prefix='MT', defaults={'name': 'Meta Ads', 'next_number': 1000})
+
+    def api(self, who, method, path, body=None):
+        r = getattr(self.client, method)('/api' + path, body or {}, format='json', HTTP_AUTHORIZATION='Bearer ' + issue_token(who)[0])
+        return r
+
+    def ok(self, who, method, path, body=None, code=(200, 201)):
+        r = self.api(who, method, path, body)
+        self.assertIn(r.status_code, code, f'{who.role} {method} {path} -> {r.status_code} {r.content[:300]}')
+        return r.json() if r.content else {}
+
+    def test_a_client_goes_from_lead_to_closed_case(self):
+        lead = self.ok(self.owner, 'post', '/leads', {'name': 'Journey Client', 'phone': '4155550142', 'email': 'journey@example.com', 'visa': 'H1B', 'state': 'California', 'source': 'MT', 'owner': self.agent.pk})
+        lead_id = lead['lead_id'] if 'lead_id' in lead else lead['id']
+        case = self.ok(self.agent, 'post', f'/cases/from-lead/{lead_id}', {'return_type': 'Federal + State'})
+        cid = case['id']
+        self.assertEqual(case['status'], 'link_shared')
+        self.ok(self.agent, 'post', f'/cases/{cid}/external-docs')                        # the documents arrived
+        self.assertEqual(self.ok(self.agent, 'get', f'/cases/{cid}')['status'], 'submitted')
+        self.ok(self.process, 'post', f'/cases/{cid}/docs/approve-all')
+        d = self.ok(self.process, 'post', f'/cases/{cid}/approve', {'cpa': self.cpa.pk, 'file_no': 'TP-7001', 'old_files': ['TP-0100']})
+        self.assertEqual((d['status'], d['oldFileNos']), ('cpa_review', ['TP-0100']))
+        self.assertIn(cid, [c['id'] for c in self.ok(self.cpa, 'get', '/cases')['results']])
+        d = self.ok(self.cpa, 'post', f'/cases/{cid}/quote', {'lines': [{'svc': 'Federal 1040', 'amt': 220}, {'svc': 'State return', 'amt': 90}], 'note': 'Standard'})
+        self.assertEqual(d['status'], 'billing')
+        self.ok(self.billing, 'post', f'/cases/{cid}/billing-note', {'disposition': 'estsent', 'remark': 'Sent the estimate'})
+        d = self.ok(self.billing, 'post', f'/cases/{cid}/invoice', {'discount': 0, 'channel': 'Email + portal'})
+        self.assertEqual(d['status'], 'invoiced')
+        d = self.ok(self.billing, 'post', f'/cases/{cid}/payments', {'amount': d['invoice']['fee'], 'method': 'Zelle'})
+        self.assertEqual(d['status'], 'paid')
+        d = self.ok(self.billing, 'post', f'/cases/{cid}/confirm-payment', {'cpa': self.cpa.pk})
+        self.assertEqual(d['status'], 'in_progress')
+        self.ok(self.cpa, 'post', f'/esign/{cid}/start', {'summary': 'Federal and state refund', 'instructions': 'Sign Form 8879'})
+        self.assertEqual(self.ok(self.cpa, 'get', f'/cases/{cid}')['status'], 'esign')
+        self.ok(self.support, 'post', f'/esign/{cid}/contact', {'channel': 'Phone call', 'note': 'Client will sign today'})
+        self.ok(self.support, 'post', f'/esign/{cid}/signed', {'name': 'Journey Client', 'via': 'Email'})
+        self.ok(self.support, 'post', f'/esign/{cid}/verify')
+        self.assertEqual(self.ok(self.cpa, 'get', f'/cases/{cid}')['status'], 'verified')
+        d = self.ok(self.cpa, 'post', f'/filing/{cid}/file', {'refund_status': 'refund', 'e_filed': True, 'copy_shared': True})
+        self.assertEqual(d['status'], 'filed')
+        d = self.ok(self.support, 'post', f'/filing/{cid}/inform')
+        self.assertEqual(Case.objects.get(case_id=cid).status, CaseStatus.CLOSED)
