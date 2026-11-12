@@ -15,8 +15,16 @@ EMAIL = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 LIMITS = {'text': 200, 'textarea': 2000, 'tel': 30, 'email': 120}
 
 
-def load(case):
-    q = Questionnaire.objects.filter(case=case).first()
+def load(case, cached=False):
+    """The saved answers. `cached=True` uses the questionnaire already loaded with the case (the case list does this for every row);
+    everything else asks the database, so it always sees the latest save."""
+    if cached:
+        try:
+            q = case.questionnaire
+        except Questionnaire.DoesNotExist:
+            q = None
+    else:
+        q = Questionnaire.objects.filter(case=case).first()
     return json.loads(q.answers) if q and q.answers else {}
 
 
@@ -241,8 +249,8 @@ def family_state(answers):
             'spouse': married, 'dependants': len(deps), 'complete': have >= need and us}
 
 
-def family_for(case):
-    return family_state({**prefill(case), **load(case)})
+def family_for(case, cached=False):
+    return family_state({**prefill(case), **load(case, cached)})
 
 
 COLLECT_TASK = 'Collect SSN / ITIN: '

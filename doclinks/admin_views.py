@@ -6,6 +6,7 @@ A link's secret is stored only as a hash, so an existing link can never be shown
 from datetime import date, datetime, time, timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status as http
 from rest_framework.exceptions import PermissionDenied
@@ -52,7 +53,8 @@ def row(case, link):
 
 
 def rows():
-    cases = Case.objects.select_related('lead', 'agent').prefetch_related('docs', 'doc_links__created_by').order_by('-created_at')
+    # Only the cases that have a link, or are still at the upload stage: a filed return has neither, so it is never loaded.
+    cases = Case.objects.filter(Q(doc_links__isnull=False) | Q(status__in=services.UPLOAD_STATUSES)).distinct().select_related('lead', 'agent').prefetch_related('docs', 'doc_links__created_by').order_by('-created_at')
     out = []
     for c in cases:
         link = next(iter(c.doc_links.all()), None)  # newest first

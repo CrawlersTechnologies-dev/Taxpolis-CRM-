@@ -23,6 +23,7 @@ from .permissions import ALL, can, scope, visible_leads
 OUTCOMES = [('interested', 'Interested'), ('callback', 'Call back'), ('no_answer', 'No answer'), ('not_interested', 'Not interested'), ('wrong', 'Wrong number'), ('dnc', 'Do not call')]
 OUTCOME_KEYS = [k for k, _ in OUTCOMES]
 CONNECTED = ('interested', 'callback', 'not_interested')
+QUEUE_LIMIT = 100  # the next calls shown at once; the counts still cover the whole queue
 QUEUE_SETS = [('new', 'New'), ('no_answer', 'No answer'), ('callback', 'Call back'), ('interested', 'Interested')]
 SET_KEYS = [k for k, _ in QUEUE_SETS]
 
@@ -52,7 +53,7 @@ def queue(user, chosen, now):
     rows.sort(key=lambda r: r['_k'])
     for r in rows:
         r.pop('_k')
-    return rows
+    return rows[:QUEUE_LIMIT]
 
 
 class DialerView(APIView):
@@ -65,7 +66,7 @@ class DialerView(APIView):
         counts['all'] = sum(counts.values())
         start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
         today = LeadCall.objects.filter(by=request.user, at__gte=start)
-        return Response({'queue': queue(request.user, chosen, now), 'counts': dict(counts), 'sets': [{'key': k, 'label': l} for k, l in QUEUE_SETS],
+        return Response({'queue': queue(request.user, chosen, now), 'queue_total': counts.get(chosen, 0), 'counts': dict(counts), 'sets': [{'key': k, 'label': l} for k, l in QUEUE_SETS],
                          'outcomes': [{'key': k, 'label': l} for k, l in OUTCOMES], 'today': today.count(),
                          'recent': [{'name': c.lead.name, 'lead_id': c.lead.lead_id, 'outcome': c.get_outcome_display(), 'minutes': c.minutes, 'at': c.at}
                                     for c in LeadCall.objects.filter(by=request.user).select_related('lead').order_by('-at')[:8]],

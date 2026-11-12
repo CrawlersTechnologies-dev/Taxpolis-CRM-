@@ -82,6 +82,16 @@ class DialerTests(LeadApiTestCase):
         self.assertEqual(funnel['Contacted'], 1)
         self.assertIn('Sent to Process', funnel)
 
+    def test_a_long_queue_shows_only_the_next_calls_but_counts_all_of_them(self):
+        from unittest import mock
+        for i in range(5):
+            Lead.objects.create(name=f'Extra {i}', phone=f'31055502{i:02d}', source=self.mt, owner=self.anita, status='new')
+        with mock.patch('leads.dialer.QUEUE_LIMIT', 3):
+            d = self.get('dialer').json()
+        self.assertEqual(len(d['queue']), 3)
+        self.assertGreaterEqual(d['queue_total'], 5)
+        self.assertEqual(d['counts']['all'], d['queue_total'])
+
     def test_the_dialer_lists_my_recent_calls_newest_first(self):
         self.log(self.lead_a, 'interested', minutes=4)
         self.log(self.lead_a, 'no_answer')

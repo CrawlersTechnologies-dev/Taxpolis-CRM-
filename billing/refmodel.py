@@ -92,8 +92,14 @@ def fee_offer():
     return o
 
 
-def friend_off_for(lead, current=None):
-    """What the referred friend gets off the first invoice (0 when nobody referred them)."""
-    if not Referral.objects.filter(lead=lead).exists():
+def friend_off_for(lead, current=None, cached=False):
+    """What the referred friend gets off the first invoice (0 when nobody referred them). `cached=True` uses the referral already loaded
+    with the lead (the case list); otherwise the database is asked, so a new referral is always seen."""
+    if cached:
+        try:
+            lead.referral
+        except Referral.DoesNotExist:
+            return Decimal('0')
+    elif not Referral.objects.filter(lead=lead).exists():
         return Decimal('0')
     return (current or rule()).friend_off

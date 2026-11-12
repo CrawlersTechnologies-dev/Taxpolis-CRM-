@@ -21,7 +21,7 @@ class CaseDocumentSerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'status', 'file', 'ver', 't', 'via', 'remark', 'stored']
 
     def get_stored(self, obj):
-        return obj.stored_files.exists()
+        return bool(obj.stored_files.all())  # .all() so a prefetch is used when the list loaded the files in one go
 
     def get_t(self, obj):
         return to_ms(obj.uploaded_at)
@@ -187,14 +187,14 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         if getattr(obj, 'invoice', None):
             return 0
         from billing.refmodel import friend_off_for
-        return float(friend_off_for(obj.lead))
+        return float(friend_off_for(obj.lead, cached=True))
 
     def get_family(self, obj):
         who = phones.viewer()
         if who is not None and who.role not in ('owner', 'billing', 'cpa', 'process', 'support'):
             return None
         from questionnaire.services import family_for
-        return family_for(obj)
+        return family_for(obj, cached=True)
 
     def get_docsIn(self, obj):
         return {'t': to_ms(obj.docs_in_at), 'n': obj.docs_in_count} if obj.docs_in_at else None

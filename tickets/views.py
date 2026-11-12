@@ -89,45 +89,60 @@ class TeamSerializer(serializers.Serializer):
     team = serializers.CharField(max_length=20)
 
 
+def due_expr():
+    """When each ticket's first answer is due (created + the SLA hours for its priority), worked out in the database."""
+    from django.db.models import Case as SqlCase, DateTimeField, DurationField, ExpressionWrapper, F, Value, When
+    from .models import SLA_HOURS
+    hours = SqlCase(*[When(priority=p, then=Value(timedelta(hours=h))) for p, h in SLA_HOURS.items()], default=Value(timedelta(hours=24)), output_field=DurationField())
+    return ExpressionWrapper(F('created_at') + hours, output_field=DateTimeField())
+
+
+PAGE = 50
+
+
 class TicketListView(APIView):
+    """The ticket list, filtered, counted and paged in the database, so it stays fast with thousands of tickets."""
+
     def get(self, request):
+        from django.db.models import Avg, DurationField, ExpressionWrapper, F
         now = timezone.now()
-        qs = visible_tickets(request.user, Ticket.objects.select_related('lead', 'owner', 'raised_by'))
+        me = request.user
+        base = visible_tickets(me, Ticket.objects.select_related('lead', 'owner', 'raised_by')).annotate(due=due_expr())
         q = request.query_params.get('q', '').strip()
         if q:
-            qs = qs.filter(Q(ticket_id__icontains=q) | Q(subject__icontains=q) | Q(lead__name__icontains=q) | Q(lead__lead_id__icontains=q))
-        everything = list(qs)
-        me = request.user
-
+            base = base.filter(Q(ticket_id__icontains=q) | Q(subject__icontains=q) | Q(lead__name__icontains=q) | Q(lead__lead_id__icontains=q))
         tests = {
-            'open': lambda t: t.status == 'open',
-            'risk': lambda t: t.status == 'open' and t.sla_due - now < HOUR,
-            'mine': lambda t: t.status == 'open' and t.owner_id == me.id,
-            'closed': lambda t: t.status == 'closed',
+            'open': Q(status='open'),
+            'risk': Q(status='open', due__lt=now + HOUR),
+            'mine': Q(status='open', owner=me),
+            'closed': Q(status='closed'),
         }
         flt = request.query_params.get('filter', 'open')
         source = request.query_params.get('source', 'all')
         if flt not in tests:
             raise ValidationError('Unknown filter.')
-        in_source = lambda t: source == 'all' or t.source == source
-        rows = [t for t in everything if tests[flt](t) and in_source(t)]
-        if request.query_params.get('sort') == 'new':
-            rows.sort(key=lambda t: t.created_at, reverse=True)
-        else:
-            rows.sort(key=lambda t: t.sla_due)
+        in_source = Q() if source == 'all' else Q(source=source)
+        rows = base.filter(tests[flt] & in_source)
+        rows = rows.order_by('-created_at', 'id') if request.query_params.get('sort') == 'new' else rows.order_by('due', 'id')
+        total = rows.count()
+        size = min(200, max(1, int(request.query_params['page_size']))) if request.query_params.get('page_size', '').isdigit() else PAGE
+        pages = max(1, -(-total // size))
+        page = min(max(1, int(request.query_params['page'])), pages) if request.query_params.get('page', '').isdigit() else 1
 
-        opened = [t for t in everything if t.status == 'open']
-        answered = [t for t in everything if t.first_response_at]
-        rated = [t.csat for t in everything if t.csat]
+        opened = base.filter(tests['open'])
+        answered = base.filter(first_response_at__isnull=False)
+        avg_response = answered.aggregate(a=Avg(ExpressionWrapper(F('first_response_at') - F('created_at'), output_field=DurationField())))['a']
+        rated = base.filter(csat__isnull=False).aggregate(a=Avg('csat'))['a']
         return Response({
-            'tickets': [summary(t, now) for t in rows],
-            'counts': {k: sum(1 for t in everything if tests[k](t) and in_source(t)) for k in FILTERS},
-            'source_counts': {k: sum(1 for t in everything if tests[flt](t) and (k == 'all' or t.source == k)) for k in ['all'] + SOURCES},
+            'tickets': [summary(t, now) for t in rows[(page - 1) * size:page * size]],
+            'total': total, 'page': page, 'pages': pages, 'page_size': size,
+            'counts': {k: base.filter(tests[k] & in_source).count() for k in FILTERS},
+            'source_counts': {k: base.filter(tests[flt] & (Q() if k == 'all' else Q(source=k))).count() for k in ['all'] + SOURCES},
             'kpis': {
-                'open': len(opened), 'by_teams': sum(1 for t in opened if t.source != 'client'),
-                'at_risk': sum(1 for t in opened if tests['risk'](t)),
-                'first_response_minutes': round(sum((t.first_response_at - t.created_at).total_seconds() for t in answered) / len(answered) / 60) if answered else None,
-                'csat': round(sum(rated) / len(rated), 1) if rated else None,
+                'open': opened.count(), 'by_teams': opened.exclude(source='client').count(),
+                'at_risk': base.filter(tests['risk']).count(),
+                'first_response_minutes': round(avg_response.total_seconds() / 60) if avg_response is not None else None,
+                'csat': round(rated, 1) if rated is not None else None,
             },
             'can_work': can_work(me), 'can_raise': can_raise(me),
         })

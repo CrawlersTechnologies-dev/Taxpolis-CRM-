@@ -69,6 +69,9 @@ class SimulateSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_blank=True, max_length=150)
 
 
+THREAD_LIMIT = 100
+
+
 class InboxView(APIView):
     """Every WhatsApp thread this person may see: clients, plus numbers that match no lead."""
 
@@ -113,7 +116,7 @@ class InboxView(APIView):
         flt = request.query_params.get('filter', 'all')
         shown = [t for t in threads if flt == 'all' or (flt == 'needs_reply' and t['needs_reply']) or (flt == 'unknown' and t['lead_id'] is None)]
         return Response({
-            'threads': shown,
+            'threads': shown[:THREAD_LIMIT], 'shown_of': len(shown),  # the newest conversations; search finds older ones
             'counts': {'all': len(threads), 'needs_reply': sum(t['needs_reply'] for t in threads), 'unknown': sum(t['lead_id'] is None for t in threads)},
             'connected': False, 'webhook_ready': whatsapp.configured(),
             'can_simulate': settings.DEBUG and request.user.role == Role.OWNER,

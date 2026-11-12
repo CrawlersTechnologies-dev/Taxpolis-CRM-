@@ -12,7 +12,7 @@ from accounts.roleperms import has
 from audit import core as audit
 from leads.models import Lead
 
-from . import filetypes, services
+from . import filetypes, listing, services
 from .models import BILL_DISPOSITIONS, Case, CaseEvent, CaseStatus, DocField
 from .permissions import can_act_on_case, can_edit_file_info, can_fix_file_numbers, visible_cases_queryset
 from .serializers import CaseDetailSerializer
@@ -37,14 +37,19 @@ def get_case(request, case_id):
     return get_object_or_404(base, case_id=case_id.upper())
 
 
+def with_related(qs):
+    """Load everything the case list needs in a handful of queries, instead of a set of queries for every case."""
+    return qs.select_related('lead', 'lead__protected', 'lead__referral', 'agent', 'review_cpa', 'exec_cpa', 'filing_record', 'filing_record__filed_by',
+                             'quote', 'quote__by', 'invoice', 'signature', 'questionnaire').prefetch_related(
+        'docs', 'docs__stored_files', 'reviews__by', 'history__by', 'filing_record__informed', 'invoice__payments', 'signature__contacts__by')
+
+
 class CaseListView(APIView):
     """List all cases visible to this user with optional filtering and search."""
 
     def get(self, request):
-        qs = visible_cases_queryset(
-            request.user,
-            Case.objects.select_related('lead', 'agent', 'review_cpa', 'exec_cpa', 'filing_record').prefetch_related('docs', 'reviews', 'history', 'filing_record__informed')
-        )
+        qs = visible_cases_queryset(request.user, with_related(Case.objects.all()))
+        everything = qs  # what this person may see, before search or any narrowing: the counts are about this
 
         q = request.query_params.get('q', '').strip()
         if q:
@@ -59,16 +64,27 @@ class CaseListView(APIView):
                 filetypes.search_q(q, phones.can_see_full())
             )
 
-        stage_filter = request.query_params.get('filter')
-        if stage_filter == 'open':
-            qs = qs.exclude(status=CaseStatus.CLOSED)
-        elif stage_filter == 'process':
-            qs = qs.filter(status=CaseStatus.SUBMITTED)
-        elif stage_filter == 'returned':
+        params = request.query_params
+        if params.get('filter') == 'returned':  # the older name for two stages together
             qs = qs.filter(status__in=[CaseStatus.RETURNED, CaseStatus.RESUBMISSION])
+        qs = listing.apply(qs, params, request.user)
+        rows, info = listing.page_of(qs, params)
+        out = {'results': CaseDetailSerializer(rows, many=True).data, **info}
+        if params.get('counts') == '1':
+            out['by_status'], out['chips'] = listing.counts(everything, request.user, [s for s in (params.get('exclude') or '').split(',') if s], filed=params.get('filed_counts') == '1')
+        return Response(out)
 
-        data = CaseDetailSerializer(qs, many=True).data
-        return Response({'results': data, 'total': len(data)})
+
+class ReviewStatsView(APIView):
+    """Process's return rate: how many of all reviews sent the file back. A single number, so the screen does not need every case."""
+
+    def get(self, request):
+        if request.user.role not in (Role.PROCESS, Role.OWNER):
+            raise PermissionDenied('Only Process can open this.')
+        from .models import CaseReview
+        total = CaseReview.objects.count()
+        returned = CaseReview.objects.filter(result='returned').count()
+        return Response({'reviews': total, 'returned': returned, 'return_rate': round(returned / total * 100) if total else 0})
 
 
 class CaseDetailView(APIView):
