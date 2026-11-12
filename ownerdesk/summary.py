@@ -12,7 +12,7 @@ from audit.models import AuditEntry
 from billing.models import Invoice, Payment
 from cases.models import Case, CaseReview, CaseStatus
 from compliance import review as comp_review, scan, watch
-from leads.models import Lead, LeadEvent
+from leads.models import Lead, LeadCall, LeadEvent
 from tickets.models import Ticket
 
 DAY = timedelta(days=1)
@@ -123,11 +123,20 @@ def daily(now):
     n = lambda s: Case.objects.filter(status=s).count()
     lines = [f'Leads to cases: {k["leads"]} to {k["cases"]} ({k["conversion"]}% conversion)', f'Open cases: {k["open_cases"]} ({k["overdue_cases"]} overdue)',
              f'Tickets open: {k["tickets_open"]}', f'Average cycle time: {str(k["cycle_days"]) + " d" if k["cycle_days"] is not None else "-"}',
-             f'New leads today: {Lead.objects.filter(created_at__gte=start).count()} · Call notes today: {LeadEvent.objects.filter(kind="remark", at__gte=start).count()}',
+             f'New leads today: {Lead.objects.filter(created_at__gte=start).count()} · Calls today: {LeadCall.objects.filter(at__gte=timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)).count()}',
              f'Process queue: {n("submitted")} · Billing: {n("billing") + n("paid")} · Signatures pending: {n("esign")}']
     r = d['revenue']
     lines.insert(2, f'Revenue received this month: ${r["month"]:,.2f} (this week ${r["week"]:,.2f}) · Outstanding: ${r["outstanding"]:,.2f} on {r["outstanding_count"]} invoices ({r["overdue"]} overdue)')
     return {'lines': lines, 'exceptions': d['exceptions'], 'billing_connected': True}
+
+
+def today_state(p, now):
+    """Present if the person clocked in today (India time), Absent if they are on the HR list but did not, and '' if they are not an HR employee."""
+    from hr import calc
+    from hr.models import Attendance, Employee
+    if not Employee.objects.filter(profile=p).exists():
+        return ''
+    return 'Present' if Attendance.objects.filter(profile=p, date=calc.ist(now).date()).exists() else 'Absent'
 
 
 def scorecards(now):
@@ -141,7 +150,8 @@ def scorecards(now):
         mine = [i for i in flags if i['by_id'] == p.pk]
         score = max(0, 100 - sum(i['state'] == 'violation' for i in mine) * 15 - sum(i['state'] == 'open' for i in mine) * 6)
         if p.role == 'caller':
-            output = f'{LeadEvent.objects.filter(by=p, kind="remark").count()} call notes · {Case.objects.filter(agent=p).count()} links shared'
+            calls = LeadCall.objects.filter(by=p).count()
+            output = f'{calls} call{"" if calls == 1 else "s"} · {Case.objects.filter(agent=p).count()} links shared'
         elif p.role == 'process':
             output = f'{CaseReview.objects.filter(by=p).count()} reviews'
         elif p.role == 'cpa':
@@ -152,5 +162,5 @@ def scorecards(now):
         else:
             signed = SignatureRequest.objects.filter(Q(sent_by=p) | Q(recorded_by=p) | Q(verified_by=p)).count()
             output = f'{Ticket.objects.filter(owner=p, status="closed").count()} tickets closed · {signed} signature steps'
-        rows.append({'id': p.pk, 'name': p.full_name, 'role': p.role, 'output': output, 'compliance': score})
+        rows.append({'id': p.pk, 'name': p.full_name, 'role': p.role, 'output': output, 'compliance': score, 'today': today_state(p, now)})
     return rows

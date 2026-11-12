@@ -9,6 +9,7 @@ urlpatterns = [
     path('hr/employees/<str:emp_id>/break-notify', views.BreakNotifyView.as_view(), name='hr-break-notify'),
     path('hr/breaks', views.BreaksView.as_view(), name='hr-breaks'),
     path('hr/live', views.LiveBoardView.as_view(), name='hr-live'),
+    path('hr/live/nudge', views.NudgeView.as_view(), name='hr-live-nudge'),
     path('hr/me/attendance', views.MyAttendanceView.as_view(), name='hr-me'),
     path('hr/me/clock-in', views.ClockInView.as_view(), name='hr-clock-in'),
     path('hr/me/clock-out', views.ClockOutView.as_view(), name='hr-clock-out'),

@@ -142,6 +142,17 @@ class LiveBoardTests(HrTestCase):
     def board(self):
         return self.mgr('get', 'live').json()
 
+    def test_the_board_shows_calls_today_and_a_nudge_reaches_the_person(self):
+        from leads.models import LeadCall
+        from work.models import Notification
+        LeadCall.objects.create(lead=self.lead_a, by=self.anita, outcome='no_answer')
+        row = next(r for r in self.board()['rows'] if r['profile_id'] == self.anita.pk)
+        self.assertEqual(row['activity'], '1 call today')
+        self.assertEqual(self.mgr('post', 'live/nudge', {'profile': self.anita.pk}).status_code, 201)
+        self.assertTrue(Notification.objects.filter(recipient=self.anita, text__contains='are you coming in').exists())
+        self.assertEqual(self.mgr('post', 'live/nudge', {'profile': self.anita.pk}, who=self.anita).status_code, 403)
+        self.assertEqual(self.mgr('post', 'live/nudge', {'profile': 99999}).status_code, 400)
+
     def today(self):
         return calc.ist(timezone.now()).date()
 

@@ -554,6 +554,17 @@ def seed(lead_count=120):
                                            notes='Sample call')
             LeadCall.objects.filter(pk=call.pk).update(at=now - timedelta(days=random.randint(0, 9), hours=random.randint(0, 8), minutes=random.randint(0, 59)))
 
+    # What the sample clients did (opened the link, uploaded, signed, paid ...), so Owner → Client activity has a feed to show. No notifications are sent for these.
+    from portal.activity import ClientActivity
+    stage = {s.value: i for i, s in enumerate(CaseStatus)}
+    steps = [('link', 0), ('upload', 1), ('submit', 1), ('portal', 4), ('estimate', 5), ('pay', stage['paid']), ('sign', stage['verified']), ('refund', stage['filed'])]
+    for case in Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).select_related('lead'):
+        reached = stage.get(case.status, 0)
+        for event, need in steps:
+            if reached >= need:
+                row = ClientActivity.objects.create(event=event, lead=case.lead, case=case, detail='W-2' if event == 'upload' else 'IRS' if event == 'refund' else '')
+                ClientActivity.objects.filter(pk=row.pk).update(at=now - timedelta(days=random.randint(0, 9), hours=random.randint(0, 20), minutes=random.randint(0, 59)))
+
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0
     for person in [p for p in real if p.role in (Role.OWNER, Role.CALLER)]:

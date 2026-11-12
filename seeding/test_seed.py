@@ -112,3 +112,14 @@ class SeedCallsTests(TestCase):
         self.assertTrue(all(c.by_id and c.at > timezone.now() - timedelta(days=11) for c in calls))
         run('--wipe')
         self.assertEqual(LeadCall.objects.count(), 0)
+
+
+class SeedClientActivityTests(TestCase):
+    def test_sample_clients_have_an_activity_feed_that_is_wiped_with_the_rest(self):
+        from portal.activity import ClientActivity
+        Profile.objects.create(email='boss@real.com', full_name='Boss', role=Role.OWNER, status='active')
+        run('--leads', '40')
+        self.assertGreater(ClientActivity.objects.count(), 10)
+        self.assertTrue(ClientActivity.objects.filter(event='upload').exists())
+        run('--wipe')
+        self.assertEqual(ClientActivity.objects.count(), 0)

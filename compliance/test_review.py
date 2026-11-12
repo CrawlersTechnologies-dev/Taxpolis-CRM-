@@ -33,3 +33,26 @@ class ReviewTests(LeadApiTestCase):
         self.assertEqual(self.as_(self.support).post(f'/api/compliance/review/email/{self.bad.pk}', {'status': 'clean'}, format='json').status_code, 403)
         self.assertEqual(self.as_(self.compliance).post('/api/compliance/review/email/99999', {'status': 'clean'}, format='json').status_code, 404)
         self.assertEqual(self.as_(self.compliance).post(f'/api/compliance/review/sms/{self.bad.pk}', {'status': 'clean'}, format='json').status_code, 404)
+
+
+class DialerCallReviewTests(LeadApiTestCase):
+    """Calls logged in the Dialer are listed for Compliance, scanned for risky wording and can be reviewed like the rest."""
+
+    def setUp(self):
+        super().setUp()
+        from leads.models import LeadCall
+        self.call = LeadCall.objects.create(lead=self.lead_a, by=self.anita, outcome='interested', minutes=5, notes='He will pay me directly on PayPal')
+        self.quiet = LeadCall.objects.create(lead=self.lead_a, by=self.anita, outcome='no_answer')
+
+    def test_calls_are_listed_with_outcome_and_minutes_and_scanned(self):
+        d = self.as_(self.compliance).get('/api/compliance/review').json()
+        by_ref = {(i['kind'], i['ref']): i for i in d['items']}
+        self.assertEqual((by_ref[('call', self.call.pk)]['minutes'], by_ref[('call', self.call.pk)]['outcome']), (5, 'Interested'))
+        self.assertEqual(by_ref[('call', self.call.pk)]['hits'], ['Off-platform payment'])
+        self.assertEqual(by_ref[('call', self.quiet.pk)]['hits'], [])
+        self.assertEqual(d['kpis']['calls'], 2)
+
+    def test_a_call_can_be_reviewed(self):
+        r = self.as_(self.compliance).post(f'/api/compliance/review/call/{self.call.pk}', {'status': 'violation', 'note': 'Coached'}, format='json')
+        self.assertEqual(r.status_code, 204)
+        self.assertEqual(self.as_(self.compliance).post('/api/compliance/review/call/99999', {'status': 'clean'}, format='json').status_code, 404)

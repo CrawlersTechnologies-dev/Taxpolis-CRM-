@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from audit import core as audit
-from leads.models import LeadEvent
+from leads.models import LeadCall, LeadEvent
 from messaging.models import ClientMessage
 
 from . import scan
@@ -17,7 +17,7 @@ from .permissions import can_manage
 
 WINDOW_DAYS = 60
 LIMIT = 200
-KINDS = ('email', 'note')
+KINDS = ('email', 'note', 'call')
 
 
 def hit_fields(rule_list, channel, text):
@@ -36,6 +36,9 @@ def items(rule_list):
     for e in LeadEvent.objects.filter(kind='remark', at__gte=since).select_related('lead', 'by').order_by('-at')[:LIMIT]:
         out.append({'kind': 'note', 'ref': e.pk, 'at': e.at, 'by_id': e.by_id, 'by': e.by.full_name if e.by else 'System', 'lead_id': e.lead.lead_id,
                     'lead': e.lead.name, 'text': e.text, **hit_fields(rule_list, 'call', e.text)})
+    for c in LeadCall.objects.filter(at__gte=since).select_related('lead', 'by').order_by('-at')[:LIMIT]:  # calls logged in the Dialer (the notes are scanned; there are no recordings)
+        out.append({'kind': 'call', 'ref': c.pk, 'at': c.at, 'by_id': c.by_id, 'by': c.by.full_name if c.by else 'System', 'lead_id': c.lead.lead_id, 'lead': c.lead.name,
+                    'outcome': c.get_outcome_display(), 'minutes': c.minutes, 'text': c.notes, **hit_fields(rule_list, 'call', c.notes)})
     out.sort(key=lambda i: i['at'], reverse=True)
     out = out[:LIMIT]
     reviews = {(r.kind, r.ref): r for r in Review.objects.select_related('by')}
@@ -54,10 +57,10 @@ class ReviewListView(APIView):
         rows = items(rule_list)
         return Response({
             'items': rows,
-            'kpis': {'emails': sum(i['kind'] == 'email' for i in rows), 'notes': sum(i['kind'] == 'note' for i in rows),
+            'kpis': {'emails': sum(i['kind'] == 'email' for i in rows), 'notes': sum(i['kind'] == 'note' for i in rows), 'calls': sum(i['kind'] == 'call' for i in rows),
                      'open': sum(i['state'] == 'open' for i in rows), 'violations': sum(i['state'] == 'violation' for i in rows)},
             'rules': [r.label for r in rule_list],
-            'calls_connected': False,
+            'calls_connected': True,
         })
 
 
@@ -74,6 +77,8 @@ class ReviewVerdictView(APIView):
             raise Http404
         if kind == 'email':
             exists = ClientMessage.objects.filter(pk=ref, channel='email', direction='out').exists()
+        elif kind == 'call':
+            exists = LeadCall.objects.filter(pk=ref).exists()
         else:
             exists = LeadEvent.objects.filter(pk=ref, kind='remark').exists()
         if not exists:

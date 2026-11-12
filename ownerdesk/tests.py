@@ -41,7 +41,8 @@ class OwnerDeskTests(LeadApiTestCase):
 
     def test_scorecards(self):
         rows = {r['name']: r for r in self.get(self.owner, 'scorecards').json()['rows']}
-        self.assertEqual(rows['Anita K.']['output'], '1 call notes · 1 links shared')
+        self.assertEqual(rows['Anita K.']['output'], '0 calls · 1 links shared')
+        self.assertIn(rows['Anita K.']['today'], ('', 'Present', 'Absent'))
         self.assertEqual(rows['Anita K.']['compliance'], 100)
 
     def test_others_refused(self):

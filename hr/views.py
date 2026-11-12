@@ -202,6 +202,15 @@ class LiveBoardView(APIView):
         attrules.sweep_all(now)
         today = calc.ist(now).date()
         rows = []
+        from leads.models import LeadCall
+        from tickets.models import Ticket
+        start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+        calls = {}
+        for by in LeadCall.objects.filter(at__gte=start).values_list('by_id', flat=True):
+            calls[by] = calls.get(by, 0) + 1
+        tickets = {}
+        for o in Ticket.objects.filter(status='open', owner__isnull=False).values_list('owner_id', flat=True):
+            tickets[o] = tickets.get(o, 0) + 1
         for e in Employee.objects.select_related('profile'):
             status, row = calc.live_status(e, now)
             idle = bool(row and row.break_started and row.break_kind == attrules.IDLE_KIND)
@@ -215,12 +224,26 @@ class LiveBoardView(APIView):
                          'clock_in': row.clock_in if row else done.clock_in if done else None, 'clock_out': done.clock_out if done else None,
                          'break_kind': row.break_kind if row and row.break_started else '', 'break_since': row.break_started if row and row.break_started else None,
                          'last_seen': seen, 'worked_minutes': calc.worked_minutes(row or done, now) if (row or done) else 0,
-                         'break_minutes': calc.day_break(row or done, now) if (row or done) else 0})
+                         'break_minutes': calc.day_break(row or done, now) if (row or done) else 0, 'profile_id': e.profile_id,
+                         'activity': (f'{calls.get(e.profile_id, 0)} call{"" if calls.get(e.profile_id, 0) == 1 else "s"} today' if e.profile.role == Role.CALLER else f'{tickets.get(e.profile_id, 0)} open ticket{"" if tickets.get(e.profile_id, 0) == 1 else "s"}' if e.profile.role == Role.SUPPORT else '')})
         counts = {s: sum(1 for r in rows if r['status'] == s) for s in ('online', 'break', 'late', 'absent', 'off')}
         counts.update({s: sum(1 for r in rows if r['state'] == s) for s in ('idle', 'out', 'notin')})
         counts['working'] = counts['online'] + counts['late']
         counts['on_break'] = sum(1 for r in rows if r['state'] == 'break')  # a break they started (tea, lunch), not an automatic idle one
         return Response({'rows': rows, 'counts': counts, 'total': len(rows), 'at': now})
+
+
+class NudgeView(APIView):
+    """HR sends a person who is absent or not in a reminder in their notification bell."""
+
+    def post(self, request):
+        require_manager(request.user)
+        person = Profile.objects.filter(pk=request.data.get('profile'), status='active').first()
+        if not person or not Employee.objects.filter(profile=person).exists():
+            raise ValidationError('Choose an employee.')
+        Notification.objects.create(recipient=person, text=f'{request.user.full_name} (HR) is asking: are you coming in today? Please clock in or tell HR.')
+        audit.record(request, 'hr.nudge', 'Sent an attendance reminder', person.full_name)
+        return Response({'ok': True}, status=http.HTTP_201_CREATED)
 
 
 # ---- my attendance ----
