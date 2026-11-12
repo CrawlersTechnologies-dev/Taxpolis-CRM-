@@ -83,6 +83,11 @@ class RefundStatus(models.TextChoices):
     NIL = 'nil', 'Nil'
 
 
+# What Billing marks after talking to a client about the estimate (the prototype's "Disposition" list).
+BILL_DISPOSITIONS = {'interested': 'Interested', 'discussed': 'Discussed · thinking', 'callback': 'Call back', 'noanswer': 'No answer', 'willpay': 'Will pay on date',
+                     'linksent': 'Payment link sent', 'estsent': 'Estimate sent', 'notint': 'Not interested', 'wrong': 'Wrong number', 'dnd': 'DND'}
+
+
 class Case(models.Model):
     """A client tax-filing case from document request through filing and closure."""
 
@@ -94,6 +99,8 @@ class Case(models.Model):
     status_since = models.DateTimeField(default=timezone.now, db_index=True)
     return_type = models.CharField(max_length=100, default='Federal + State')
     file_types = models.JSONField(default=list, blank=True)  # Standard, Itemized, ITIN (W-7)... set by Process or the CPA; empty = not set yet
+    bill_disposition = models.CharField(max_length=20, blank=True)  # what Billing last agreed with the client (see BILL_DISPOSITIONS); empty = not set
+    bill_remarks = models.JSONField(default=list, blank=True)  # Billing's remarks on this file: [{by, text, at}], newest last
     cpa_back = models.JSONField(null=True, blank=True)  # the CPA sent the file back to Process: who, why, remarks, documents, what they want done
     docs_in_at = models.DateTimeField(null=True, blank=True)  # the client submitted from the link and the agent has not yet sent it to Process
     docs_in_count = models.PositiveSmallIntegerField(default=0)

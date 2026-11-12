@@ -13,7 +13,7 @@ from audit import core as audit
 from leads.models import Lead
 
 from . import filetypes, services
-from .models import Case, CaseEvent, CaseStatus, DocField
+from .models import BILL_DISPOSITIONS, Case, CaseEvent, CaseStatus, DocField
 from .permissions import can_act_on_case, can_edit_file_info, can_fix_file_numbers, visible_cases_queryset
 from .serializers import CaseDetailSerializer
 
@@ -333,6 +333,37 @@ class CaseTakeView(APIView):
             raise ValidationError('This file already has a CPA.')
         CaseEvent.objects.create(case=case, kind='work', text=f'{u.full_name} took this file (it had no CPA)', by=u, at=timezone.now())
         audit.record(request, 'case.cpa_take', 'Took an unassigned file', f'{case.case_id} · {case.lead.name}')
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
+class CaseBillingNoteView(APIView):
+    """Billing records what the client said (disposition) and adds remarks on a file that has an estimate. Billing and the Owner only."""
+
+    def post(self, request, case_id):
+        u = request.user
+        if u.role not in (Role.BILLING, Role.OWNER):
+            raise PermissionDenied('Only Billing can update this.')
+        case = get_case(request, case_id)
+        d = request.data
+        did = []
+        if 'disposition' in d:
+            v = (d.get('disposition') or '').strip()
+            if v and v not in BILL_DISPOSITIONS:
+                raise ValidationError('Choose one of the listed outcomes.')
+            case.bill_disposition = v
+            did.append('outcome: ' + (BILL_DISPOSITIONS.get(v) or 'cleared'))
+        remark = (d.get('remark') or '').strip()
+        if 'remark' in d:
+            if not remark:
+                raise ValidationError('Write the remark first.')
+            if len(remark) > 300:
+                raise ValidationError('Keep the remark under 300 characters.')
+            case.bill_remarks = (list(case.bill_remarks or []) + [{'by': u.full_name, 'text': remark, 'at': int(timezone.now().timestamp() * 1000)}])[-50:]
+            did.append('remark')
+        if not did:
+            raise ValidationError('Nothing to save.')
+        case.save(update_fields=['bill_disposition', 'bill_remarks', 'updated_at'])
+        audit.record(request, 'case.billing_note', 'Billing updated a file: ' + ', '.join(did), f'{case.case_id} · {case.lead.name}')
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 
 

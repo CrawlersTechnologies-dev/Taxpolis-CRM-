@@ -43,7 +43,9 @@ TEAMS = {
 ROLE_LABELS = {Role.SUPPORT: {'section:leads': 'Ticket leads', 'leads': 'Ticket leads', 'dialer': 'Ticket dialer'}}
 ROLE_LEDES = {Role.SUPPORT: {
     'leads': 'Clients with open tickets. Call them, open the ticket, and resolve it. New tickets and urgent ones come first.',
-    'dialer': 'Call clients with open tickets, one after another. Not-contacted and urgent tickets come first.'}}
+    'dialer': 'Call clients with open tickets, one after another. Not-contacted and urgent tickets come first.'},
+    Role.BILLING: {'leads': 'Clients whose estimate the CPA has prepared. Send the estimate, take payment and note what the client said.'},
+    Role.PROCESS: {'leads': 'Leads that agents moved to Process. New leads stay with the agents until documents arrive.'}}
 
 # Tab labels where they differ from the sidebar label.
 TAB_LABELS = {
