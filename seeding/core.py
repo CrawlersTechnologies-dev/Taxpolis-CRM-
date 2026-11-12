@@ -25,6 +25,7 @@ from leads.models import Lead, LeadEvent, LeadSource, Status, Visa, US_STATES
 from securedata.models import ProtectedDetails
 from messaging.models import Article, ClientMessage, MessageTemplate, StrayMessage
 from tickets.models import Ticket, TicketMessage
+from inhouse.models import DUE_HOURS, InhouseMessage, InhouseTicket
 from work.models import Notification, Task
 
 DEMO_DOMAIN = 'demo.taxpolis.test'
@@ -273,6 +274,41 @@ def seed(lead_count=120):
         if reply:
             TicketMessage.objects.create(ticket=ticket, kind=TicketMessage.Kind.AGENT, by=owner, text=reply, at=opened + timedelta(minutes=30))
 
+    # Internal tickets: requests between teams about a client (made-up). Open, in progress, resolved and overdue, with replies.
+    process_p = next(p for p in staff if p.role == Role.PROCESS)
+    inhouse_cases = list(Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).select_related('lead')[10:20]) or list(Case.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).select_related('lead')[:10])
+    by_role = {Role.CALLER: agent, Role.BILLING: billing, Role.CPA: cpa, Role.PROCESS: process_p, Role.SUPPORT: support}
+    team_owner = {'billing': billing, 'process': process_p, 'cpa': cpa, 'caller': None}
+    inhouse_specs = [  # team, category, priority, hours ago, status, raised by, picked up by team member?, first message, replies [(from team?, minutes later, text)]
+        ('billing', 'Payment / dues', 'High', 3, 'open', Role.CALLER, False, 'Client says he paid by Zelle yesterday but the invoice still shows unpaid. Please check.', []),
+        ('billing', 'Estimate / fee', 'Normal', 9, 'working', Role.CPA, True, 'Fee estimate is missing the state return. Please add it before the invoice goes out.',
+         [(True, 25, 'Looking at it now. Will send the corrected invoice shortly.')]),
+        ('process', 'Documents', 'Normal', 14, 'working', Role.CALLER, True, 'Client uploaded a blurry W-2. Can you ask for a clearer copy?',
+         [(True, 40, 'Marked the W-2 for re-upload and sent the client a new request.'), (False, 55, 'Thanks. I will remind the client on the call today.')]),
+        ('cpa', 'Filing', 'Urgent', 1, 'open', Role.PROCESS, False, 'Client has an IRS deadline notice. Please prioritise this return.', []),
+        ('cpa', 'Estimate / fee', 'Normal', 30, 'resolved', Role.BILLING, True, 'Client asks why the quote is higher than last year. Can you explain the extra schedule?',
+         [(True, 50, 'The extra cost is Schedule E for the rental income. I added a note to the quote.')]),
+        ('caller', 'Client contact', 'High', 5, 'open', Role.PROCESS, False, 'Client is not answering my calls. Can you reach him and ask for the missing passport?', []),
+        ('caller', 'Client contact', 'Normal', 48, 'resolved', Role.BILLING, True, 'Please confirm the client agrees to the revised fee before we send the invoice.',
+         [(True, 120, 'Spoke to the client. He agrees to the revised fee.')]),
+        ('process', 'Other', 'Normal', 70, 'resolved', Role.CPA, True, 'Please rename the uploaded prior-year return so it is easy to find.',
+         [(True, 30, 'Done. It is now named Prior-year return 2024.')]),
+        ('billing', 'Payment / dues', 'Urgent', 30, 'open', Role.CALLER, False, 'Client wants to pay in two instalments. Is that allowed?', []),  # past its due time, so it shows as overdue
+    ]
+    for i, (team, category, priority, hours, status, raiser, picked, text, replies) in enumerate(inhouse_specs):
+        kase = inhouse_cases[i % len(inhouse_cases)]
+        opened = now - timedelta(hours=hours)
+        owner_p = (kase.agent or kase.lead.owner) if team == 'caller' else (team_owner[team] if picked else None)
+        t = InhouseTicket.objects.create(team=team, owner=owner_p, raised_by=by_role[raiser], raised_role=raiser, case=kase, lead=kase.lead, category=category, priority=priority,
+                                         status=status, created_at=opened, due_at=opened + timedelta(hours=DUE_HOURS[priority]))
+        InhouseMessage.objects.create(ticket=t, by=by_role[raiser], text=text, at=opened)
+        for from_team, minutes, reply in replies:
+            InhouseMessage.objects.create(ticket=t, by=(owner_p or by_role[raiser]) if from_team else by_role[raiser], text=reply, at=opened + timedelta(minutes=minutes))
+        if status == 'resolved':
+            InhouseTicket.objects.filter(pk=t.pk).update(closed_at=opened + timedelta(minutes=replies[-1][1] + 5), closed_by=owner_p)
+        Task.objects.create(title=f'{t.ticket_id} · {category}: {kase.lead.name} (from {by_role[raiser].get_role_display()})', role='' if owner_p else team, assignee=owner_p,
+                            lead=kase.lead, due_at=t.due_at, done=status == 'resolved', done_at=opened + timedelta(hours=1) if status == 'resolved' else None)
+
     # Message templates and Knowledge-base articles (made-up text), written by the demo Support person.
     templates = [  # name, channel, category, teams, subject, body, status, approval, uses
         ('First contact', 'whatsapp', 'Introduction', ['caller', 'support'], '', 'Hi {{first_name}}, this is {{sender_name}} from {{company}}. We file US tax returns for H1B, green card and NRI clients, including FBAR and India income. Is now a good time for a quick call?', 'active', 'approved', 42),
@@ -509,4 +545,4 @@ def seed(lead_count=120):
             Notification.objects.create(recipient=person, text=f'New lead assigned: {lead.name} (sample data)', lead=lead)
             notified += 1
     return {'staff': len(staff), 'leads': len(created), 'made-up protected details': protected, 'tasks': Task.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(),
-            'late-stage cases': len(free_leads), 'chats': Channel.objects.filter(members__profile__email__iendswith='@' + DEMO_DOMAIN).distinct().count(), 'messages': ClientMessage.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'templates': len(templates), 'articles': len(articles), 'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}
+            'late-stage cases': len(free_leads), 'chats': Channel.objects.filter(members__profile__email__iendswith='@' + DEMO_DOMAIN).distinct().count(), 'messages': ClientMessage.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'templates': len(templates), 'articles': len(articles), 'tickets': Ticket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'internal tickets': InhouseTicket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN).count(), 'notifications': notified, 'leads given to real agents': sum(1 for l in created if l.owner_id in {p.id for p in real_agents})}

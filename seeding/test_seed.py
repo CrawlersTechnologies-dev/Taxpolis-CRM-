@@ -59,3 +59,30 @@ class SeedDemoTests(TestCase):
     def test_bad_lead_count_is_refused(self):
         with self.assertRaises(CommandError):
             run('--leads', '0')
+
+
+class SeedInternalTicketsTests(TestCase):
+    def setUp(self):
+        self.owner = Profile.objects.create(email='boss@real.com', full_name='Boss', role=Role.OWNER, status='active')
+        run('--leads', '40')
+
+    def test_internal_tickets_are_seeded_in_every_state_and_wiped_with_the_rest(self):
+        from inhouse.models import InhouseTicket
+        mine = InhouseTicket.objects.filter(lead__email_key__endswith='@' + DEMO_DOMAIN)
+        self.assertEqual(mine.count(), 9)
+        self.assertEqual({t.status for t in mine}, {'open', 'working', 'resolved'})
+        self.assertEqual({t.team for t in mine}, {'billing', 'process', 'cpa', 'caller'})
+        self.assertTrue(all(t.messages.exists() and t.case_id for t in mine))
+        self.assertTrue(all(t.closed_at and t.closed_by_id for t in mine.filter(status='resolved')))
+        run('--wipe')
+        self.assertEqual(InhouseTicket.objects.count(), 0)
+
+    def test_the_screen_reads_them_from_the_backend(self):
+        from accounts.tests import sign_in
+        from rest_framework.test import APIClient
+        c = APIClient()
+        sign_in(c, self.owner, aal='aal2')
+        d = c.get('/api/inhouse?filter=all').json()
+        self.assertEqual(len(d['rows']), 9)
+        self.assertEqual(d['counts']['resolved'], 3)
+        self.assertTrue(any(t['overdue'] for t in d['rows']))
