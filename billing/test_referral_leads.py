@@ -158,3 +158,46 @@ class MyReferralsTests(ReferralLeadsBase):
     def test_other_roles_are_refused(self):
         self.assertEqual(self.req(self.agent, 'get', '/api/portal/referrals').status_code, 403)
         self.assertEqual(APIClient().get('/api/portal/referrals').status_code, 401)
+
+
+class ClientInviteTests(ReferralLeadsBase):
+    """A client invites a friend from their portal: the friend becomes a lead with the client's agent and is credited to the client."""
+
+    def setUp(self):
+        super().setUp()
+        self.client_user = Profile.objects.create(email=self.case.lead.email, role=Role.CLIENT, full_name=self.case.lead.name, status='active')
+
+    def invite(self, **over):
+        body = {'name': 'Meera Friend', 'phone': '4695550777', 'email': 'meera.friend@example.com', 'consent': True, **over}
+        return APIClient().post('/api/portal/referrals/invite', body, format='json', HTTP_AUTHORIZATION='Bearer ' + issue_token(self.client_user, aal='aal1')[0])
+
+    def test_the_friend_becomes_a_lead_with_the_clients_agent_credited_to_the_client(self):
+        r = self.invite()
+        self.assertEqual(r.status_code, 201, r.content)
+        lead = Lead.objects.get(name='Meera Friend')
+        self.assertEqual((lead.owner_id, lead.source.prefix), (self.case.agent_id, 'REF'))
+        ref = Referral.objects.get(lead=lead)
+        self.assertEqual((ref.referrer_id, ref.via, ref.added_by_id), (self.case.pk, 'Client invite', None))
+        self.assertTrue(Notification.objects.filter(recipient=self.case.agent, text__contains='invited a friend').exists())
+        self.assertTrue(AuditEntry.objects.filter(action='portal.invite').exists())
+
+    def test_the_friend_must_have_agreed_and_the_details_must_be_right(self):
+        self.assertEqual(self.invite(consent=False).status_code, 400)
+        self.assertEqual(self.invite(phone='123').status_code, 400)
+        self.assertEqual(self.invite(name='A').status_code, 400)
+        self.assertEqual(self.invite(phone=self.case.lead.phone).status_code, 400)  # not their own number
+        self.assertFalse(Lead.objects.filter(name='Meera Friend').exists())
+
+    def test_a_known_person_is_not_added_twice_and_the_reply_does_not_say_who(self):
+        self.assertEqual(self.invite().status_code, 201)
+        r = self.invite(name='Same Person')
+        self.assertEqual(r.status_code, 409)
+        self.assertNotIn('MT-', str(r.json()))
+        self.assertEqual(Referral.objects.filter(referrer=self.case).count(), 1)
+
+    def test_only_a_few_a_day_and_only_clients(self):
+        for i in range(5):
+            self.assertEqual(self.invite(name=f'Friend {i} Name', phone=f'469555080{i}', email=f'f{i}@example.com').status_code, 201)
+        self.assertEqual(self.invite(name='Sixth Friend', phone='4695550899', email='f6@example.com').status_code, 429)
+        r = APIClient().post('/api/portal/referrals/invite', {'name': 'Staff Try', 'phone': '4695550998', 'consent': True}, format='json', HTTP_AUTHORIZATION='Bearer ' + issue_token(self.agent)[0])
+        self.assertEqual(r.status_code, 403)

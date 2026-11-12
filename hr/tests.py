@@ -185,3 +185,26 @@ class LiveBoardTests(HrTestCase):
     def test_only_hr_and_the_owner_see_the_live_board(self):
         self.assertEqual(self.mgr('get', 'live', who=self.owner).status_code, 200)
         self.assertEqual(self.mgr('get', 'live', who=self.anita).status_code, 403)
+
+
+class ReportTests(HrTestCase):
+    """HR's Excel downloads: payroll, payable days and overtime. Manager only, each one audited."""
+
+    def get(self, name, who=None, month=None):
+        from . import payroll
+        m = month or payroll.month_list(timezone.now())[1]
+        return self.as_(who or self.hr_person).get(f'/api/hr/reports/{name}?month={m}')
+
+    def test_each_report_downloads_as_excel(self):
+        for name in ('payroll', 'payable-days', 'overtime'):
+            r = self.get(name)
+            self.assertEqual(r.status_code, 200, name)
+            self.assertTrue(r['Content-Type'].startswith('application/vnd.openxmlformats'), name)
+            self.assertTrue(r.content[:2] == b'PK', name)  # a real .xlsx file
+
+    def test_only_hr_and_the_owner_can_download_and_it_is_audited(self):
+        for who in (self.anita, self.support, self.compliance):
+            self.assertEqual(self.get('payroll', who).status_code, 403, who.role)
+        self.assertEqual(self.get('payroll', self.owner).status_code, 200)
+        self.assertTrue(AuditEntry.objects.filter(action='hr.payroll.export', result='alert').exists())
+        self.assertEqual(self.get('payroll', month='1999-01').status_code, 400)  # only the recent months

@@ -3,6 +3,7 @@ import math
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import status as http
@@ -18,6 +19,7 @@ from leads import services as lead_services
 from leads.models import Lead, Status
 from portal.data import IsClient, own_cases, own_leads
 from signin.staff import IsOwner
+from work.models import Notification
 
 from .models import Referral, ReferralGrant
 from .refmodel import fee_offer, friend_type, priced, rates, rule
@@ -162,3 +164,44 @@ class MyReferralsView(APIView):
         done = ReferralGrant.objects.filter(referrer__in=own_cases(request.user), offer=offer).exists()
         out['fee_refund'] = 'refunded' if done else ('reached' if out['successful'] >= current.fee_back_at else None)
         return Response(out)
+
+
+INVITES_PER_DAY = 5
+
+
+class InviteFriendView(APIView):
+    """A client gives us a friend's details directly (name, mobile number, optional email). The friend becomes a lead with the client's agent,
+    credited to the client. The client must confirm the friend agreed to be contacted, and can send only a few a day."""
+
+    allow_clients = True
+    permission_classes = APIView.permission_classes + [IsClient]
+
+    def post(self, request):
+        case = own_cases(request.user).exclude(ref_code='').first()
+        if not case:
+            return Response({'detail': 'Referrals open once your agent has opened your case.'}, status=http.HTTP_400_BAD_REQUEST)
+        d = request.data
+        if d.get('consent') is not True:
+            return Response({'detail': 'Please confirm your friend agreed to hear from us.'}, status=http.HTTP_400_BAD_REQUEST)
+        since = timezone.now() - timedelta(days=1)
+        if Referral.objects.filter(referrer=case, via='Client invite', created_at__gt=since).count() >= INVITES_PER_DAY:
+            return Response({'detail': f'You can invite {INVITES_PER_DAY} friends a day. Please try again tomorrow, or share your link.'}, status=http.HTTP_429_TOO_MANY_REQUESTS)
+        from leads.serializers import LeadWriteSerializer
+        s = LeadWriteSerializer(data={**{k: d.get(k) for k in ('name', 'phone', 'email') if d.get(k) not in (None, '')}, 'source': 'REF',
+                                      'notes': f'Invited by {case.lead.name} from their portal'})
+        s.is_valid(raise_exception=True)
+        data = dict(s.validated_data)
+        if data.get('phone') and lead_services.phone_key(data['phone']) == case.lead.phone_key:
+            return Response({'detail': 'That is your own number. Enter your friend’s number.'}, status=http.HTTP_400_BAD_REQUEST)
+        data['owner'] = case.agent
+        try:
+            with transaction.atomic():
+                lead = lead_services.create_lead(request.user, data)
+                Referral.objects.create(lead=lead, referrer=case, via='Client invite')
+        except lead_services.DuplicateLead:
+            # We do not say who it is: only that we already know this person, so a client cannot look people up.
+            return Response({'detail': 'We already have your friend’s details. Thank you, we will not add them twice.'}, status=http.HTTP_409_CONFLICT)
+        if case.agent:
+            Notification.objects.create(recipient=case.agent, lead=lead, text=f'{case.lead.name} invited a friend: {lead.name}')
+        audit.record(request, 'portal.invite', 'Client invited a friend', f'{case.case_id} · {lead.lead_id}')
+        return Response({'ok': True, 'name': lead.name}, status=http.HTTP_201_CREATED)
