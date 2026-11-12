@@ -20,17 +20,25 @@ def my_tasks(profile):
     return Task.objects.filter(Q(assignee=profile) | Q(assignee__isnull=True, role=profile.role))
 
 
-def link_of(obj):
-    """Where a task or notification opens, as an app address like "lead/MT-1000"."""
-    return f'lead/{obj.lead.lead_id}' if obj.lead_id else None
+NO_LEAD_PAGES = (Role.CPA, Role.HR)  # these roles cannot open a lead page: their tasks and updates open the client's case instead
 
 
-def task_json(t):
-    return {'id': t.id, 'title': t.title, 'done': t.done, 'due_at': t.due_at, 'link': link_of(t)}
+def link_of(obj, profile=None):
+    """Where a task or notification opens, as an app address like "lead/MT-1000" (or "case/TX-4101" for a role that cannot open leads)."""
+    if not obj.lead_id:
+        return None
+    if profile is not None and profile.role in NO_LEAD_PAGES:
+        case = Case.objects.filter(lead_id=obj.lead_id).values_list('case_id', flat=True).first()
+        return f'case/{case}' if case else None
+    return f'lead/{obj.lead.lead_id}'
 
 
-def notification_json(n):
-    return {'id': n.id, 'text': n.text, 'at': n.created_at, 'read': n.read_at is not None, 'link': link_of(n)}
+def task_json(t, profile=None):
+    return {'id': t.id, 'title': t.title, 'done': t.done, 'due_at': t.due_at, 'link': link_of(t, profile)}
+
+
+def notification_json(n, profile=None):
+    return {'id': n.id, 'text': n.text, 'at': n.created_at, 'read': n.read_at is not None, 'link': link_of(n, profile)}
 
 
 def summary_cards(profile):
@@ -72,8 +80,8 @@ class HomeView(APIView):
         return Response({
             'cards': summary_cards(me),
             'open_tasks': my_tasks(me).filter(done=False).count(),
-            'tasks': [task_json(t) for t in tasks],
-            'updates': [notification_json(n) for n in updates],
+            'tasks': [task_json(t, me) for t in tasks],
+            'updates': [notification_json(n, me) for n in updates],
         })
 
 
@@ -85,7 +93,7 @@ class TaskToggleView(APIView):
         task.done = not task.done
         task.done_at = timezone.now() if task.done else None
         task.save(update_fields=['done', 'done_at'])
-        return Response(task_json(task))
+        return Response(task_json(task, request.user))
 
 
 class NotificationsView(APIView):
@@ -93,7 +101,7 @@ class NotificationsView(APIView):
 
     def get(self, request):
         items = request.user.notifications.select_related('lead')[:8]
-        return Response({'items': [notification_json(n) for n in items],
+        return Response({'items': [notification_json(n, request.user) for n in items],
                          'unread': request.user.notifications.filter(read_at__isnull=True).count()})
 
     def post(self, request):
@@ -125,7 +133,7 @@ class AllNotificationsView(APIView):
             page = 1
         total = qs.count()
         start = (page - 1) * self.PAGE
-        return Response({'items': [notification_json(n) for n in qs[start:start + self.PAGE]], 'total': total, 'page': page,
+        return Response({'items': [notification_json(n, request.user) for n in qs[start:start + self.PAGE]], 'total': total, 'page': page,
                          'pages': max(1, -(-total // self.PAGE)), 'unread': request.user.notifications.filter(read_at__isnull=True).count()})
 
 

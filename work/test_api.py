@@ -22,6 +22,17 @@ class HomeTests(LeadApiTestCase):
         self.assertEqual((task['title'], task['link']), ('First call: Pooja N.', f'lead/{self.lead_new.lead_id}'))
         self.assertEqual(home['updates'][0]['text'], 'New lead assigned: Pooja N.')
 
+    def test_a_cpa_task_opens_the_case_not_a_lead_page_the_cpa_cannot_see(self):
+        from cases import services as case_services
+        case = case_services.get_or_create_case(self.lead_a, self.anita, '1040')[0]
+        Task.objects.create(title='Prepare quotation: Imran', assignee=self.cpa, lead=self.lead_a, due_at=timezone.now() + timedelta(days=1))
+        Task.objects.create(title='No case for this one', assignee=self.cpa, lead=self.lead_new, due_at=timezone.now() + timedelta(days=1))
+        links = {t['title']: t['link'] for t in self.as_(self.cpa).get('/api/work/home').json()['tasks']}
+        self.assertEqual(links['Prepare quotation: Imran'], f'case/{case.case_id}')
+        self.assertIsNone(links['No case for this one'])  # nothing the CPA could open, so no broken link
+        agent_links = {t['title']: t['link'] for t in self.as_(self.anita).get('/api/work/home').json()['tasks']}
+        self.assertTrue(all(l is None or l.startswith('lead/') for l in agent_links.values()))  # agents still open the lead
+
     def test_other_roles_get_their_own_cards(self):
         self.assertEqual([c[0] for c in self.as_(self.support).get('/api/work/home').json()['cards']],
                          ['Signatures pending', 'Signed · verify', 'Open tickets', 'Unread chats'])
