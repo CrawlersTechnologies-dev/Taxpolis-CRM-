@@ -202,7 +202,7 @@ ROLE_NAV = {
     ],
     Role.PROCESS: [
         ('home', ['home']),
-        ('leads', ['leads', 'agrefs']),
+        ('leads', ['leads', 'agrefs', 'lbag']),
         ('cases', ['cases', 'efiled']),
         ('inhouse', ['inhouse']),
         ('process', ['review', 'lbproc']),
@@ -214,12 +214,12 @@ ROLE_NAV = {
         ('home', ['home']),
         ('cases', ['cases', 'efiled']),
         ('inhouse', ['inhouse']),
-        ('cpa', ['cpadesk', 'cpaleads', 'lbcpa']),
+        ('cpa', ['cpadesk', 'cpaleads', 'lbag', 'lbcpa']),
         ('hr', MY_HR),
     ],
     Role.BILLING: [
         ('home', ['home']),
-        ('leads', ['leads', 'agrefs']),
+        ('leads', ['leads', 'agrefs', 'lbag']),
         ('cases', ['cases', 'efiled']),
         ('inhouse', ['inhouse']),
         ('billing', ['billing', 'billdial', 'refpay', 'lbbil']),
@@ -229,7 +229,7 @@ ROLE_NAV = {
     ],
     Role.SUPPORT: [
         ('home', ['home']),
-        ('leads', ['leads', 'dialer', 'agrefs']),
+        ('leads', ['leads', 'dialer', 'agrefs', 'lbag']),
         ('cases', ['cases', 'efiled']),
         ('inhouse', ['inhouse']),
         ('support', ['esign', 'irsdues', 'tickets', 'inbox', 'kb', 'lbsup']),

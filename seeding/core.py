@@ -542,6 +542,18 @@ def seed(lead_count=120):
             Appraisal.objects.create(employee=e, cycle=cycle, status=['Manager review', 'Self review done', 'Not started', 'Not started'][i % 4],
                                      self_rating=(3 + i % 3) if i % 4 < 2 else None, manager_rating=4 if i % 4 == 0 else None)
 
+    # Calls the agents logged in the Dialer over the last ten days, so Analytics and the leaderboard have real numbers to show.
+    from leads.models import LeadCall
+    outcomes = {Status.INTERESTED: 'interested', Status.CALLBACK: 'callback', Status.NO_ANSWER: 'no_answer', Status.NOT_INTERESTED: 'not_interested', Status.WRONG: 'wrong', Status.DNC: 'dnc'}
+    for lead in created:
+        outcome = outcomes.get(lead.status)
+        if not outcome or not lead.owner_id:
+            continue
+        for n in range(1 + random.randint(0, 2)):
+            call = LeadCall.objects.create(lead=lead, by_id=lead.owner_id, outcome=outcome if n == 0 else 'no_answer', minutes=random.randint(2, 6) if outcome in ('interested', 'callback', 'not_interested') and n == 0 else 0,
+                                           notes='Sample call')
+            LeadCall.objects.filter(pk=call.pk).update(at=now - timedelta(days=random.randint(0, 9), hours=random.randint(0, 8), minutes=random.randint(0, 59)))
+
     # A few notifications for the real people, so the bell and My work show something.
     notified = 0
     for person in [p for p in real if p.role in (Role.OWNER, Role.CALLER)]:

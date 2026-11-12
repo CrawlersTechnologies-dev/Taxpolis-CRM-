@@ -66,7 +66,9 @@ class DialerView(APIView):
         start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
         today = LeadCall.objects.filter(by=request.user, at__gte=start)
         return Response({'queue': queue(request.user, chosen, now), 'counts': dict(counts), 'sets': [{'key': k, 'label': l} for k, l in QUEUE_SETS],
-                         'outcomes': [{'key': k, 'label': l} for k, l in OUTCOMES], 'today': today.count()})
+                         'outcomes': [{'key': k, 'label': l} for k, l in OUTCOMES], 'today': today.count(),
+                         'stats': {'calls': today.count(), 'connected': today.filter(outcome__in=CONNECTED).count(), 'minutes': sum(today.values_list('minutes', flat=True)),
+                                   'callbacks': _base(request.user).filter(status='callback').count()}})
 
     def post(self, request):
         need_call(request.user)
@@ -97,7 +99,7 @@ class DialerView(APIView):
 
 # ---- Analytics ----
 
-RANGES = {'7': 7, '30': 30, 'all': None}
+RANGES = {'1': 1, '7': 7, '30': 30, 'all': None}  # '1' is today (since local midnight)
 
 
 class AnalyticsView(APIView):
@@ -106,7 +108,7 @@ class AnalyticsView(APIView):
         rng = request.query_params.get('range', '7')
         rng = rng if rng in RANGES else '7'
         now = timezone.now()
-        since = now - timedelta(days=RANGES[rng]) if RANGES[rng] else None
+        since = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0) if rng == '1' else (now - timedelta(days=RANGES[rng]) if RANGES[rng] else None)
         all_scope = scope(request.user) == ALL
         agent = None
         if all_scope and request.query_params.get('agent'):
@@ -125,9 +127,15 @@ class AnalyticsView(APIView):
         span = RANGES[rng] or 30
         per_day = [{'date': d, 'n': days.get(d, 0)} for d in (timezone.localdate() - timedelta(days=i) for i in range(min(span, 30) - 1, -1, -1))]
         funnel = Counter(leads.values_list('status', flat=True))
+        from cases.models import Case
+        cases = Case.objects.filter(lead__in=leads)
+        handled = {c.lead_id for c in calls}
+        pipeline = [('Leads assigned', leads.count()), ('Contacted', len(handled)), ('Interested', funnel['interested'] + funnel['client']), ('Link shared', cases.count()),
+                    ('Sent to Process', cases.exclude(status__in=['link_shared', 'resubmission']).count())]
         out = {'range': rng, 'all_scope': all_scope, 'agent': agent.pk if agent else None,
                'kpis': {'calls': len(calls), 'connected': sum(outcomes[k] for k in CONNECTED), 'interested': outcomes['interested'], 'minutes': sum(c.minutes for c in calls),
-                        'leads': leads.count(), 'clients': funnel['client']},
+                        'leads': leads.count(), 'clients': funnel['client'], 'handled': len(handled), 'links': cases.count()},
+               'pipeline': [{'label': l, 'n': n} for l, n in pipeline],
                'per_day': per_day, 'outcomes': [{'key': k, 'label': l, 'n': outcomes[k]} for k, l in OUTCOMES],
                'funnel': [{'key': k, 'label': dict(Lead._meta.get_field('status').choices)[k], 'n': funnel[k]} for k in ('new', 'no_answer', 'callback', 'interested', 'not_interested', 'wrong', 'dnc', 'client')],
                'recent': [{'at': c.at, 'lead_id': c.lead.lead_id, 'name': c.lead.name, 'outcome': c.get_outcome_display(), 'minutes': c.minutes, 'by': c.by.full_name if c.by else '', 'notes': c.notes}
@@ -162,7 +170,21 @@ class AgentReferralsView(APIView):
         for r in refs:
             by_case.setdefault(r.referrer_id, []).append(r)
         won = lambda r: getattr(r.lead, 'case', None) and r.lead.case.status in ('paid', 'in_progress', 'esign', 'verified', 'filed', 'closed')
+        # Friends this agent added by hand (phone, WhatsApp, email, in person) and, for the Owner, every agent's numbers.
+        mine = [r for r in refs if r.added_by_id == request.user.pk]
+        allr = list(Referral.objects.select_related('lead', 'lead__case', 'lead__owner', 'referrer__lead', 'added_by').order_by('-created_at')[:300]) if scope(request.user) == ALL else refs
+        per = {}
+        for r in allr:
+            a = r.lead.owner or r.added_by
+            if a:
+                row = per.setdefault(a.pk, {'name': a.full_name, 'friends': 0, 'won': 0})
+                row['friends'] += 1
+                row['won'] += 1 if won(r) else 0
+        status_of = lambda r: r.lead.case.get_status_display() if getattr(r.lead, 'case', None) else r.lead.get_status_display()
         return Response({
+            'added': [{'name': r.lead.name, 'lead_id': r.lead.lead_id, 'by': r.referrer.lead.name, 'via': r.via, 'at': r.created_at, 'status': status_of(r)} for r in mine[:50]],
+            'referred': [{'name': r.lead.name, 'lead_id': r.lead.lead_id, 'by': r.referrer.lead.name, 'agent': r.lead.owner.full_name if r.lead.owner else '', 'at': r.created_at, 'status': status_of(r)} for r in allr[:50]],
+            'by_agent': sorted(per.values(), key=lambda x: (-x['won'], -x['friends'])),
             'kpis': {'clients': len(cases), 'friends': len(refs), 'won': sum(1 for r in refs if won(r))},
             'clients': [{'case_id': c.case_id, 'name': c.lead.name, 'code': c.ref_code, 'link': f'{settings.PORTAL_URL}/?ref={c.ref_code}', 'status': c.get_status_display(),
                          'friends': len(by_case.get(c.pk, [])), 'won': sum(1 for r in by_case.get(c.pk, []) if won(r))} for c in cases],

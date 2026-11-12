@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from accounts.models import Role
 
 from django.utils import timezone
 
@@ -28,6 +29,12 @@ class BoardTests(HrTestCase):
         self.assertEqual(self.get('boards/nothing').status_code, 404)
         for t in ('agents', 'billing', 'process', 'cpa', 'support'):
             self.assertEqual(self.get(f'boards/{t}').status_code, 200, t)
+
+    def test_back_office_teams_can_see_the_agent_board_but_not_each_others(self):
+        for who in (self.support, self.process, self.person(Role.BILLING, 'Kiran B.'), self.cpa):
+            self.assertEqual(self.get('boards/agents', who).status_code, 200, who.role)
+        self.assertEqual(self.get('boards/process', self.cpa).status_code, 403)
+        self.assertEqual(self.get('boards/agents', self.hr_person).status_code, 403)
 
     def test_agent_board_counts_real_records_and_marks_me(self):
         self.paid_case()

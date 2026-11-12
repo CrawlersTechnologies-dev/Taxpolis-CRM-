@@ -261,7 +261,7 @@ class CaseFileInfoView(APIView):
         return Response({
             'can_edit': can, 'can_edit_numbers': can_numbers, 'types': filetypes.all_types(), 'file_types': case.file_types, 'old_file_nos': filetypes.old_list(case),
             'history': filetypes.history(case), 'file_no': case.file_no, 'tax_year': case.tax_year,
-            'previous': filetypes.previous_file(case),
+            'previous': filetypes.previous_file(case), 'return_kind': case.return_kind, 'extension_filed': case.extension_filed,
             'possible': filetypes.matches(case) if can else [],
         })
 
@@ -269,7 +269,7 @@ class CaseFileInfoView(APIView):
         case = get_case(request, case_id)
         data = request.data
         numbers = 'file_no' in data or 'old_files' in data
-        if not (can_fix_file_numbers if numbers and 'file_types' not in data else can_edit_file_info)(request.user, case):
+        if not (can_fix_file_numbers if numbers and 'file_types' not in data and 'return_kind' not in data and 'extension_filed' not in data else can_edit_file_info)(request.user, case):
             raise PermissionDenied('Only the Owner, Process or the CPA on this file can change the file type or file numbers.')
         try:
             if 'file_no' in data:
@@ -282,6 +282,15 @@ class CaseFileInfoView(APIView):
                 case.file_types = filetypes.clean_types(data['file_types'], request.user)
                 case.save(update_fields=['file_types'])
                 audit.record(request, 'case.file_type', 'Set file type: ' + (', '.join(case.file_types) or 'none'), case.case_id)
+            if 'return_kind' in data or 'extension_filed' in data:
+                if 'return_kind' in data:
+                    if data['return_kind'] not in ('REG', 'AMD'):
+                        raise ValueError('The return is either regular or an amendment.')
+                    case.return_kind = data['return_kind']
+                if 'extension_filed' in data:
+                    case.extension_filed = bool(data['extension_filed'])
+                case.save(update_fields=['return_kind', 'extension_filed'])
+                audit.record(request, 'case.return_kind', f"Set return: {'amendment' if case.return_kind == 'AMD' else 'regular'}{', extension filed' if case.extension_filed else ''}", case.case_id)
             if 'old_files' in data:
                 filetypes.set_old_nos(case, filetypes.clean_old_nos(data['old_files'], case.file_no))
                 audit.record(request, 'case.old_files', 'Set old file numbers: ' + (case.old_file_nos or 'none'), case.case_id)

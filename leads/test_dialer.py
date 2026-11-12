@@ -74,6 +74,32 @@ class DialerTests(LeadApiTestCase):
         one = self.get(f'analytics?agent={self.dev.pk}', self.owner).json()
         self.assertEqual(one['kpis']['calls'], 1)
 
+    def test_today_range_and_the_funnel_numbers(self):
+        self.log(self.lead_a, 'interested', minutes=2)
+        d = self.get('analytics?range=1').json()
+        self.assertEqual((d['range'], d['kpis']['calls'], d['kpis']['handled']), ('1', 1, 1))
+        funnel = {x['label']: x['n'] for x in d['pipeline']}
+        self.assertEqual(funnel['Contacted'], 1)
+        self.assertIn('Sent to Process', funnel)
+
+    def test_the_dialer_shows_todays_session_numbers(self):
+        self.log(self.lead_a, 'interested', minutes=4)
+        st = self.get('dialer').json()['stats']
+        self.assertEqual((st['calls'], st['connected'], st['minutes']), (1, 1, 4))
+
+    def test_referrals_show_friends_i_added_who_was_referred_and_each_agents_numbers(self):
+        from billing.models import Referral
+        from cases import services as case_services
+        case = case_services.get_or_create_case(self.lead_a, self.anita, '1040')[0]
+        case.status, case.ref_code = 'in_progress', 'ANI11'
+        case.save()
+        friend = Lead.objects.create(name='Fred Friend', phone='3105550199', source=self.mt, owner=self.anita)
+        Referral.objects.create(lead=friend, referrer=case, added_by=self.anita, via='WhatsApp')
+        d = self.get('agent-referrals').json()
+        self.assertEqual([(x['name'], x['via']) for x in d['added']], [('Fred Friend', 'WhatsApp')])
+        self.assertEqual(d['referred'][0]['agent'], 'Anita K.')
+        self.assertEqual(d['by_agent'], [{'name': 'Anita K.', 'friends': 1, 'won': 0}])
+
     def test_agent_referrals_list_only_my_clients(self):
         self.assertEqual(self.get('agent-referrals').status_code, 200)
         self.assertEqual(self.get('agent-referrals').json()['kpis']['clients'], 0)

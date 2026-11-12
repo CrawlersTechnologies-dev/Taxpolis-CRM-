@@ -99,6 +99,8 @@ class Case(models.Model):
     status_since = models.DateTimeField(default=timezone.now, db_index=True)
     return_type = models.CharField(max_length=100, default='Federal + State')
     file_types = models.JSONField(default=list, blank=True)  # Standard, Itemized, ITIN (W-7)... set by Process or the CPA; empty = not set yet
+    return_kind = models.CharField(max_length=3, default='REG')  # REG = the regular return, AMD = an amendment of an earlier return
+    extension_filed = models.BooleanField(default=False)  # the client's extension (Form 4868) has been filed
     bill_disposition = models.CharField(max_length=20, blank=True)  # what Billing last agreed with the client (see BILL_DISPOSITIONS); empty = not set
     bill_remarks = models.JSONField(default=list, blank=True)  # Billing's remarks on this file: [{by, text, at}], newest last
     cpa_back = models.JSONField(null=True, blank=True)  # the CPA sent the file back to Process: who, why, remarks, documents, what they want done

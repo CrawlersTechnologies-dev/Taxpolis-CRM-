@@ -98,3 +98,17 @@ class SeedLiveBoardTests(TestCase):
         self.assertTrue(rows.filter(clock_out__isnull=True, break_kind='Tea').exists())  # a break they took
         self.assertTrue(rows.filter(clock_out__isnull=False).exists())  # already clocked out today
         self.assertTrue(rows.filter(clock_out__isnull=True, break_started__isnull=True).exists())  # working
+
+
+class SeedCallsTests(TestCase):
+    def test_sample_calls_are_seeded_over_the_last_ten_days_and_wiped_with_the_rest(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from leads.models import LeadCall
+        Profile.objects.create(email='boss@real.com', full_name='Boss', role=Role.OWNER, status='active')
+        run('--leads', '40')
+        calls = LeadCall.objects.all()
+        self.assertGreater(calls.count(), 10)
+        self.assertTrue(all(c.by_id and c.at > timezone.now() - timedelta(days=11) for c in calls))
+        run('--wipe')
+        self.assertEqual(LeadCall.objects.count(), 0)

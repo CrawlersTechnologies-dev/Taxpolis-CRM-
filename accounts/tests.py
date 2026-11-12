@@ -76,7 +76,7 @@ class SidebarAndScreenTests(SignedInTestCase):
     def test_cpa_and_hr_see_only_their_desks(self):
         self.sign_in_as(Role.CPA)
         self.assertEqual(self.screens_in_sidebar(),
-                         {'home', 'cases', 'efiled', 'inhouse', 'cpadesk', 'cpaleads', 'lbcpa', 'myhr', 'hrme', 'leave'})
+                         {'home', 'cases', 'efiled', 'inhouse', 'cpadesk', 'cpaleads', 'lbag', 'lbcpa', 'myhr', 'hrme', 'leave'})
         self.sign_in_as(Role.HR)
         self.assertEqual(self.screens_in_sidebar(), {
             'home', 'hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',

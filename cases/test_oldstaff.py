@@ -28,3 +28,22 @@ class OldFileStaffTests(UnassignedCpaFileTests):
         r = self.call(self.process, 'post', f'/api/cases/{self.id}/file-info', {'old_files': ['tp-0379']})
         self.assertEqual(r.json()['old_file_nos'], ['TP-0379'])
         self.assertEqual(self.call(self.process, 'post', f'/api/cases/{self.id}/file-info', {'old_files': ['??']}).status_code, 400)
+
+
+class ReturnKindTests(UnassignedCpaFileTests):
+    """Amendment and extension: set by Process or the CPA on the file, shown on the case and used by the CPA desk filters."""
+
+    def post(self, who, body):
+        return self.call(who, 'post', f'/api/cases/{self.id}/file-info', body)
+
+    def test_process_and_the_cpa_set_amendment_and_extension(self):
+        r = self.post(self.process, {'return_kind': 'AMD', 'extension_filed': True})
+        self.assertEqual((r.json()['return_kind'], r.json()['extension_filed']), ('AMD', True))
+        case = self.call(self.meera, 'get', f'/api/cases/{self.id}').json()
+        self.assertEqual((case['returnKind'], case['extensionFiled']), ('AMD', True))
+        self.assertEqual(self.post(self.meera, {'return_kind': 'REG'}).json()['return_kind'], 'REG')
+
+    def test_bad_values_and_other_roles_are_refused(self):
+        self.assertEqual(self.post(self.process, {'return_kind': 'XYZ'}).status_code, 400)
+        self.assertEqual(self.post(self.agent, {'return_kind': 'AMD'}).status_code, 403)
+        self.assertEqual(self.post(self.suresh, {'extension_filed': True}).status_code, 404)  # a CPA who is not on the file cannot even see it
