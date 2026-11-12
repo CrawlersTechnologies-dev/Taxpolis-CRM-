@@ -153,11 +153,14 @@ def history(case):
     for no in old_list(case):
         c = Case.objects.filter(file_no=no).exclude(pk=case.pk).first()
         if c:
-            items.append({'fileNo': no, 'year': c.tax_year, 'status': c.get_status_display(), 'current': False, 'caseId': c.case_id})
+            cpa = c.exec_cpa or c.review_cpa
+            items.append({'fileNo': no, 'year': c.tax_year, 'status': c.get_status_display(), 'current': False, 'caseId': c.case_id,
+                          'agent': c.agent.full_name if c.agent else '', 'cpa': cpa.full_name if cpa else '', 'ret': c.return_type, 'fileTypes': c.file_types})
             continue
         p = PastFile.objects.filter(file_no=no).first()
         if p:
-            items.append({'fileNo': no, 'year': p.year, 'status': 'Filed' + (f' {p.filed_on:%b %d, %Y}' if p.filed_on else ''), 'current': False, 'caseId': None})
+            items.append({'fileNo': no, 'year': p.year, 'status': 'Filed' + (f' {p.filed_on:%b %d, %Y}' if p.filed_on else ''), 'current': False, 'caseId': None,
+                          'agent': p.agent_name, 'cpa': '', 'ret': p.kind, 'fileTypes': [p.file_type] if p.file_type else [], 'refund': p.refund, 'note': p.note})
         else:
             items.append({'fileNo': no, 'year': None, 'status': 'Old file · details not in the CRM', 'current': False, 'caseId': None})
     return sorted(items, key=lambda i: -(i['year'] or 0))
