@@ -20,7 +20,8 @@ def _by_role(profile, queryset):
 
 def models_Q_cpa(profile):
     from django.db.models import Q
-    return Q(review_cpa=profile) | Q(exec_cpa=profile)
+    # Also a file waiting for a quote that has no CPA at all (its CPA was removed): every CPA sees it and one of them can take it.
+    return Q(review_cpa=profile) | Q(exec_cpa=profile) | Q(status=CaseStatus.CPA_REVIEW, review_cpa__isnull=True)
 
 
 def can_edit_file_info(profile, case: Case):

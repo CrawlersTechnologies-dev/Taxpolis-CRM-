@@ -320,6 +320,22 @@ class CaseReopenView(APIView):
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 
 
+class CaseTakeView(APIView):
+    """A CPA takes a file that is waiting for a quote but has no CPA (the CPA it was given to no longer exists). The first CPA to press it gets it."""
+
+    def post(self, request, case_id):
+        u = request.user
+        if u.role != Role.CPA:
+            raise PermissionDenied('Only a CPA can take a file.')
+        case = get_case(request, case_id)
+        won = Case.objects.filter(pk=case.pk, status=CaseStatus.CPA_REVIEW, review_cpa__isnull=True).update(review_cpa=u)
+        if not won:
+            raise ValidationError('This file already has a CPA.')
+        CaseEvent.objects.create(case=case, kind='work', text=f'{u.full_name} took this file (it had no CPA)', by=u, at=timezone.now())
+        audit.record(request, 'case.cpa_take', 'Took an unassigned file', f'{case.case_id} · {case.lead.name}')
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
 class CaseCpaBackView(APIView):
     """The CPA sends the file back to Process with remarks (the Roles switch 'CPA: send a file back to Process')."""
 
