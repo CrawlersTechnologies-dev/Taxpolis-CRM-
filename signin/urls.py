@@ -15,6 +15,9 @@ urlpatterns = [
     path('me/security/confirm', totp_views.SecurityConfirmView.as_view(), name='me-security-confirm'),
     path('me/security/recovery-codes', totp_views.NewRecoveryCodesView.as_view(), name='me-recovery-codes'),
     path('admin/security', totp_views.PolicyView.as_view(), name='admin-security'),
+    path('staff/<int:profile_id>', staff.StaffDetailView.as_view(), name='staff-detail'),
+    path('staff/<int:profile_id>/deactivate', staff.DeactivateStaffView.as_view(), name='staff-deactivate'),
+    path('staff/<int:profile_id>/reactivate', staff.ReactivateStaffView.as_view(), name='staff-reactivate'),
     path('staff/<int:profile_id>/reset-totp', totp_views.ResetTotpView.as_view(), name='staff-reset-totp'),
     path('staff/<int:profile_id>/team-lead', staff.TeamLeadView.as_view(), name='staff-team-lead'),
 ]

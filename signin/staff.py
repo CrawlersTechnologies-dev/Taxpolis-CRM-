@@ -101,3 +101,100 @@ class TeamLeadView(APIView):
             audit.record(request, 'staff.team_lead', 'Made a team lead' if on else 'Removed a team lead', f'{person.full_name} · {label}')
             Notification.objects.create(recipient=person, text=f'You are now {label}. You have extra access.' if on else 'You are no longer a team lead.')
         return Response(staff_json(person))
+
+
+def _target(profile_id):
+    """The staff member the Owner is changing: never an Owner (including themselves) and never a client."""
+    return Profile.objects.filter(pk=profile_id).exclude(role__in=(Role.OWNER, Role.CLIENT)).first()
+
+
+def _holding(p):
+    """What this person is still holding, so the Owner can hand it over."""
+    from cases.models import Case
+    from leads.models import Lead
+    from work.models import Task
+    closed = ('closed',)
+    return {'leads': Lead.objects.filter(owner=p).exclude(status__in=('client', 'dnc', 'not_interested', 'wrong')).count(),
+            'cases': Case.objects.exclude(status__in=closed).filter(Q(agent=p) | Q(review_cpa=p) | Q(exec_cpa=p)).count(),
+            'tasks': Task.objects.filter(assignee=p, done=False).count()}
+
+
+class EditStaffSerializer(serializers.Serializer):
+    full_name = serializers.CharField(max_length=150, trim_whitespace=True, required=False)
+    role = serializers.ChoiceField(choices=[(r.value, r.label) for r in STAFF_ROLES], required=False)
+
+    def validate_full_name(self, value):
+        if len(value) < 2:
+            raise serializers.ValidationError('Enter the full name.')
+        return value
+
+
+class StaffDetailView(APIView):
+    """The Owner changes a staff member's name or role. The email cannot change: it is what their Google sign-in is matched to."""
+
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def patch(self, request, profile_id):
+        person = _target(profile_id)
+        if not person:
+            return Response({'detail': 'Person not found.'}, status=status.HTTP_404_NOT_FOUND)
+        s = EditStaffSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        d = s.validated_data
+        if not d:
+            return Response({'detail': 'Nothing to change.'}, status=status.HTTP_400_BAD_REQUEST)
+        changes = []
+        if 'full_name' in d and d['full_name'] != person.full_name:
+            changes.append(f'name {person.full_name} → {d["full_name"]}')
+            person.full_name = d['full_name']
+        if 'role' in d and d['role'] != person.role:
+            old = person.get_role_display()
+            person.role = d['role']
+            if person.role not in permcatalog.TEAM_LEADS:
+                person.team_lead = False  # a team lead's extra access belongs to Agent, Support and Billing only
+            changes.append(f'role {old} → {person.get_role_display()}')
+        if changes:
+            person.save()
+            audit.record(request, 'staff.edit', 'Changed a team account: ' + '; '.join(changes), person.email)
+            if 'role' in d and any(c.startswith('role') for c in changes):
+                Notification.objects.create(recipient=person, text=f'Your role is now {person.get_role_display()}.')
+        body = staff_json(person)
+        body['holding'] = _holding(person) if any(c.startswith('role') for c in changes) else None
+        return Response(body)
+
+
+class DeactivateStaffView(APIView):
+    """Switch a person's access off. Their sign-in and any open session stop working at once. Nothing is deleted: their history stays."""
+
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def post(self, request, profile_id):
+        person = _target(profile_id)
+        if not person:
+            return Response({'detail': 'Person not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if person.status == Profile.Status.DEACTIVATED:
+            return Response({'detail': 'This account is already deactivated.'}, status=status.HTTP_400_BAD_REQUEST)
+        reason = str(request.data.get('reason') or '').strip()[:200]
+        person.status, person.team_lead = Profile.Status.DEACTIVATED, False
+        person.save(update_fields=['status', 'team_lead', 'updated_at'])
+        audit.record(request, 'staff.deactivate', 'Deactivated a team account' + (f': {reason}' if reason else ''), person.email, result='alert')
+        body = staff_json(person)
+        body['holding'] = _holding(person)
+        return Response(body)
+
+
+class ReactivateStaffView(APIView):
+    """Give a deactivated person their access back (Active if they have signed in before, otherwise Invited)."""
+
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def post(self, request, profile_id):
+        person = _target(profile_id)
+        if not person:
+            return Response({'detail': 'Person not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if person.status != Profile.Status.DEACTIVATED:
+            return Response({'detail': 'This account is not deactivated.'}, status=status.HTTP_400_BAD_REQUEST)
+        person.status = Profile.Status.ACTIVE if person.google_sub else Profile.Status.INVITED
+        person.save(update_fields=['status', 'updated_at'])
+        audit.record(request, 'staff.reactivate', 'Reactivated a team account', person.email)
+        return Response(staff_json(person))
