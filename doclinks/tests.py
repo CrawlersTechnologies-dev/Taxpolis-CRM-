@@ -53,6 +53,16 @@ class DocLinkTests(LeadApiTestCase):
         self.assertEqual(self.public.get('/api/upload/' + self.token(second['url'])).status_code, 200)
         self.assertEqual(AuditEntry.objects.filter(action='doclink.create').count(), 2)
 
+    def test_making_a_new_link_while_one_is_live_is_recorded_so_it_is_never_silent(self):
+        self.make()
+        self.assertFalse(self.case.history.filter(kind='link', text__contains='earlier link stopped').exists())  # the first link replaced nothing
+        self.make()
+        self.assertTrue(self.case.history.filter(kind='link', text__contains='earlier link stopped working').exists())
+        self.assertTrue(AuditEntry.objects.filter(action='doclink.create', event__contains='earlier link stopped working').exists())
+        self.as_(self.anita).delete(f'/api/cases/{self.case.case_id}/doc-link')  # turned off: the next one replaces nothing a client can still use
+        self.make()
+        self.assertEqual(self.case.history.filter(text__contains='earlier link stopped working').count(), 1)
+
     def test_only_the_right_people_can_make_a_link(self):
         for who in (self.dev, self.cpa, self.compliance):  # not this agent's case, or no link right
             self.assertIn(self.as_(who).post(f'/api/cases/{self.case.case_id}/doc-link', {}, format='json').status_code, (403, 404))

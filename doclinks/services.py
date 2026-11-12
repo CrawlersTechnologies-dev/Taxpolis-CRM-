@@ -48,12 +48,15 @@ def url_for(link, secret):
 def create_link(case, by, request=None, days=None):
     """A new link for this case; any earlier one stops working. Returns (link, url): the url is shown once."""
     now = timezone.now()
+    replaced = DocLink.objects.filter(case=case, revoked_at__isnull=True, expires_at__gt=now).count()  # a link the client may already have
     DocLink.objects.filter(case=case, revoked_at__isnull=True).update(revoked_at=now)
     link = DocLink(case=case, created_by=by, expires_at=now + timedelta(days=days or LINK_DAYS))
     secret = secrets.token_urlsafe(32)
     link.secret_hash = hash_code(link.id, 'upload:' + secret)
     link.save()
-    audit.record(request, 'doclink.create', 'Made a document link', f'{case.case_id} · {case.lead.name}')
+    audit.record(request, 'doclink.create', 'Made a document link' + (' (the earlier link stopped working)' if replaced else ''), f'{case.case_id} · {case.lead.name}')
+    if replaced:
+        CaseEvent.objects.create(case=case, kind='link', text=f'A new upload link was made; the earlier link stopped working · {by.full_name}', by=by)
     return link, url_for(link, secret)
 
 
