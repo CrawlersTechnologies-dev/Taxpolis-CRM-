@@ -506,9 +506,14 @@ def seed(lead_count=120):
             clock_in = datetime.combine(day, start, tzinfo=ist) + timedelta(minutes=late + (i * 3) % 8)
             brk = 52 + (i * 5 + back * 3) % 14 + (45 if back < 8 and i % 4 == 0 else 0)
             Attendance.objects.create(profile=person, date=day, clock_in=clock_in, clock_out=clock_in + timedelta(minutes=540), late_minutes=late, break_minutes=brk)
+        if i % 5 == 4 and i % 2 == 0:  # a couple of people already finished their shift today
+            out_in = now - timedelta(hours=9, minutes=10)
+            Attendance.objects.create(profile=person, date=today_ist, clock_in=out_in, clock_out=now - timedelta(minutes=12 + i), break_minutes=55, last_active=now - timedelta(minutes=12 + i))
         if i % 5 != 4:  # most people are clocked in right now; the rest show as not in yet
             opened = now - timedelta(minutes=95 + i * 7)
-            row = Attendance.objects.create(profile=person, date=today_ist, clock_in=opened, late_minutes=25 if i % 5 == 3 else 0)
+            # most people are active right now; every fifth person left the CRM idle (so the live board shows an automatic idle break)
+            row = Attendance.objects.create(profile=person, date=today_ist, clock_in=opened, late_minutes=25 if i % 5 == 3 else 0,
+                                            last_active=opened if i % 5 == 1 else now - timedelta(minutes=1 + i % 4))
             if i % 5 == 2:
                 Attendance.objects.filter(pk=row.pk).update(break_started=now - timedelta(minutes=9), break_kind='Tea', break_minutes=22)
 

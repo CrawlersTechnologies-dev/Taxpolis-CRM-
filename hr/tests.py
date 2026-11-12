@@ -138,3 +138,39 @@ class LiveBoardTests(HrTestCase):
         d = self.mgr('get', 'live').json()
         self.assertEqual(d['rows'][0]['status'], 'online')
         self.assertEqual(d['counts']['online'], 1)
+
+    def board(self):
+        return self.mgr('get', 'live').json()
+
+    def today(self):
+        return calc.ist(timezone.now()).date()
+
+    def test_each_person_shows_what_they_are_doing_right_now(self):
+        now = timezone.now()
+        # never came in
+        d = self.board()
+        self.assertEqual((d['rows'][0]['state'], d['counts']['notin']), ('notin', 1))
+        # working
+        row = Attendance.objects.create(profile=self.anita, date=self.today(), clock_in=now - timedelta(minutes=30), last_active=now)
+        r = self.board()['rows'][0]
+        self.assertEqual((r['state'], r['break_kind']), ('online', ''))
+        self.assertTrue(29 <= r['worked_minutes'] <= 31)
+        # a break they took themselves
+        Attendance.objects.filter(pk=row.pk).update(break_started=now - timedelta(minutes=5), break_kind='Lunch')
+        d = self.board()
+        self.assertEqual((d['rows'][0]['state'], d['rows'][0]['break_kind'], d['counts']['on_break'], d['counts']['idle']), ('break', 'Lunch', 1, 0))
+        # left the CRM open or closed it: no activity signal, so an automatic idle break
+        Attendance.objects.filter(pk=row.pk).update(break_started=None, break_kind='', clock_in=now - timedelta(minutes=90), last_active=now - timedelta(minutes=40))
+        d = self.board()
+        self.assertEqual((d['rows'][0]['state'], d['counts']['idle'], d['counts']['on_break'], d['counts']['working']), ('idle', 1, 0, 0))
+        self.assertIsNotNone(d['rows'][0]['last_seen'])
+        # clocked out
+        Attendance.objects.filter(pk=row.pk).update(break_started=None, break_kind='', clock_out=now - timedelta(minutes=2))
+        d = self.board()
+        self.assertEqual((d['rows'][0]['state'], d['counts']['out'], d['counts']['notin']), ('out', 1, 0))
+        self.assertIsNotNone(d['rows'][0]['clock_out'])
+        self.assertIsNotNone(d['rows'][0]['clock_in'])
+
+    def test_only_hr_and_the_owner_see_the_live_board(self):
+        self.assertEqual(self.mgr('get', 'live', who=self.owner).status_code, 200)
+        self.assertEqual(self.mgr('get', 'live', who=self.anita).status_code, 403)

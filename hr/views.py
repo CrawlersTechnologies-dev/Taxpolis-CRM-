@@ -200,13 +200,27 @@ class LiveBoardView(APIView):
         now = timezone.now()
         from . import attrules
         attrules.sweep_all(now)
+        today = calc.ist(now).date()
         rows = []
         for e in Employee.objects.select_related('profile'):
             status, row = calc.live_status(e, now)
-            rows.append({'id': e.emp_id, 'name': e.profile.full_name, 'designation': e.designation, 'status': status,
-                         'clock_in': row.clock_in if row else None, 'break_minutes': calc.day_break(row, now) if row else 0})
+            idle = bool(row and row.break_started and row.break_kind == attrules.IDLE_KIND)
+            done = None
+            if not row:  # not on the clock: did they clock out today, or never come in?
+                done = Attendance.objects.filter(profile=e.profile, date=today, clock_out__isnull=False).order_by('-clock_out').first()
+            # what the board shows: a break they took, an automatic idle break (CRM left open or closed), clocked out, or not in
+            state = 'idle' if idle else 'out' if done else 'notin' if status == 'off' else status
+            seen = (max(row.last_active or row.clock_in, row.clock_in) if row else done.clock_out if done else None)
+            rows.append({'id': e.emp_id, 'name': e.profile.full_name, 'designation': e.designation, 'status': status, 'state': state,
+                         'clock_in': row.clock_in if row else done.clock_in if done else None, 'clock_out': done.clock_out if done else None,
+                         'break_kind': row.break_kind if row and row.break_started else '', 'break_since': row.break_started if row and row.break_started else None,
+                         'last_seen': seen, 'worked_minutes': calc.worked_minutes(row or done, now) if (row or done) else 0,
+                         'break_minutes': calc.day_break(row or done, now) if (row or done) else 0})
         counts = {s: sum(1 for r in rows if r['status'] == s) for s in ('online', 'break', 'late', 'absent', 'off')}
-        return Response({'rows': rows, 'counts': counts, 'total': len(rows)})
+        counts.update({s: sum(1 for r in rows if r['state'] == s) for s in ('idle', 'out', 'notin')})
+        counts['working'] = counts['online'] + counts['late']
+        counts['on_break'] = sum(1 for r in rows if r['state'] == 'break')  # a break they started (tea, lunch), not an automatic idle one
+        return Response({'rows': rows, 'counts': counts, 'total': len(rows), 'at': now})
 
 
 # ---- my attendance ----

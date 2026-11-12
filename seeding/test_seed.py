@@ -86,3 +86,15 @@ class SeedInternalTicketsTests(TestCase):
         self.assertEqual(len(d['rows']), 9)
         self.assertEqual(d['counts']['resolved'], 3)
         self.assertTrue(any(t['overdue'] for t in d['rows']))
+
+
+class SeedLiveBoardTests(TestCase):
+    def test_the_sample_team_shows_several_live_states(self):
+        from django.utils import timezone
+        from hr.models import Attendance
+        Profile.objects.create(email='boss@real.com', full_name='Boss', role=Role.OWNER, status='active')
+        run('--leads', '20')
+        rows = Attendance.objects.filter(profile__email__endswith='@' + DEMO_DOMAIN, date=timezone.localdate())
+        self.assertTrue(rows.filter(clock_out__isnull=True, break_kind='Tea').exists())  # a break they took
+        self.assertTrue(rows.filter(clock_out__isnull=False).exists())  # already clocked out today
+        self.assertTrue(rows.filter(clock_out__isnull=True, break_started__isnull=True).exists())  # working
