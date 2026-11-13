@@ -166,3 +166,11 @@ class SeedHistoryTests(TestCase):
         self.assertEqual({i.status for i in Incentive.objects.all()}, {'approved', 'pending', 'rejected'})
         run('--wipe')
         self.assertEqual((PastFile.objects.count(), Incentive.objects.count(), Referral.objects.count()), (0, 0, 0))
+
+    def test_process_can_see_the_old_file_box_working_on_submitted_files(self):
+        from cases.filetypes import matches
+        from cases.models import Case
+        sub = list(Case.objects.filter(status='submitted', lead__email_key__endswith='.now@' + DEMO_DOMAIN).order_by('case_id'))
+        self.assertGreaterEqual(len(sub), 2)
+        self.assertTrue(any(c.old_file_nos for c in sub))  # one already linked
+        self.assertTrue(any(not c.old_file_nos and matches(c) for c in sub))  # one with a 'Possible old file' suggestion

@@ -114,12 +114,17 @@ def enrich(created, staff, now, rng, owner):
     plan = [  # (status, how many)
         ('cpa_review', 3), ('billing', 3), ('invoiced', 3), ('paid', 2), ('in_progress', 3), ('esign', 2), ('verified', 2), ('filed', 6), ('closed', 7), ('submitted', 2), ('link_shared', 2)]
     rows = []
+    # Which case number is which returning client. Two are 'submitted' files, so Process sees the Old file number box on them:
+    # the first has last year's file already linked, the second shows it as a 'Possible old file' to add with one click.
+    submitted_first = sum(n for st, n in plan[:plan.index(('submitted', 2))]) + 1
+    at = {1: 0, 2: 1, 3: 2, 4: 3, submitted_first: 4, submitted_first + 1: 5, submitted_first + 3: 6}
+    linked = {0, 2, 4}
     for status, count in plan:
         for k in range(count):
             no += 1
             name = f'{FIRST[(no * 7) % 30]} {LAST[(no * 5) % 16]}'
-            if no <= len(returning):  # the first few are the returning clients, in this year's file
-                name, email, phone, old = returning[no - 1]
+            if no in at:  # a returning client, in this year's file
+                name, email, phone, old = returning[at[no]]
                 l = lead(name, email=email.replace('.ret@', '.now@'), phone=phone[:-1] + str((int(phone[-1]) + 1) % 10), agent=old.agent)
             else:
                 l = lead(name, days_ago=rng.randint(20, 60))
@@ -133,8 +138,8 @@ def enrich(created, staff, now, rng, owner):
             else:
                 docs(c, ret)
                 CaseReview.objects.create(case=c, round=1, by=process, result='approved', remarks='Documents verified.', at=now - timedelta(days=12))
-            if no <= len(returning) and no % 2 == 1:  # linked to last year's file; the others show as "possible returning client"
-                Case.objects.filter(pk=c.pk).update(old_file_nos=returning[no - 1][3].file_no)
+            if no in at and at[no] in linked:  # linked to last year's file; the others show as a "possible old file"
+                Case.objects.filter(pk=c.pk).update(old_file_nos=returning[at[no]][3].file_no)
             if status == 'cpa_review':
                 Task.objects.create(title=f'Prepare quotation: {l.name}', assignee=c.review_cpa, lead=l, due_at=now + timedelta(days=2))
             fee = 220 + (no * 13) % 190
