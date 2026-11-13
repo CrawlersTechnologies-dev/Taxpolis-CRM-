@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db.models import Count, Max, Q
 
 from accounts import phones
@@ -7,6 +8,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models import Role
 from accounts.roleperms import has
 from audit import core as audit
 from leads.models import Lead
@@ -14,6 +16,8 @@ from leads.permissions import can, visible_leads
 
 from . import conversations, services
 from .models import CHANNELS, ClientMessage, MessageTemplate
+from telephony import provider
+
 from .views import template_json
 
 
@@ -89,6 +93,7 @@ class ConversationView(APIView):
             'read_only_reason': '' if sendable else ('This client asked not to be contacted.' if lead.status == 'dnc' else 'Read-only view.'),
             'channels': channels, 'templates': templates if sendable else [],
             'variables': conversations.variables_for(user, lead),
+            'simulator': bool(settings.DEBUG and user.role == Role.OWNER and provider.mode() == 'fake'),  # the test tool for pretend replies
         })
 
 

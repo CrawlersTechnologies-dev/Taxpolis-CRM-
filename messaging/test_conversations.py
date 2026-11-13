@@ -17,6 +17,7 @@ class ConversationTestCase(LeadApiTestCase):
         super().setUp()
         self.status = mock.patch('messaging.services.channel_status', return_value=EMAIL_ONLY).start()
         self.deliver = mock.patch('messaging.conversations.deliver_email').start()
+        mock.patch('messaging.conversations.deliver_sms', return_value='SMtest').start()  # no phone provider in these tests
         self.addCleanup(mock.patch.stopall)
 
     def send(self, who, lead=None, **over):

@@ -54,7 +54,7 @@ def channel_block(profile, lead, channel, status=None, to=None):
     if channel == 'whatsapp' and not lead.consent_whatsapp:
         return 'No WhatsApp consent'
     if channel == 'sms' and not lead.consent_sms:
-        return 'No SMS consent'
+        return 'No SMS consent (the client replied STOP or has not agreed)'
     return ''
 
 
@@ -75,6 +75,15 @@ def deliver_email(lead, subject, body, to='main'):
     """Send one email through the configured mail account, to the main address, the alternate one or both. Raises if it can't be delivered."""
     addresses = {'main': [lead.email], 'alt': [lead.alt_email], 'both': [lead.email, lead.alt_email]}[to]
     EmailMessage(subject=subject, body=body, from_email=settings.DEFAULT_FROM_EMAIL, to=[a for a in addresses if a]).send(fail_silently=False)
+
+
+def deliver_sms(lead, body, to='main'):
+    """Send the text to the main number, the alternate one or both through the phone provider (Twilio, or its simulator).
+    Returns the provider's message id. Raises if it can't be delivered."""
+    from telephony import provider
+    numbers = {'main': [lead.phone], 'alt': [lead.alt_phone], 'both': [lead.phone, lead.alt_phone]}[to]
+    ids = [provider.send_sms(n, body)['sid'] for n in numbers if n]
+    return ','.join(ids)[:200]
 
 
 def about(lead, channel):
@@ -118,12 +127,15 @@ def send(request, by, lead, channel, subject, body, template_id=None, to='main')
     try:
         if channel == 'email':
             deliver_email(lead, subject, body, to)
-    except Exception as error:  # the mail server refused or couldn't be reached
+        elif channel == 'sms':
+            message.external_id = deliver_sms(lead, body, to)
+    except Exception as error:  # the mail server or phone provider refused or couldn't be reached
         message.delivery, message.error = ClientMessage.Delivery.FAILED, str(error)[:300]
     message.save()
     if message.delivery == ClientMessage.Delivery.FAILED:
         audit.record(request, 'message.send', 'Message not delivered', about(lead, channel), result='alert')
-        raise ValidationError('The email could not be delivered. It is saved on the timeline as not delivered.')
+        raise ValidationError(f'The {"text" if channel == "sms" else "email"} could not be delivered: {message.error}' if channel == 'sms'
+                              else 'The email could not be delivered. It is saved on the timeline as not delivered.')
     if template:
         MessageTemplate.objects.filter(pk=template.pk).update(uses=template.uses + 1)
     audit.record(request, 'message.send', 'Sent a message to a client' + ('' if to == 'main' else f' ({"the alternate contact" if to == "alt" else "main and alternate contacts"})'), about(lead, channel))
