@@ -56,6 +56,13 @@ AUTH_TOKEN_HOURS = int(env('AUTH_TOKEN_HOURS', '12'))
 STRIPE_SECRET_KEY = env('STRIPE_SECRET_KEY')
 STRIPE_WEBHOOK_SECRET = env('STRIPE_WEBHOOK_SECRET')
 
+# Calls and texts (Twilio). TWILIO_MODE: off (default), fake (a simulator, no real messages) or live (needs the four values below).
+TWILIO_MODE = env('TWILIO_MODE', 'off').strip().lower()
+TWILIO_ACCOUNT_SID = env('TWILIO_ACCOUNT_SID')  # starts with AC
+TWILIO_API_KEY_SID = env('TWILIO_API_KEY_SID')  # starts with SK
+TWILIO_API_KEY_SECRET = env('TWILIO_API_KEY_SECRET')
+TWILIO_PHONE_NUMBER = env('TWILIO_PHONE_NUMBER')  # the number clients see, like +14155550123
+
 # Testing aid (Owner can open the app as a sample person). Off unless DEBUG and this are both true.
 DEV_VIEW_AS = env('DEV_VIEW_AS', 'false').lower() == 'true'
 
@@ -123,6 +130,7 @@ INSTALLED_APPS = [
     'visibility',
     'inhouse',
     'devtools',
+    'telephony',
 ]
 
 MIDDLEWARE = [
@@ -265,6 +273,7 @@ if PRODUCTION:
         'DEV_VIEW_AS': DEV_VIEW_AS, 'ALLOWED_HOSTS': ALLOWED_HOSTS, 'CORS_ALLOWED_ORIGINS': CORS_ALLOWED_ORIGINS, 'PORTAL_URL': PORTAL_URL,
         'EMAIL_BACKEND': EMAIL_BACKEND, 'EMAIL_HOST_USER': EMAIL_HOST_USER, 'GOOGLE_CLIENT_ID': GOOGLE_CLIENT_ID,
         'DB_ENGINE': DATABASES['default']['ENGINE'], 'SECURE_SSL_REDIRECT': SECURE_SSL_REDIRECT,
+        'TWILIO_MODE': TWILIO_MODE, 'TWILIO_KEYS': [TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET, TWILIO_PHONE_NUMBER],
     })
     if _bad:
         from django.core.exceptions import ImproperlyConfigured

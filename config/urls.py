@@ -57,4 +57,5 @@ urlpatterns = [
     path('api/', include('visibility.urls')),
     path('api/', include('inhouse.urls')),
     path('api/', include('devtools.urls')),
+    path('api/', include('telephony.urls')),
 ]

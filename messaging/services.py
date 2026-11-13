@@ -47,10 +47,12 @@ def channel_status():
     """Which channels can really send. Email goes out through the configured mail account; WhatsApp and
     SMS have no provider connected yet, so templates for them are saved but can't be sent."""
     email_on = bool(settings.EMAIL_HOST_USER) and 'smtp' in settings.EMAIL_BACKEND
+    from telephony import provider
+    _sms = provider.status()
     return {
         'email': {'connected': email_on, 'name': 'Gmail / SMTP', 'account': settings.EMAIL_HOST_USER or ''},
         'whatsapp': {'connected': False, 'name': 'WhatsApp Business API', 'account': ''},
-        'sms': {'connected': False, 'name': 'SMS gateway', 'account': ''},
+        'sms': {'connected': _sms['ready'], 'name': _sms['name'] if _sms['ready'] else 'SMS gateway', 'account': _sms['number']},
     }
 
 

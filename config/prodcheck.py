@@ -45,4 +45,11 @@ def problems(s):
         out.append('Use PostgreSQL in production, not SQLite.')
     if not s.get('SECURE_SSL_REDIRECT'):
         out.append('HTTPS must be forced (SECURE_SSL_REDIRECT).')
+    twilio = (s.get('TWILIO_MODE') or 'off').lower()
+    if twilio == 'fake':
+        out.append('TWILIO_MODE=fake is a simulator and must not run in production. Use live (with the keys) or off.')
+    elif twilio == 'live' and not all(s.get('TWILIO_KEYS') or []):
+        out.append('TWILIO_MODE=live needs TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET and TWILIO_PHONE_NUMBER.')
+    elif twilio not in ('off', 'live'):
+        out.append('TWILIO_MODE must be off, fake or live.')
     return out

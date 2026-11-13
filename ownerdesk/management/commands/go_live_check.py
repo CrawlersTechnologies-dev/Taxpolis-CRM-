@@ -23,6 +23,7 @@ class Command(BaseCommand):
             'CORS_ALLOWED_ORIGINS': settings.CORS_ALLOWED_ORIGINS, 'PORTAL_URL': settings.PORTAL_URL, 'EMAIL_BACKEND': settings.EMAIL_BACKEND,
             'EMAIL_HOST_USER': settings.EMAIL_HOST_USER, 'GOOGLE_CLIENT_ID': settings.GOOGLE_CLIENT_ID,
             'DB_ENGINE': settings.DATABASES['default']['ENGINE'], 'SECURE_SSL_REDIRECT': getattr(settings, 'SECURE_SSL_REDIRECT', False),
+            'TWILIO_MODE': settings.TWILIO_MODE, 'TWILIO_KEYS': [settings.TWILIO_ACCOUNT_SID, settings.TWILIO_API_KEY_SID, settings.TWILIO_API_KEY_SECRET, settings.TWILIO_PHONE_NUMBER],
         })
         check(not found, 'Settings are safe for production.', 'Settings: ' + ' | '.join(found))
         check(getattr(settings, 'PRODUCTION', False), 'DJANGO_ENV=production is on.', 'DJANGO_ENV is not "production" in backend/.env.')
