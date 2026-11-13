@@ -183,6 +183,7 @@ DATABASES = {
 if 'test' in sys.argv[1:2]:
     FIELD_ENCRYPTION_KEYS = ['Gqu_WQCSvgJxXC9FF99yyxmyAsQpD1WgG6FRzib1fhw=']  # a throwaway key, used only by the tests
     DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}}
+    TWILIO_MODE = 'off'  # whatever backend/.env says, tests start with no phone provider (tests that need one switch it on themselves)
 
 
 # Password validation

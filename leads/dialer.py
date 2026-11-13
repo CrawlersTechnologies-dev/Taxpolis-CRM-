@@ -69,7 +69,7 @@ class DialerView(APIView):
         return Response({'queue': queue(request.user, chosen, now), 'queue_total': counts.get(chosen, 0), 'counts': dict(counts), 'sets': [{'key': k, 'label': l} for k, l in QUEUE_SETS],
                          'outcomes': [{'key': k, 'label': l} for k, l in OUTCOMES], 'today': today.count(),
                          'recent': [{'name': c.lead.name, 'lead_id': c.lead.lead_id, 'outcome': c.get_outcome_display(), 'minutes': c.minutes, 'at': c.at}
-                                    for c in LeadCall.objects.filter(by=request.user).select_related('lead').order_by('-at')[:8]],
+                                    for c in LeadCall.objects.filter(by=request.user).select_related('lead').order_by('-at', '-id')[:8]],
                          'stats': {'calls': today.count(), 'connected': today.filter(outcome__in=CONNECTED).count(), 'minutes': sum(today.values_list('minutes', flat=True)),
                                    'callbacks': _base(request.user).filter(status='callback').count()}})
 

@@ -48,7 +48,7 @@ def status():
     """What the screens show. Never includes a key or secret."""
     m = mode()
     return {
-        'mode': m, 'ready': ready(), 'simulated': m == 'fake',
+        'mode': m, 'ready': ready(), 'simulated': m == 'fake', 'softphone': m == 'fake',
         'name': {'off': 'Not connected', 'fake': 'Twilio (simulator)', 'live': 'Twilio'}[m],
         'number': settings.TWILIO_PHONE_NUMBER if m == 'live' else ('+1 555 010 0000' if m == 'fake' else ''),
         'missing': missing(),
@@ -64,6 +64,16 @@ def e164(phone):
     if not 11 <= len(digits) <= 15:
         return ''
     return '+' + digits
+
+
+def start_call(to):
+    """Place a call. Fake mode only pretends (the browser shows the ringing). Real calls through the browser need the Twilio voice
+    set-up, which comes with the live step; until then live mode says so plainly."""
+    if not e164(to):
+        raise ProviderError('That is not a valid phone number.')
+    if mode() == 'fake':
+        return {'sid': 'CAfake' + uuid.uuid4().hex[:26], 'simulated': True}
+    raise ProviderError('Calling from the browser is not connected yet. Use your own phone for now.')
 
 
 def send_sms(to, body):
