@@ -1,0 +1,19 @@
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+db.sqlite3
+staticfiles/
+media/
+private_files/
+
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
