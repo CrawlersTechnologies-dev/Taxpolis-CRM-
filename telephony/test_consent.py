@@ -67,6 +67,29 @@ class TextConsentTests(LeadApiTestCase):
         self.assertEqual(TextConsent.objects.count(), 0)
 
 
+class StaffSeesTheProofTests(LeadApiTestCase):
+    def proof(self):
+        return self.as_(self.anita).get(f'/api/conversations/{self.lead_a.lead_id}').json()['lead']['sms_proof']
+
+    def test_staff_see_when_and_how_the_client_agreed(self):
+        Lead.objects.filter(pk=self.lead_a.pk).update(consent_sms=False)
+        self.lead_a.refresh_from_db()
+        self.assertEqual((self.proof()['on'], self.proof()['since']), (False, None))
+        consent.record(self.lead_a, True, TextConsent.Source.PORTAL)
+        p = self.proof()
+        self.assertEqual((p['on'], p['how'], p['proof']), (True, 'Client portal', True))
+        self.assertIsNotNone(p['since'])
+
+    def test_a_stop_reply_shows_as_off_with_no_wording(self):
+        consent.record(self.lead_a, True, TextConsent.Source.PORTAL)
+        inbound.receive(self.lead_a.phone, 'STOP')
+        p = self.proof()
+        self.assertEqual((p['on'], p['how']), (False, 'Replied by text'))
+
+    def test_the_full_phone_number_is_not_added_by_this(self):
+        self.assertNotIn('phone', self.proof())
+
+
 class ReplyWordsLeaveProofTests(LeadApiTestCase):
     def test_stop_and_start_by_text_are_kept_as_proof(self):
         Lead.objects.filter(pk=self.lead_a.pk).update(consent_sms=True)

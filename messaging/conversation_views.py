@@ -16,7 +16,7 @@ from leads.permissions import can, visible_leads
 
 from . import conversations, services
 from .models import CHANNELS, ClientMessage, MessageTemplate
-from telephony import provider
+from telephony import consent, provider
 
 from .views import template_json
 
@@ -87,7 +87,8 @@ class ConversationView(APIView):
         return Response({
             'lead': {'lead_id': lead.lead_id, 'name': lead.name, 'status': lead.status, 'agent': lead.owner.full_name if lead.owner else None,
                      'phone': phones.shown(lead.phone), 'email': lead.email, 'alt_phone': phones.shown(lead.alt_phone), 'alt_email': lead.alt_email,
-                     'consent': {'call': lead.consent_call, 'whatsapp': lead.consent_whatsapp, 'sms': lead.consent_sms}},
+                     'consent': {'call': lead.consent_call, 'whatsapp': lead.consent_whatsapp, 'sms': lead.consent_sms},
+                     'sms_proof': consent.summary(lead)},
             'case': case, 'messages': [message_json(m) for m in lead.messages.select_related('by')],
             'can_send': sendable and any(not v['reason'] for v in channels.values()),
             'read_only_reason': '' if sendable else ('This client asked not to be contacted.' if lead.status == 'dnc' else 'Read-only view.'),
