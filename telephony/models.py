@@ -6,6 +6,28 @@ from django.utils import timezone
 from accounts.models import Profile
 
 
+class TextConsent(models.Model):
+    """One line of proof about text messages for a client: they agreed, they withdrew, they replied STOP or START.
+    It keeps the exact wording they were shown, so we can prove consent later (Twilio asks for this). Lines are only ever added."""
+
+    class Source(models.TextChoices):
+        PORTAL = 'portal', 'Client portal'
+        SIGNUP = 'signup', 'Portal sign-up'
+        SMS_REPLY = 'sms_reply', 'Replied by text'
+        STAFF = 'staff', 'Staff'
+
+    lead = models.ForeignKey('leads.Lead', on_delete=models.CASCADE, related_name='text_consents')
+    given = models.BooleanField()  # True: agreed (or START); False: withdrew (or STOP)
+    source = models.CharField(max_length=12, choices=Source.choices)
+    wording_version = models.CharField(max_length=20, blank=True)
+    wording = models.TextField(blank=True)
+    at = models.DateTimeField(default=timezone.now, db_index=True)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-at', '-id']
+
+
 class TelCall(models.Model):
     """One call placed from the in-browser phone. The number is never stored in full (last 4 digits only); the lead says who was called.
     Times come from the server, so the length of a call can't be typed in or changed by the browser."""

@@ -13,8 +13,10 @@ from leads import dialer
 from leads.models import Lead
 from leads.permissions import can
 
-from . import inbound, provider
-from .models import TelCall
+from portal.data import IsClient, own_leads
+
+from . import consent, inbound, provider
+from .models import TelCall, TextConsent
 
 
 class StatusView(APIView):
@@ -25,6 +27,34 @@ class StatusView(APIView):
         if request.user.role != Role.OWNER:
             data = {k: data[k] for k in ('mode', 'ready', 'simulated', 'name', 'softphone')}
         return Response(data)
+
+
+class MyTextsView(APIView):
+    """The client's own text-message setting in the portal: shows the wording, and lets them agree or turn texts off.
+    Only the client's own records (matched by their sign-in email) can be changed."""
+
+    allow_clients = True
+    permission_classes = APIView.permission_classes + [IsClient]
+
+    def _people(self, user):
+        out = []
+        for lead in own_leads(user).order_by('id'):
+            digits = ''.join(ch for ch in lead.phone if ch.isdigit())
+            out.append({'lead_id': lead.lead_id, 'name': lead.name, 'last4': digits[-4:], **consent.summary(lead)})
+        return out
+
+    def get(self, request):
+        return Response({'wording': consent.WORDING, 'version': consent.VERSION, 'people': self._people(request.user)})
+
+    def post(self, request):
+        agree = request.data.get('agree')
+        if not isinstance(agree, bool):
+            raise ValidationError('Please choose yes or no.')
+        lead = own_leads(request.user).filter(lead_id=str(request.data.get('lead_id') or '')).first()
+        if not lead:
+            raise ValidationError('We couldn’t find that person on your account.')
+        consent.record(lead, agree, TextConsent.Source.PORTAL, request)
+        return Response({'wording': consent.WORDING, 'version': consent.VERSION, 'people': self._people(request.user)})
 
 
 class SimulateSmsSerializer(serializers.Serializer):

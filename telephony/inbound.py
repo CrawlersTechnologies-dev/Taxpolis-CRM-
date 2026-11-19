@@ -8,6 +8,9 @@ from audit import core as audit
 from leads.models import Lead, phone_key
 from messaging import conversations
 
+from . import consent
+from .models import TextConsent
+
 STOP_WORDS = {'stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit'}
 START_WORDS = {'start', 'unstop'}
 
@@ -33,12 +36,10 @@ def receive(phone, body, request=None):
     word = _word(body)
     result = 'saved'
     if word in STOP_WORDS and lead.consent_sms:
-        lead.consent_sms = False
-        lead.save(update_fields=['consent_sms'])
+        consent.record(lead, False, TextConsent.Source.SMS_REPLY, request, with_wording=False)
         result = 'opted_out'
     elif word in START_WORDS and not lead.consent_sms:
-        lead.consent_sms = True
-        lead.save(update_fields=['consent_sms'])
+        consent.record(lead, True, TextConsent.Source.SMS_REPLY, request, with_wording=False)
         result = 'opted_in'
     if result != 'saved':
         audit.record(request, 'sms.optout' if result == 'opted_out' else 'sms.optin',
