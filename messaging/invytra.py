@@ -56,7 +56,7 @@ def digits(phone):
     return re.sub(r'\D', '', str(phone or ''))
 
 
-def _request(method, path, body=None, query=None, idempotency_key=None):
+def _request(method, path, body=None, query=None, idempotency_key=None, whole=False):
     if not configured():
         raise InvytraError('WhatsApp is not connected.', 'NOT_CONNECTED')
     url = settings.INVYTRA_API_URL + path
@@ -77,6 +77,8 @@ def _request(method, path, body=None, query=None, idempotency_key=None):
         raise _refusal(err)
     except (urllib.error.URLError, TimeoutError, ValueError, OSError):
         raise InvytraError('Could not reach WhatsApp. Try again in a moment.', 'UNREACHABLE')
+    if whole:
+        return payload
     return payload.get('data', payload) if isinstance(payload, dict) else payload
 
 
@@ -147,6 +149,11 @@ def contact_state(phone):
 def templates(status='approved'):
     """The workspace's templates, so our approval flag can follow Meta's."""
     return _request('GET', '/whatsapp/templates', query={'status': status})
+
+
+def messages(since=None, direction=None, before=None, limit=100):
+    """Chat history, newest first: {'data': [message, ...], 'nextBefore': id or None}. Used to catch up on what the webhook didn't deliver."""
+    return _request('GET', '/whatsapp/messages', query={'since': since, 'direction': direction, 'before': before, 'limit': limit}, whole=True)
 
 
 def message(message_id):

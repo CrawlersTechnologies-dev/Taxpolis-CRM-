@@ -21,7 +21,9 @@ from leads.models import Lead, phone_key
 from leads.permissions import visible_leads
 from tickets.models import Ticket
 
-from . import invytra, invytra_events, whatsapp
+from accounts.roleperms import has
+
+from . import invytra, invytra_events, invytra_pull, whatsapp
 from .models import ClientMessage, StrayMessage
 
 MAX_WEBHOOK_BYTES = 1_000_000
@@ -76,6 +78,18 @@ class InvytraWebhookView(View):
             return HttpResponse(status=400)
         invytra_events.handle(request, event)
         return HttpResponse(status=200)  # always 200 once it is ours, so Invytra doesn't keep retrying
+
+
+class PullView(APIView):
+    """Ask Invytra for incoming messages we haven't got yet (the inbox and conversations screens do this on their own)."""
+
+    def post(self, request):
+        if not (has(request.user, 'mod.support') or has(request.user, 'mod.comms')):
+            raise PermissionDenied('Your role can’t open WhatsApp messages.')
+        try:
+            return Response(invytra_pull.pull(request))
+        except invytra.InvytraError as error:
+            raise ValidationError(error.message)
 
 
 # ---- the staff inbox ----
