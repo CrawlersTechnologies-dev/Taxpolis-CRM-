@@ -28,6 +28,7 @@ urlpatterns = [
     path('cases/<str:case_id>/approve', views.CaseApproveView.as_view(), name='case-approve'),
     path('cases/<str:case_id>/quote', views.CaseQuoteView.as_view(), name='case-quote'),
     path('cases/<str:case_id>/estimate', views.CaseEstimateView.as_view(), name='case-estimate'),
+    path('cases/<str:case_id>/estimate/send', views.CaseEstimateSendView.as_view(), name='case-estimate-send'),
     path('cases/<str:case_id>/return', views.CaseReturnView.as_view(), name='case-return'),
     path('cases/<str:case_id>/resubmit', views.CaseResubmitView.as_view(), name='case-resubmit'),
     path('cases/<str:case_id>/submit', views.CaseSubmitView.as_view(), name='case-submit'),

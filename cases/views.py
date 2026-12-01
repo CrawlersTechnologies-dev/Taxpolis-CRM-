@@ -41,7 +41,7 @@ def with_related(qs):
     """Load everything the case list needs in a handful of queries, instead of a set of queries for every case."""
     return qs.select_related('lead', 'lead__protected', 'lead__referral', 'agent', 'review_cpa', 'exec_cpa', 'filing_record', 'filing_record__filed_by',
                              'quote', 'quote__by', 'invoice', 'signature', 'questionnaire').prefetch_related(
-        'estimates__by', 'docs', 'docs__stored_files', 'reviews__by', 'history__by', 'filing_record__informed', 'invoice__payments', 'signature__contacts__by')
+        'estimates__by', 'estimate_sends__by', 'docs', 'docs__stored_files', 'reviews__by', 'history__by', 'filing_record__informed', 'invoice__payments', 'signature__contacts__by')
 
 
 class CaseListView(APIView):
@@ -279,6 +279,21 @@ class CaseEstimateView(APIView):
         except ValueError as err:
             return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         audit.record(request, 'case.estimate', f'Saved estimate v{est.version} (fee ${est.fee:,.2f})', case.case_id)
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
+class CaseEstimateSendView(APIView):
+    """Billing sends the estimate to the client by WhatsApp, email or text."""
+
+    def post(self, request, case_id):
+        from . import estimates
+        case = get_case(request, case_id)
+        if not estimates.can_send(request.user, case):
+            raise PermissionDenied('You can’t send this estimate to the client.')
+        try:
+            estimates.send_to_client(request, case, request.user, request.data.get('channel'), request.data.get('subject'), request.data.get('body'))
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 
 

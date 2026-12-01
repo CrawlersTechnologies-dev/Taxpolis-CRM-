@@ -281,6 +281,19 @@ class CaseEstimate(models.Model):
         return f'{self.case.case_id} estimate v{self.version}'
 
 
+class EstimateSent(models.Model):
+    """The estimate (one version of it) went to the client: by which channel, who sent it and when."""
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='estimate_sends')
+    version = models.PositiveSmallIntegerField()
+    channel = models.CharField(max_length=10)  # whatsapp, email or sms
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['at', 'id']
+
+
 class CpaFirm(models.Model):
     """A firm of CPAs. Each firm has its own file number series (prefix + number, like TP-0123)."""
 

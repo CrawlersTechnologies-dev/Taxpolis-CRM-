@@ -1,3 +1,5 @@
+from unittest import mock
+
 from rest_framework.test import APITestCase
 
 from accounts.models import Profile, Role
@@ -12,7 +14,7 @@ TABLES = [{'head': 'Tax planning estimation', 'title': 'TP', 'rows': [{'p': 'Fed
           {'head': 'Tax estimate', 'title': 'SP (Asha)', 'rows': [{'p': 'Federal', 'a': -4200}]}]
 
 
-class EstimateTests(APITestCase):
+class EstimateBase(APITestCase):
     def setUp(self):
         mk = lambda e, r, n: Profile.objects.create(email=e, role=r, full_name=n, status='active')
         self.owner = mk('boss@firm.test', Role.OWNER, 'Boss')
@@ -35,6 +37,8 @@ class EstimateTests(APITestCase):
         body = {'tables': TABLES, 'fee': 350, 'note': 'Based on the approved documents.', **extra}
         return self.call(who or self.cpa, 'post', self.url, body)
 
+
+class EstimateTests(EstimateBase):
     def test_the_first_estimate_goes_to_billing_and_is_the_fee_billing_works_from(self):
         r = self.send(fee_min=300, fee_max=400, last_fee=280, last_remarks='Another preparer', details='1099-INT from Chase')
         self.assertEqual(r.status_code, 200, r.content)
@@ -108,13 +112,54 @@ class EstimateTests(APITestCase):
 
     def test_billing_and_the_agent_see_the_estimate_but_cannot_change_it(self):
         self.send()
-        for who in (self.billing, self.agent):
+        for who, send in ((self.billing, True), (self.agent, False)):
             est = self.call(who, 'get', f'/api/cases/{self.case.case_id}').json()['est']
             self.assertEqual(len(est['versions']), 1, who.role)
-            self.assertEqual(est['can'], {'prepare': False, 'revise': False}, who.role)
-        self.assertEqual(self.call(self.cpa, 'get', f'/api/cases/{self.case.case_id}').json()['est']['can'], {'prepare': False, 'revise': True})
+            self.assertEqual(est['can'], {'prepare': False, 'revise': False, 'send': send}, who.role)
+        self.assertEqual(self.call(self.cpa, 'get', f'/api/cases/{self.case.case_id}').json()['est']['can'], {'prepare': False, 'revise': True, 'send': False})
 
     def test_the_cpa_waiting_to_quote_is_told_they_can_prepare(self):
         est = self.call(self.cpa, 'get', f'/api/cases/{self.case.case_id}').json()['est']
-        self.assertEqual((est['can'], est['versions']), ({'prepare': True, 'revise': False}, []))
+        self.assertEqual((est['can'], est['versions']), ({'prepare': True, 'revise': False, 'send': False}, []))
         self.assertIsNone(self.call(self.billing, 'get', f'/api/cases/{self.case.case_id}').json()['est'])  # nothing to show yet
+
+
+class SendEstimateTests(EstimateBase):
+    """Billing sends the estimate to the client (the usual messaging rules apply) and it is logged."""
+
+    def setUp(self):
+        super().setUp()
+        on = {c: {'connected': True, 'name': c, 'account': ''} for c in ('email', 'whatsapp', 'sms')}
+        mock.patch('messaging.services.channel_status', return_value=on).start()
+        self.email = mock.patch('messaging.conversations.deliver_email').start()
+        mock.patch('messaging.conversations.deliver_whatsapp', return_value='wamid.T1').start()
+        self.addCleanup(mock.patch.stopall)
+        self.send()  # the CPA's first estimate: the case is with Billing now
+        self.go = f'/api/cases/{self.case.case_id}/estimate/send'
+
+    def test_billing_sends_it_by_email_and_the_send_is_logged_on_the_estimate_and_the_case(self):
+        r = self.call(self.billing, 'post', self.go, {'channel': 'email', 'subject': 'Your tax planning estimate', 'body': 'Hi Ravi, here is your estimate.'})
+        self.assertEqual(r.status_code, 200, r.content)
+        d = r.json()
+        self.assertEqual([(s['v'], s['ch'], s['by']) for s in d['est']['sent']], [(1, 'Email', 'Bill')])
+        self.assertTrue(any(h['text'] == 'Estimate v1 sent to client by Bill · Email' for h in d['history']))
+        self.email.assert_called_once()
+        from messaging.models import ClientMessage
+        self.assertEqual(ClientMessage.objects.get().body, 'Hi Ravi, here is your estimate.')
+
+    def test_a_revision_clears_the_send_task_and_the_new_version_is_logged_separately(self):
+        self.send(fee=425, change='Corrected W-2')
+        self.assertTrue(Task.objects.filter(title='Send revised estimate to Ravi Kumar', done=False).exists())
+        r = self.call(self.billing, 'post', self.go, {'channel': 'whatsapp', 'body': 'Updated estimate for you.'})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([(s['v'], s['ch']) for s in r.json()['est']['sent']], [(2, 'WhatsApp')])
+        self.assertFalse(Task.objects.filter(title='Send revised estimate to Ravi Kumar', done=False).exists())
+
+    def test_only_billing_and_the_owner_send_and_a_blocked_channel_is_refused(self):
+        body = {'channel': 'email', 'subject': 's', 'body': 'hello'}
+        for who in (self.cpa, self.agent, self.process):
+            self.assertEqual(self.call(who, 'post', self.go, body).status_code, 403, who.role)
+        self.assertEqual(self.call(self.owner, 'post', self.go, body).status_code, 200)
+        self.assertEqual(self.call(self.billing, 'post', self.go, {'channel': 'email', 'subject': '', 'body': 'x'}).status_code, 400)  # an email needs a subject
+        self.assertEqual(self.call(self.billing, 'post', self.go, {'channel': 'email', 'subject': 's', 'body': 'My SSN is 123-45-6789'}).status_code, 400)
+        self.assertEqual(len(self.call(self.billing, 'get', f'/api/cases/{self.case.case_id}').json()['est']['sent']), 1)  # only the Owner's send counted

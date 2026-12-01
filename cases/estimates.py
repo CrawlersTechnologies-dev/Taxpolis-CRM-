@@ -15,7 +15,7 @@ from work.models import Task
 from work.notify import tell
 
 from . import services
-from .models import CaseEstimate, CaseEvent, CaseStatus
+from .models import CaseEstimate, CaseEvent, CaseStatus, EstimateSent
 
 MAX_TABLES = 6
 HEADS = ['Tax planning estimation', 'Tax estimate', 'Amended return estimate', 'Prior year estimate', 'Business return estimate', 'State return estimate']
@@ -72,6 +72,28 @@ def can_prepare(profile, case):
     """The CPA quoting this file (or the Owner), while it waits for the estimate."""
     from .permissions import can_act_on_case
     return case.status == CaseStatus.CPA_REVIEW and can_act_on_case(profile, case)
+
+
+def can_send(profile, case):
+    """Billing (and the Owner) send the estimate to the client, once there is one and until the case closes."""
+    return profile.role in (Role.BILLING, Role.OWNER) and case.status != CaseStatus.CLOSED and case.estimates.exists()
+
+
+CHANNEL_LABEL = {'whatsapp': 'WhatsApp', 'email': 'Email', 'sms': 'SMS'}
+
+
+def send_to_client(request, case, by, channel, subject, body):
+    """Message the client the latest estimate through the normal conversation rules (consent, channel, no SSNs), then log it."""
+    from messaging import conversations
+    if not can_send(by, case):
+        raise ValueError('You can’t send this estimate to the client now.')
+    latest = case.estimates.order_by('-version').first()
+    conversations.send(request, by, case.lead, channel, subject, body)
+    sent = EstimateSent.objects.create(case=case, version=latest.version, channel=channel, by=by)
+    label = CHANNEL_LABEL.get(channel, channel)
+    CaseEvent.objects.create(case=case, kind='quote', by=by, at=timezone.now(), text=f'Estimate v{latest.version} sent to client by {by.full_name} · {label}')
+    Task.objects.filter(lead=case.lead, done=False, title__startswith='Send revised estimate').update(done=True, done_at=timezone.now())
+    return sent
 
 
 def can_revise(profile, case):
