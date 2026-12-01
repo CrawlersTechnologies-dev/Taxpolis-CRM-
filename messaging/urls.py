@@ -17,6 +17,7 @@ urlpatterns = [
     path('whatsapp/strays/<str:key>', wa.StrayView.as_view(), name='whatsapp-stray'),
     path('whatsapp/strays/<str:key>/link', wa.StrayLinkView.as_view(), name='whatsapp-stray-link'),
     path('webhooks/whatsapp', wa.WebhookView.as_view(), name='whatsapp-webhook'),
+    path('webhooks/invytra', wa.InvytraWebhookView.as_view(), name='invytra-webhook'),
     path('articles', views.ArticleListView.as_view(), name='articles-list'),
     path('articles/<int:pk>', views.ArticleDetailView.as_view(), name='article-detail'),
     path('articles/<int:pk>/use', views.ArticleUseView.as_view(), name='article-use'),
