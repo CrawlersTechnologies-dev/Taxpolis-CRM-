@@ -24,7 +24,7 @@ class OwnerDeskTests(LeadApiTestCase):
         d = self.get(self.owner, 'dashboard').json()
         k = d['kpis']
         self.assertEqual((k['cases'], k['open_cases'], k['overdue_cases']), (1, 1, 1))
-        self.assertEqual(d['by_step'], [{'label': 'Awaiting payment', 'n': 1}])
+        self.assertEqual(d['by_step'], [{'label': 'Payment', 'n': 1}])
         self.assertEqual(d['by_agent'], [{'name': 'Anita K.', 'n': 1}])
         titles = [e[1] for e in d['exceptions']]
         self.assertIn('Untouched lead: Varun S.', titles)
@@ -60,9 +60,9 @@ class OwnerDeskTests(LeadApiTestCase):
         Payment.objects.create(invoice=inv, amount=Decimal('50'), method='Wise', at=timezone.now() - timedelta(days=40))
         r = self.get(self.owner, 'dashboard').json()['revenue']
         self.assertEqual((r['month'], r['total'], r['outstanding'], r['outstanding_count'], r['overdue'], r['discounts']), (80.0, 130.0, 50.0, 1, 1, 20.0))
-        self.assertEqual(len(r['chart']), 8)
+        self.assertEqual(len(r['chart']), 12)  # the last twelve weeks
         self.assertEqual(r['chart'][-1]['amount'], 80.0)
-        self.assertEqual(sum(w['amount'] for w in r['chart']), 130.0)  # 40 days ago is still inside eight weeks
+        self.assertEqual(sum(w['amount'] for w in r['chart']), 130.0)  # 40 days ago is still inside twelve weeks
         daily = self.get(self.owner, 'daily').json()
         self.assertTrue(any(l.startswith('Revenue received this month: $80.00') for l in daily['lines']))
         self.assertEqual(self.get(self.anita, 'dashboard').status_code, 403)

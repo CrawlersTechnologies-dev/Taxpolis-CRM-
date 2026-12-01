@@ -124,3 +124,17 @@ class BoardTests(HrTestCase):
         self.assertIn('done', [c['key'] for c in d['columns']])
         self.assertEqual(d['rank'], 'done')
         self.assertEqual(d['kpis'][0]['v'], 1)
+
+
+class AllBoardsTests(BoardTests):
+    """Owner → Leaderboards: the top three of every team at a glance."""
+
+    def test_the_owner_sees_a_card_per_team_and_only_the_owner_may(self):
+        self.paid_case()
+        d = self.get('boards/all').json()
+        self.assertEqual([c['title'] for c in d['cards']], ['Agents · converted to cases', 'Agents · revenue', 'Support · tickets resolved', 'Billing · closings',
+                                                          'Process · files reviewed', 'CPA · returns filed'])
+        self.assertTrue(all(len(c['rows']) <= 3 for c in d['cards']))
+        self.assertEqual(self.get('boards/all?period=7').json()['period'], '7')
+        for who in (self.anita, self.support, self.compliance):
+            self.assertEqual(self.get('boards/all', who).status_code, 403)

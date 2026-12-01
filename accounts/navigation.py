@@ -35,7 +35,7 @@ TEAMS = {
         'users', 'roles', 'doclinks', 'docfields', 'leadids', 'cpafirms', 'sheetimp',
         'qlinks', 'farchive', 'cpamove', 'pcontrol', 'phvis', 'refrules', 'reflds', 'visibility', 'signups', 'loginalerts',
     ]),
-    'owner': ('Owner', 'chart', ['owner', 'daily', 'scorecards', 'teamrep', 'health', 'cact']),
+    'owner': ('Owner', 'chart', ['owner', 'daily', 'teamrep', 'health', 'scorecards', 'allboard', 'cact']),
     'portal': ('Client portal', 'user', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs']),
 }
 
@@ -132,6 +132,7 @@ SCREENS = {
     'teamrep': ('owner', 'Team report', 'Team report', 'What every team did, person by person, for the day or the period. Season totals to date are at the top.'),
     'health': ('owner', 'Employee health', 'Employee health', 'One score per person for the last 30 days: attendance (40%), output against their team (40%) and overdue work (20%).'),
     'scorecards': ('owner', 'Scorecards', 'Scorecards', 'Output per person across the workflow, calculated live.'),
+    'allboard': ('owner', 'Leaderboards', 'Leaderboards', 'The top performers in every team for the period. Open a team to see the full ranking.'),
     'portal': ('portal', 'My case', 'My case', ''),
     'pdetails': ('portal', 'My details', 'My details', 'Your tax notes sheet. Keep it up to date; your Taxpolis team sees every change.'),
     'pprev': ('portal', 'Previous years', 'Previous years', 'Your past tax returns filed with Taxpolis and the documents you sent us each year.'),
@@ -189,7 +190,7 @@ ROLE_NAV = {
         ('hr', ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',
                 'myhr', 'hrme', 'leave', 'liveboard', 'shifts']),
         ('admin', TEAMS['admin'][2]),
-        ('owner', ['owner', 'daily', 'scorecards', 'teamrep', 'health', 'cact']),
+        ('owner', ['owner', 'daily', 'teamrep', 'health', 'scorecards', 'allboard', 'cact']),
     ],
     Role.CALLER: [
         ('home', ['home']),

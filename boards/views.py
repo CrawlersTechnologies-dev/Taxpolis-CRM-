@@ -20,6 +20,26 @@ def period_of(request):
     return p if p in stats.PERIODS else '30'
 
 
+# The Owner's "every team at a glance": the top three of each team for one measure. (team, measure, card title, what it counts)
+OVERVIEW = [('agents', 'conv', 'Agents · converted to cases', 'Leads that became cases'), ('agents', 'rev', 'Agents · revenue', 'Fee collected from their clients'),
+            ('support', 'res', 'Support · tickets resolved', 'Tickets closed'), ('billing', 'close', 'Billing · closings', 'Clients who paid in full'),
+            ('process', 'done', 'Process · files reviewed', 'Reviews done'), ('cpa', 'filed', 'CPA · returns filed', 'Returns e-filed or paper filed')]
+
+
+class AllBoardsView(APIView):
+    def get(self, request):
+        owner_only(request.user)
+        period, now = period_of(request), timezone.now()
+        since = stats.since_for(period, now)
+        cards = []
+        for team, key, title, label in OVERVIEW:
+            kind = next(c[2] for c in stats.TEAMS[team][3] if c[0] == key)
+            rows = [r for r in stats.rows_for(team, since) if (r.get(key) or 0) > 0]
+            rows = stats.sort_rows(rows, key)[:3]
+            cards.append({'team': team, 'title': title, 'label': label, 'kind': kind, 'rows': [{'name': r['name'], 'value': r[key]} for r in rows]})
+        return Response({'period': period, 'periods': [{'key': k, 'label': v} for k, v in stats.PERIODS.items()], 'cards': cards})
+
+
 class BoardView(APIView):
     def get(self, request, team):
         if team not in stats.TEAMS:

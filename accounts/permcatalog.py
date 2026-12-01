@@ -54,7 +54,7 @@ MODULES = {
     'billing': ['billing', 'billdial', 'refpay', 'lbbil'], 'support': ['esign', 'irsdues', 'tickets', 'inbox', 'kb', 'lbsup'],
     'comms': ['templates', 'comms'], 'chat': ['chat'], 'compliance': _COMPLIANCE, 'hr': _MY_HR,
     'hrmgr': ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak', 'liveboard', 'shifts'],
-    'owner': ['owner', 'daily', 'scorecards', 'teamrep', 'health', 'cact'],
+    'owner': ['owner', 'daily', 'teamrep', 'health', 'scorecards', 'allboard', 'cact'],
 }
 
 # Lead switch -> the lead actions it allows (leads/permissions.py).
