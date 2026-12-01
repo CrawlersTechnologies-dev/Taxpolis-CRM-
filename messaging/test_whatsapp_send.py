@@ -114,6 +114,13 @@ class WhatsAppSendingTests(LeadApiTestCase):
         self.assertEqual(m.delivery, 'failed')
         self.assertIn('24 hours', m.error)
 
+    def test_a_number_invytra_has_never_heard_from_gets_a_clear_message(self):
+        self.state.side_effect = invytra.InvytraError('No contact with that number yet.', 'NOT_FOUND')
+        r = self.send(body='Hello', template_id=None)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('hasn’t written to our WhatsApp number', str(r.json()))
+        self.send_text.assert_not_called()
+
     def test_an_expired_window_counts_as_closed(self):
         self.state.return_value = {'optedOut': False, 'windowOpenUntil': self.in_hours(-1)}
         self.assertEqual(self.send(body='Hello again', template_id=None).status_code, 400)

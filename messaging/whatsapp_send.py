@@ -70,7 +70,13 @@ def _number(phone):
 
 def _check_window(phone):
     """Free text is allowed only while WhatsApp's 24-hour window is open and the person hasn't opted out."""
-    state = invytra.contact_state(phone) or {}
+    try:
+        state = invytra.contact_state(phone) or {}
+    except InvytraError as err:
+        if err.code == 'NOT_FOUND':  # Invytra has never heard from this number, so no window can be open
+            raise InvytraError('This person hasn’t written to our WhatsApp number yet, so only an approved template can be sent. '
+                               'Ask them to send us a message first.', 'WINDOW_CLOSED')
+        raise
     if state.get('optedOut'):
         raise InvytraError(invytra.FRIENDLY['OPTED_OUT'], 'OPTED_OUT')
     until = parse_datetime(state['windowOpenUntil']) if isinstance(state.get('windowOpenUntil'), str) else None
