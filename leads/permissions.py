@@ -39,7 +39,7 @@ MESSAGE_CHANNELS = {
 
 ACTIONS = ['add', 'assign', 'edit', 'edit_id', 'status', 'remark', 'notify', 'call', 'link', 'reshare', 'to_process',
            'message', 'alt_edit']
-ROW_ACTIONS = ['status', 'call', 'link', 'to_process', 'message']
+ROW_ACTIONS = ['status', 'call', 'link', 'to_process', 'message', 'remark']
 
 
 def rules_of(profile):

@@ -333,8 +333,8 @@ class ListExtrasTests(LeadApiTestCase):
         Lead.objects.filter(pk=self.lead_a.pk).update(status='dnc')
         rows = {r['lead_id']: r['can'] for r in self.as_(self.anita).get('/api/leads?status=dnc').json()['results']}
         self.assertEqual(rows[self.lead_a.lead_id], {'status': True, 'call': False, 'link': False,
-                                                     'to_process': False, 'message': False})  # a do-not-call lead cannot be messaged either
+                                                     'to_process': False, 'message': False, 'remark': True})  # a do-not-call lead cannot be messaged either
         rows = {r['lead_id']: r['can'] for r in self.as_(self.support).get('/api/leads').json()['results']}
         self.assertEqual(rows[self.lead_d.lead_id], {'status': False, 'call': True, 'link': False,
-                                                     'to_process': False, 'message': True})
+                                                     'to_process': False, 'message': True, 'remark': True})
         self.assertFalse(rows[self.lead_new.lead_id]['call'], 'unassigned leads cannot be called yet')
