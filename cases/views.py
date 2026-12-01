@@ -307,12 +307,12 @@ class CaseAssignSupportView(APIView):
 
 
 class CpaFlagsView(APIView):
-    """For the CPA's My leads: per open file, is the refund bank missing, did the client ask for a paper cheque, and is Support already on it?"""
+    """For the CPA's My leads and Billing's lists: per open file, is the refund bank missing, did the client ask for a paper cheque, and is Support already on it?"""
 
     def get(self, request):
         from tickets.models import Ticket
-        if request.user.role not in ('cpa', 'owner'):
-            raise PermissionDenied('Only the CPA and the Owner can open this.')
+        if request.user.role not in ('cpa', 'owner', 'billing'):
+            raise PermissionDenied('Only the CPA, Billing and the Owner can open this.')
         cases = list(visible_cases_queryset(request.user, Case.objects.exclude(status=CaseStatus.CLOSED).select_related('lead', 'lead__protected')))
         tickets = {}
         for t in Ticket.objects.filter(status=Ticket.Status.OPEN, source=Ticket.Source.CPA, lead__in=[c.lead for c in cases]).filter(Q(subject__startswith=ASSIGN_DUES) | Q(subject__startswith=ASSIGN_BANK)).order_by('id'):

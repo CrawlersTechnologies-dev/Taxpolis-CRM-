@@ -188,5 +188,7 @@ class CpaFlagsTests(EstimateBase):
         LeadProtected.objects.create(lead=self.case.lead, refund_by_cheque=True)
         self.assertEqual(self.get(self.cpa).json()[self.case.case_id]['bank_missing'], False)
         self.assertEqual(self.get(self.cpa).json()[self.case.case_id]['cheque'], True)
-        self.assertEqual(self.get(self.billing).status_code, 403)
+        self.assertEqual(self.get(self.billing).status_code, 200)  # Billing collects the bank details
+        self.assertEqual(self.get(self.process).status_code, 403)
+        self.assertEqual(self.get(self.agent).status_code, 403)
         self.assertEqual(self.get(self.owner).status_code, 200)
