@@ -59,7 +59,7 @@ class ListView(APIView):
         qs = list(services.visible(me, InhouseTicket.objects.select_related('lead', 'case', 'owner', 'raised_by', 'closed_by', 'source_ticket')).prefetch_related('messages'))
         rows = [row(t, me, now) for t in qs]
         view = request.query_params.get('view', 'all')
-        tests = {'mine': lambda r: r['mine'], 'raised': lambda r: r['raised_by_me'], 'team': lambda r: r['team'] == me.role, 'all': lambda r: True}
+        tests = {'mine': lambda r: r['mine'], 'raised': lambda r: r['raised_by_me'], 'team': lambda r: r['team'] == (request.query_params.get('team') or me.role), 'all': lambda r: True}
         base = [r for r in rows if tests.get(view, tests['all'])(r)]
         flt = request.query_params.get('filter', 'open')
         f = {'open': lambda r: r['status'] != 'resolved', 'unassigned': lambda r: r['status'] != 'resolved' and not r['owner'], 'notstarted': lambda r: r['status'] == 'open', 'late': lambda r: r['overdue'],
