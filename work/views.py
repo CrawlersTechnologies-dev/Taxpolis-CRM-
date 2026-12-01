@@ -38,7 +38,7 @@ def task_json(t, profile=None):
 
 
 def notification_json(n, profile=None):
-    return {'id': n.id, 'text': n.text, 'at': n.created_at, 'read': n.read_at is not None, 'link': link_of(n, profile)}
+    return {'id': n.id, 'text': n.text, 'at': n.created_at, 'read': n.read_at is not None, 'link': n.target or link_of(n, profile)}
 
 
 def summary_cards(profile):
@@ -172,5 +172,9 @@ class BadgesView(APIView):
             todo = InhouseTicket.objects.exclude(status='resolved').filter(Q(owner=me) | Q(owner__isnull=True, team=me.role))
             late = todo.filter(due_at__lt=timezone.now()).count()
             badges['inhouse'] = [todo.count(), 'red' if late else '']
+        from chat import services as chat
+        unread_chats = chat.unread_total(me)
+        if unread_chats:
+            badges['chat'] = [unread_chats, 'red']
         # Only counters above zero are shown.
         return Response({k: v for k, v in badges.items() if v[0]})

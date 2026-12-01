@@ -14,11 +14,13 @@ from accounts.models import Profile, Role
 from accounts.roleperms import has
 from audit import core as audit
 from securedata.scan import sensitive_kind
+from work.models import Notification
 
 from .models import Channel, Member, Message
 
 MAX_TEXT = 2000
 MAX_MEMBERS = 60
+PREVIEW = 80  # how much of a message the bell shows
 
 
 def can_chat(profile):
@@ -151,8 +153,49 @@ def send(me, channel, text):
     message = Message.objects.create(channel=channel, by=me, text=text)
     # Sending counts as having read everything so far.
     channel.members.filter(profile=me).update(last_read_at=message.at)
+    _clear_notice(me, channel)
+    notify_members(me, channel, message)
     return message
 
 
 def mark_read(me, channel):
     channel.members.filter(profile=me).update(last_read_at=timezone.now())
+    _clear_notice(me, channel)
+
+
+def _target(channel):
+    return f'chat/{channel.pk}'
+
+
+def _clear_notice(me, channel):
+    """Opening (or writing in) a chat clears its bell item."""
+    Notification.objects.filter(recipient=me, target=_target(channel), read_at__isnull=True).update(read_at=timezone.now())
+
+
+def notify_members(me, channel, message):
+    """Tell the other people in the chat, in their bell. While someone hasn't opened the chat, new messages update that one
+    bell item ("Anita K.: ... (+2 more)") instead of adding a new line every time."""
+    now = timezone.now()
+    where = f'{me.full_name} in {channel.name}' if channel.kind == Channel.Kind.GROUP and channel.name else me.full_name
+    preview = message.text if len(message.text) <= PREVIEW else message.text[:PREVIEW - 1].rstrip() + '…'
+    for member in channel.members.exclude(profile=me).select_related('profile'):
+        if member.profile.status == Profile.Status.DEACTIVATED or not can_chat(member.profile):
+            continue
+        # Messages after they last looked, this one included (never less than 1, even if two clock ticks coincide).
+        unread = max(1, channel.messages.filter(at__gt=member.last_read_at).exclude(by=member.profile).exclude(by__isnull=True).count())
+        text = (f'{where}: {preview}' + (f' (+{unread - 1} more)' if unread > 1 else ''))[:300]
+        pending = Notification.objects.filter(recipient=member.profile, target=_target(channel), read_at__isnull=True).first()
+        if pending:
+            Notification.objects.filter(pk=pending.pk).update(text=text, created_at=now)
+        else:
+            Notification.objects.create(recipient=member.profile, text=text, target=_target(channel))
+
+
+def unread_total(me):
+    """How many chat messages are waiting for this person across all their chats (the sidebar counter)."""
+    if not can_chat(me):
+        return 0
+    total = 0
+    for member in Member.objects.filter(profile=me):
+        total += member.channel.messages.filter(at__gte=member.last_read_at).exclude(by=me).exclude(by__isnull=True).count()
+    return total

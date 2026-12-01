@@ -32,6 +32,8 @@ class Notification(models.Model):
     recipient = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name='notifications')
     text = models.CharField(max_length=300)
     lead = models.ForeignKey('leads.Lead', null=True, blank=True, on_delete=models.CASCADE, related_name='+')
+    # Where it opens when it isn't about a lead, as an app address like "chat/12" (a team chat).
+    target = models.CharField(max_length=60, blank=True, db_index=True)
     read_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
