@@ -62,6 +62,8 @@ def channel_status():
 def state_of(template, channels):
     if template.status == MessageTemplate.Status.DRAFT:
         return 'draft'
+    if template.channel == 'whatsapp' and template.approval == MessageTemplate.Approval.REJECTED:
+        return 'rejected'
     if template.channel == 'whatsapp' and template.approval != MessageTemplate.Approval.APPROVED:
         return 'awaiting_approval'
     return 'active' if channels[template.channel]['connected'] else 'channel_off'
@@ -118,6 +120,8 @@ def create_template(request, by, data):
 def update_template(request, by, template, data):
     _require_manage(by)
     clean = _clean_template(data)
+    if template.provider_key and (clean['body'] != template.body or clean['channel'] != 'whatsapp'):
+        raise ValidationError('This template comes from Invytra. Change its words there, then press “Fetch from Invytra”.')
     # Meta approves the exact words, so changing a WhatsApp message (or moving a template onto WhatsApp) needs approval again.
     reapprove = clean['channel'] == 'whatsapp' and (clean['body'] != template.body or template.channel != 'whatsapp')
     for field, value in clean.items():
@@ -146,6 +150,8 @@ def approve_template(request, by, template):
     _require_manage(by)
     if template.channel != 'whatsapp':
         raise ValidationError('Only WhatsApp templates need approval.')
+    if template.provider_key:
+        raise ValidationError('This template’s approval comes from WhatsApp. Press “Fetch from Invytra” to update it.')
     template.approval = 'approved'
     template.save(update_fields=['approval'])
     audit.record(request, 'template.approve', 'Marked a WhatsApp template approved', f'{template.code} · {template.name}')

@@ -4,6 +4,7 @@ from . import bulk, conversation_views as cv, views, whatsapp_views as wa
 
 urlpatterns = [
     path('templates', views.TemplateListView.as_view(), name='templates-list'),
+    path('templates/sync', views.TemplateSyncView.as_view(), name='templates-sync'),
     path('templates/<str:code>', views.TemplateDetailView.as_view(), name='template-detail'),
     path('templates/<str:code>/duplicate', views.TemplateDuplicateView.as_view(), name='template-duplicate'),
     path('templates/<str:code>/approve', views.TemplateApproveView.as_view(), name='template-approve'),
