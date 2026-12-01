@@ -62,12 +62,45 @@ def summary_cards(profile):
             ['Approved this week', CaseReview.objects.filter(result='approved', at__gte=week_ago).count()],
         ]
     return {
-        Role.CPA: [['To quote', 0], ['Filing work', 0], ['Ready to close', 0], ['Closed', 0]],
-        Role.BILLING: [['Invoices to review', 0], ['Awaiting payment', 0], ['Payments to confirm', 0],
-                       ['Referral rewards due', 0]],
-        Role.SUPPORT: [['Signatures pending', 0], ['Signed · verify', 0], ['Open tickets', 0], ['Unread chats', 0]],
-        Role.HR: [['Pending leave', 0], ['Absent today', 0], ['On break', 0], ['Online', 0]],
-    }.get(profile.role, [])
+        Role.CPA: _cpa_cards, Role.BILLING: _billing_cards, Role.SUPPORT: _support_cards, Role.HR: _hr_cards,
+    }.get(profile.role, lambda p: [])(profile)
+
+
+def _cpa_cards(me):
+    mine = Case.objects
+    return [['To quote', mine.filter(status=CaseStatus.CPA_REVIEW, review_cpa=me).count()],
+            ['Filing work', mine.filter(status=CaseStatus.IN_PROGRESS, exec_cpa=me).count()],
+            ['Ready to close', mine.filter(status=CaseStatus.VERIFIED, exec_cpa=me).count()],
+            ['Closed', mine.filter(status=CaseStatus.CLOSED, exec_cpa=me).count()]]
+
+
+def _billing_cards(me):
+    from .badges import _referral_earned
+    return [['Invoices to review', Case.objects.filter(status=CaseStatus.BILLING).count()],
+            ['Awaiting payment', Case.objects.filter(status=CaseStatus.INVOICED).count()],
+            ['Payments to confirm', Case.objects.filter(status=CaseStatus.PAID).count()],
+            ['Referral rewards due', _referral_earned()]]
+
+
+def _support_cards(me):
+    from esign.models import SignatureRequest
+    from messaging.models import ClientMessage, StrayMessage
+    from tickets.models import Ticket
+    waiting = Case.objects.filter(status=CaseStatus.ESIGN)
+    signed = SignatureRequest.Status.SIGNED
+    return [['Signatures pending', waiting.exclude(signature__status=signed).count()],
+            ['Signed · verify', waiting.filter(signature__status=signed).count()],
+            ['Open tickets', Ticket.objects.filter(status=Ticket.Status.OPEN).count()],
+            ['Unread chats', StrayMessage.objects.filter(seen=False).count() + ClientMessage.objects.filter(channel='whatsapp', direction='in', seen=False).count()]]
+
+
+def _hr_cards(me):
+    from hr import calc
+    from hr.models import Employee, LeaveRequest
+    now = timezone.now()
+    states = [calc.live_status(e, now)[0] for e in Employee.objects.select_related('profile')]
+    return [['Pending leave', LeaveRequest.objects.filter(status='pending').count()], ['Absent today', states.count('absent')],
+            ['On break', states.count('break')], ['Online', states.count('online') + states.count('late')]]
 
 
 class HomeView(APIView):

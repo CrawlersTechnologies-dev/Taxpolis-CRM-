@@ -135,7 +135,7 @@ class MyReferralsTests(ReferralLeadsBase):
         d = self.mine()
         self.assertEqual((d['successful'], d['fee_refund']), (4, None))
         self.assertEqual([(f['fee_count'], f['amount']) for f in d['friends']], [(True, 0.0)] * 5)
-        self.assertEqual([f['status'] for f in d['friends']].count('Billing review'), 1)
+        self.assertEqual([f['status'] for f in d['friends']].count('With Billing'), 1)
         self.friend(6)
         self.friend(7, visa='OPT / F-1')
         d = self.mine()

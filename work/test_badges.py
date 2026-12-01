@@ -102,3 +102,45 @@ class HandOffBellTests(LeadApiTestCase):
         for who in (self.billing, self.owner):
             self.assertEqual(self.bell(who), ['Quotation for Imran Das ready for billing review'])
         self.assertEqual(self.bell(self.cpa), [])
+
+
+class HomeCardTests(LeadApiTestCase):
+    """The four cards at the top of My work count real files (they used to show 0 for CPA, Billing, Support and HR)."""
+
+    def setUp(self):
+        super().setUp()
+        self.billing = self.person(Role.BILLING, 'Bina L.')
+        self.case = case_services.get_or_create_case(self.lead_a, self.anita, '1040')[0]
+
+    def cards(self, who):
+        return dict(self.as_(who).get('/api/work/home').json()['cards'])
+
+    def at(self, status, **extra):
+        self.case.status = status
+        for k, v in extra.items():
+            setattr(self.case, k, v)
+        self.case.save()
+
+    def test_cpa_cards_count_that_cpas_own_files(self):
+        self.at(CaseStatus.CPA_REVIEW, review_cpa=self.cpa)
+        self.assertEqual(self.cards(self.cpa), {'To quote': 1, 'Filing work': 0, 'Ready to close': 0, 'Closed': 0})
+        self.at(CaseStatus.VERIFIED, exec_cpa=self.cpa)
+        self.assertEqual(self.cards(self.cpa)['Ready to close'], 1)
+        other = self.person(Role.CPA, 'Other CPA')
+        self.assertEqual(self.cards(other), {'To quote': 0, 'Filing work': 0, 'Ready to close': 0, 'Closed': 0})
+
+    def test_billing_and_support_cards(self):
+        self.at(CaseStatus.BILLING)
+        self.assertEqual(self.cards(self.billing)['Invoices to review'], 1)
+        self.at(CaseStatus.PAID)
+        self.assertEqual(self.cards(self.billing)['Payments to confirm'], 1)
+        self.at(CaseStatus.ESIGN)
+        self.assertEqual(self.cards(self.support)['Signatures pending'], 1)
+
+    def test_hr_cards(self):
+        import datetime
+
+        from hr.models import LeaveRequest
+        hr = self.person(Role.HR, 'Hari R.')
+        LeaveRequest.objects.create(profile=self.anita, kind='Casual', from_date=datetime.date(2026, 12, 3), to_date=datetime.date(2026, 12, 3), days=1)
+        self.assertEqual(self.cards(hr)['Pending leave'], 1)
