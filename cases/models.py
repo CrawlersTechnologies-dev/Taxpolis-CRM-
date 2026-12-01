@@ -255,6 +255,32 @@ class CaseQuote(models.Model):
         return f'{self.case.case_id} Quote: ${self.total_amount}'
 
 
+class CaseEstimate(models.Model):
+    """One version of the CPA's tax planning estimate: up to six tables of expected refund (or amount due) per line, and the fee
+    Taxpolis would charge. A revision is a new row; the earlier ones are kept so Billing can see what changed."""
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='estimates')
+    version = models.PositiveSmallIntegerField()
+    tables = models.JSONField(default=list)  # [{'head': str, 'title': str, 'rows': [{'p': str, 'a': number}]}]; refunds positive, amounts due negative
+    fee = models.DecimalField(max_digits=10, decimal_places=2)  # the estimation fee Taxpolis charges
+    last_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    last_remarks = models.CharField(max_length=300, blank=True)
+    details = models.TextField(blank=True)  # what the client still has to give before filing
+    note = models.TextField(blank=True)  # note for Billing
+    change_note = models.TextField(blank=True)  # what changed in this version (revisions only)
+    fee_min = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    fee_max = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['version']
+        constraints = [models.UniqueConstraint(fields=['case', 'version'], name='one_estimate_per_version')]
+
+    def __str__(self):
+        return f'{self.case.case_id} estimate v{self.version}'
+
+
 class CpaFirm(models.Model):
     """A firm of CPAs. Each firm has its own file number series (prefix + number, like TP-0123)."""
 

@@ -41,7 +41,7 @@ def with_related(qs):
     """Load everything the case list needs in a handful of queries, instead of a set of queries for every case."""
     return qs.select_related('lead', 'lead__protected', 'lead__referral', 'agent', 'review_cpa', 'exec_cpa', 'filing_record', 'filing_record__filed_by',
                              'quote', 'quote__by', 'invoice', 'signature', 'questionnaire').prefetch_related(
-        'docs', 'docs__stored_files', 'reviews__by', 'history__by', 'filing_record__informed', 'invoice__payments', 'signature__contacts__by')
+        'estimates__by', 'docs', 'docs__stored_files', 'reviews__by', 'history__by', 'filing_record__informed', 'invoice__payments', 'signature__contacts__by')
 
 
 class CaseListView(APIView):
@@ -263,6 +263,22 @@ class CaseQuoteView(APIView):
             return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
 
         audit.record(request, 'case.quote', f'Submitted quotation (${quote.total_amount:,.2f})', case.case_id)
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
+class CaseEstimateView(APIView):
+    """The CPA's tax planning estimate: the first one goes to Billing (the case moves on); later ones are revisions kept as new versions."""
+
+    def post(self, request, case_id):
+        from . import estimates
+        case = get_case(request, case_id)
+        if not (estimates.can_prepare(request.user, case) or estimates.can_revise(request.user, case)):
+            raise PermissionDenied('You can’t prepare or revise this estimate now.')
+        try:
+            est = estimates.save_estimate(case, request.user, request.data)
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'case.estimate', f'Saved estimate v{est.version} (fee ${est.fee:,.2f})', case.case_id)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 
 

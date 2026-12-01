@@ -83,6 +83,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     reviews = CaseReviewSerializer(many=True, read_only=True)
     history = CaseEventSerializer(many=True, read_only=True)
     quote = serializers.SerializerMethodField()
+    est = serializers.SerializerMethodField()
     invoice = serializers.SerializerMethodField()
     esign = serializers.SerializerMethodField()
     filing = serializers.SerializerMethodField()
@@ -113,7 +114,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
-            'docs', 'reviews', 'history', 'quote', 'invoice', 'esign', 'filing', 'irs',
+            'docs', 'reviews', 'history', 'quote', 'est', 'invoice', 'esign', 'filing', 'irs',
             'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'returnKind', 'extensionFiled', 'billDisposition', 'billRemarks', 'taxYear', 'family', 'friendOff'
         ]
 
@@ -181,6 +182,23 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'lastFee': float(obj.quote.last_fee) if obj.quote.last_fee is not None and self._sees('prev') else None,
             'client': self._client_copy(obj.quote),
         }
+
+    def get_est(self, obj):
+        """The CPA's tax planning estimate, every version. The fee follows the same rules as the quote's: teams that may not see fees get none."""
+        who = phones.viewer()
+        if who is not None and who.role not in ('owner', 'billing', 'cpa', 'support', 'caller'):
+            return None
+        from . import estimates
+        vs = list(obj.estimates.all())
+        sees_fee, sees_prev = self._sees('cur'), self._sees('prev')
+        can = {'prepare': bool(who) and estimates.can_prepare(who, obj), 'revise': bool(who) and estimates.can_revise(who, obj)}
+        if not vs and not can['prepare']:
+            return None
+        return {'can': can, 'versions': [{
+            'v': e.version, 't': to_ms(e.at), 'by': e.by.full_name if e.by else 'CPA', 'tables': e.tables,
+            'fee': float(e.fee) if sees_fee else None, 'feeMin': self._range(e.fee_min), 'feeMax': self._range(e.fee_max),
+            'lastFee': float(e.last_fee) if e.last_fee is not None and sees_prev else None, 'lastRemarks': e.last_remarks if sees_prev else '',
+            'details': e.details, 'note': e.note, 'chg': e.change_note} for e in vs]}
 
     def get_friendOff(self, obj):
         """The referral discount a referred friend will get on their first invoice, until the invoice is made."""
