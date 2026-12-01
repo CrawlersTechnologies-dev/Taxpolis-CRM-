@@ -80,7 +80,7 @@ class SidebarAndScreenTests(SignedInTestCase):
                          {'home', 'cases', 'efiled', 'inhouse', 'cpadesk', 'cpaleads', 'itk_cpa', 'lbcpa', 'myhr', 'hrme', 'leave'})
         self.sign_in_as(Role.HR)
         self.assertEqual(self.screens_in_sidebar(), {
-            'home', 'hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',
+            'home', 'inhouse', 'hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',
             'myhr', 'hrme', 'leave', 'liveboard', 'shifts',
         })
 

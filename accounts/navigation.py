@@ -247,6 +247,7 @@ ROLE_NAV = {
     # Read-only view; its own section comes first.
     Role.COMPLIANCE: [
         ('compliance', TEAMS['compliance'][2]),
+        ('inhouse', ['inhouse']),
         ('leads', ['leads', 'agrefs', 'lbag']),
         ('cases', ['cases', 'efiled']),
         ('comms', ['templates']),
@@ -254,8 +255,9 @@ ROLE_NAV = {
     ],
     Role.HR: [
         ('home', ['home']),
-        ('hr', ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',
-                'myhr', 'hrme', 'leave', 'liveboard', 'shifts']),
+        ('inhouse', ['inhouse']),
+        ('hr', ['hrhome', 'hremp', 'hrletters', 'hrpay', 'hradv', 'hrappr', 'hrbreak',
+                'myhr', 'hrme', 'leave', 'liveboard', 'shifts', 'hrinc']),
     ],
     Role.CLIENT: [
         ('portal', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs', 'ptools']),

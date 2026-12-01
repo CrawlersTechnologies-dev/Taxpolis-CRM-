@@ -127,7 +127,7 @@ TEAM_ROLES = {k: v[0] for k, v in TEAMS.items()}
 
 def allowed(user, team):
     # The agent leaderboard is also shown to the back-office teams (as in the prototype); every other board is for its own team and the Owner.
-    return user.role == Role.OWNER or TEAM_ROLES[team] == user.role or (TEAM_ROLES[team] == Role.CALLER and user.role in (Role.PROCESS, Role.BILLING, Role.CPA, Role.SUPPORT))
+    return user.role in (Role.OWNER, Role.COMPLIANCE) or TEAM_ROLES[team] == user.role or (TEAM_ROLES[team] == Role.CALLER and user.role in (Role.PROCESS, Role.BILLING, Role.CPA, Role.SUPPORT))
 
 
 def can_fee(user):

@@ -85,7 +85,7 @@ def _editable(role):
 def _check_not_locked_out(role, values, lead=False):
     stand_in = Profile(role=role, team_lead=lead)
     stand_in._effective_permissions = values
-    if not nav_for(stand_in):
+    if not [s for _, screens in nav_for(stand_in) for s in screens if s != 'inhouse']:  # In-house tickets are always open, so they don't count
         raise ValidationError('That would leave this role with no screens to open.')
 
 
