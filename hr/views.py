@@ -267,6 +267,11 @@ def recent_days(e, now):
     return out
 
 
+def shift_done(e, now):
+    day, _ = calc.shift_day_and_late(e, now)
+    return Attendance.objects.filter(profile=e.profile, date=day, clock_out__isnull=False).exists()
+
+
 def my_state(e, now):
     from . import attrules
     attrules.sweep_user(e.profile, now)
@@ -285,6 +290,8 @@ def my_state(e, now):
         'break': {k: b[k] for k in ('used', 'over', 'allow', 'left', 'beyond', 'lop')},
         'policy': policy_json(p), 'today': calc.ist(now).date(), 'rules': attrules.rules_json(),
         'auto_break': bool(row and row.break_started and row.break_kind == attrules.IDLE_KIND),
+        # Today's shift is finished (clocked in and out): the screens show "Shift completed" instead of a Clock in button.
+        'shift_done': shift_done(e, now),
     }
 
 
