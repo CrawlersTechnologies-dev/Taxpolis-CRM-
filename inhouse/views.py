@@ -22,13 +22,14 @@ def person(p):
 
 
 def row(t, me, now):
-    last = t.messages.last()
+    msgs = list(t.messages.all())
+    last, first = (msgs[-1] if msgs else None), (msgs[0] if msgs else None)
     return {'id': t.ticket_id, 'team': t.team, 'team_label': LABEL[t.team], 'category': t.category, 'priority': t.priority, 'status': t.status,
             'client': t.lead.name, 'lead_id': t.lead.lead_id, 'case_id': t.case.case_id if t.case else None, 'ref': (t.case.file_no or t.case.case_id) if t.case else t.lead.lead_id,
             'raised_by': t.raised_by.full_name if t.raised_by else '', 'raised_role': t.raised_by.get_role_display() if t.raised_by else '', 'raised_by_id': t.raised_by_id,
             'owner': person(t.owner), 'created_at': t.created_at, 'due_at': t.due_at, 'overdue': t.status != 'resolved' and t.due_at < now, 'closed_at': t.closed_at,
-            'closed_by': t.closed_by.full_name if t.closed_by else '', 'last': last.text[:140] if last else '', 'from_ticket': t.source_ticket.ticket_id if t.source_ticket else None,
-            'mine': t.owner_id == me.pk, 'raised_by_me': t.raised_by_id == me.pk}
+            'closed_by': t.closed_by.full_name if t.closed_by else '', 'last': last.text[:140] if last else '', 'first': first.text[:200] if first else '', 'last_by': (last.by.full_name if last and last.by else ''), 'replies': max(0, len(msgs) - 1), 'from_ticket': t.source_ticket.ticket_id if t.source_ticket else None,
+            'mine': t.owner_id == me.pk, 'raised_by_me': t.raised_by_id == me.pk, 'work': services.is_worker(me, t)}
 
 
 def detail(t, me):
@@ -61,7 +62,7 @@ class ListView(APIView):
         tests = {'mine': lambda r: r['mine'], 'raised': lambda r: r['raised_by_me'], 'team': lambda r: r['team'] == me.role, 'all': lambda r: True}
         base = [r for r in rows if tests.get(view, tests['all'])(r)]
         flt = request.query_params.get('filter', 'open')
-        f = {'open': lambda r: r['status'] != 'resolved', 'unassigned': lambda r: r['status'] != 'resolved' and not r['owner'], 'late': lambda r: r['overdue'],
+        f = {'open': lambda r: r['status'] != 'resolved', 'unassigned': lambda r: r['status'] != 'resolved' and not r['owner'], 'notstarted': lambda r: r['status'] == 'open', 'late': lambda r: r['overdue'],
              'resolved': lambda r: r['status'] == 'resolved', 'all': lambda r: True}
         shown = sorted([r for r in base if f.get(flt, f['open'])(r)], key=lambda r: ((r['status'] == 'resolved'), r['due_at']))
         week = now - timezone.timedelta(days=7) if hasattr(timezone, 'timedelta') else None

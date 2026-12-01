@@ -67,11 +67,12 @@ class SidebarAndScreenTests(SignedInTestCase):
         me = self.client.get('/api/me').json()
         self.assertEqual(
             [(s['key'], [i['key'] for i in s['items']]) for s in me['sidebar']],
-            [('home', ['home']), ('leads', ['leads', 'dialer', 'agrefs', 'analytics', 'lbag']),
-             ('cases', ['cases', 'efiled']), ('inhouse', ['inhouse']), ('comms', ['templates', 'comms']), ('chat', ['chat']),
+            [('home', ['home']), ('inhouse', ['inhouse']), ('leads', ['leads', 'dialer', 'agrefs', 'analytics', 'lbag']),
+             ('cases', ['cases', 'efiled']), ('comms', ['templates', 'comms']), ('chat', ['chat']),
              ('hr', ['myhr', 'hrme', 'leave'])],
         )
-        self.assertEqual(me['sidebar'][1]['icon'], 'phone')
+        self.assertEqual(me['sidebar'][2]['icon'], 'phone')
+        self.assertEqual((me['sidebar'][1]['label'], me['sidebar'][1]['items'][0]['label']), ('In-house tickets', 'My tickets'))
 
     def test_cpa_and_hr_see_only_their_desks(self):
         self.sign_in_as(Role.CPA)
