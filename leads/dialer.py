@@ -5,7 +5,7 @@ Leads that have not agreed to calls, or are marked Do not call, never appear in 
 from collections import Counter
 from datetime import timedelta, timezone as dt_timezone
 
-from django.db.models import Q
+from django.db.models import Case, F, IntegerField, Prefetch, Q, Value, When
 from django.utils import timezone
 from rest_framework import status as http
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -38,22 +38,23 @@ def _base(user):
 
 
 def queue(user, chosen, now):
-    qs = _base(user).filter(status__in=SET_KEYS if chosen == 'all' else [chosen]).select_related('source').prefetch_related('calls')
+    """The next calls, in order: call-backs that are due, then new, call-back, no-answer, interested. The database picks the first QUEUE_LIMIT, and only
+    those leads' calls are loaded, so a long list doesn't make this slow."""
+    rank = Case(When(status='callback', callback_at__lte=now, then=Value(0)), When(status='new', then=Value(1)), When(status='callback', then=Value(2)),
+                When(status='no_answer', then=Value(3)), default=Value(4), output_field=IntegerField())
+    qs = (_base(user).filter(status__in=SET_KEYS if chosen == 'all' else [chosen]).annotate(_rank=rank)
+          .order_by('_rank', F('callback_at').asc(nulls_first=True), 'created_at', 'id')
+          .select_related('source').prefetch_related(Prefetch('calls', queryset=LeadCall.objects.select_related('by').order_by('-at', '-id'))))[:QUEUE_LIMIT]
     rows = []
     for l in qs:
         calls = list(l.calls.all())
         last = calls[0] if calls else None
         due = l.status == 'callback' and l.callback_at and l.callback_at <= now
-        rank = 0 if due else {'new': 1, 'callback': 2, 'no_answer': 3, 'interested': 4}[l.status]
         rows.append({'lead_id': l.lead_id, 'name': l.name, 'phone': phones.shown(l.phone), 'alt_phone': phones.shown(l.alt_phone), 'state': l.state, 'visa': l.visa,
                      'status': l.status, 'status_label': l.get_status_display(), 'callback_at': l.callback_at, 'due': bool(due), 'notes': l.notes[:300],
                      'created_at': l.created_at, 'calls': len(calls),
-                     'last_call': {'outcome': last.get_outcome_display(), 'notes': last.notes, 'at': last.at, 'by': last.by.full_name if last.by else ''} if last else None,
-                     '_k': (rank, l.callback_at.timestamp() if l.callback_at else 0, l.created_at.timestamp())})
-    rows.sort(key=lambda r: r['_k'])
-    for r in rows:
-        r.pop('_k')
-    return rows[:QUEUE_LIMIT]
+                     'last_call': {'outcome': last.get_outcome_display(), 'notes': last.notes, 'at': last.at, 'by': last.by.full_name if last.by else ''} if last else None})
+    return rows
 
 
 class DialerView(APIView):
