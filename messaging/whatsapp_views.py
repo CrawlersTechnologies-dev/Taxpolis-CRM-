@@ -143,7 +143,7 @@ class InboxView(APIView):
         return Response({
             'threads': shown[:THREAD_LIMIT], 'shown_of': len(shown),  # the newest conversations; search finds older ones
             'counts': {'all': len(threads), 'needs_reply': sum(t['needs_reply'] for t in threads), 'unknown': sum(t['lead_id'] is None for t in threads)},
-            'connected': False, 'webhook_ready': whatsapp.configured() or bool(settings.INVYTRA_WEBHOOK_SECRET),
+            'connected': invytra.configured(), 'webhook_ready': whatsapp.configured() or bool(settings.INVYTRA_WEBHOOK_SECRET),
             'can_simulate': settings.DEBUG and request.user.role == Role.OWNER,
         })
 

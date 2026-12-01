@@ -86,6 +86,13 @@ def deliver_sms(lead, body, to='main'):
     return ','.join(ids)[:200]
 
 
+def deliver_whatsapp(lead, body, template=None, to='main'):
+    """Send the WhatsApp message through Invytra (an approved template, or free text inside the 24-hour window).
+    Returns WhatsApp's message id. Raises if it can't be delivered."""
+    from . import whatsapp_send
+    return whatsapp_send.deliver(lead, body, template, to)
+
+
 def about(lead, channel):
     return f'{lead.lead_id} · {lead.name} · {CHANNELS[channel]}'
 
@@ -129,13 +136,16 @@ def send(request, by, lead, channel, subject, body, template_id=None, to='main')
             deliver_email(lead, subject, body, to)
         elif channel == 'sms':
             message.external_id = deliver_sms(lead, body, to)
+        elif channel == 'whatsapp':
+            message.external_id = deliver_whatsapp(lead, body, template, to)
     except Exception as error:  # the mail server or phone provider refused or couldn't be reached
-        message.delivery, message.error = ClientMessage.Delivery.FAILED, str(error)[:300]
+        message.delivery, message.error = ClientMessage.Delivery.FAILED, str(getattr(error, 'message', error))[:300]
     message.save()
     if message.delivery == ClientMessage.Delivery.FAILED:
         audit.record(request, 'message.send', 'Message not delivered', about(lead, channel), result='alert')
-        raise ValidationError(f'The {"text" if channel == "sms" else "email"} could not be delivered: {message.error}' if channel == 'sms'
-                              else 'The email could not be delivered. It is saved on the timeline as not delivered.')
+        if channel == 'email':
+            raise ValidationError('The email could not be delivered. It is saved on the timeline as not delivered.')
+        raise ValidationError(f'The {"text" if channel == "sms" else "WhatsApp message"} could not be delivered: {message.error}')
     if template:
         MessageTemplate.objects.filter(pk=template.pk).update(uses=template.uses + 1)
     audit.record(request, 'message.send', 'Sent a message to a client' + ('' if to == 'main' else f' ({"the alternate contact" if to == "alt" else "main and alternate contacts"})'), about(lead, channel))

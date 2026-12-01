@@ -48,10 +48,13 @@ def channel_status():
     SMS have no provider connected yet, so templates for them are saved but can't be sent."""
     email_on = bool(settings.EMAIL_HOST_USER) and 'smtp' in settings.EMAIL_BACKEND
     from telephony import provider
+    from . import invytra
     _sms = provider.status()
+    whatsapp_on = invytra.configured()
     return {
         'email': {'connected': email_on, 'name': 'Gmail / SMTP', 'account': settings.EMAIL_HOST_USER or ''},
-        'whatsapp': {'connected': False, 'name': 'WhatsApp Business API', 'account': ''},
+        'whatsapp': {'connected': whatsapp_on, 'name': 'WhatsApp (Invytra)' if whatsapp_on else 'WhatsApp Business API',
+                     'account': ('+' + invytra.digits(settings.INVYTRA_NUMBER)) if whatsapp_on and settings.INVYTRA_NUMBER else ''},
         'sms': {'connected': _sms['ready'], 'name': _sms['name'] if _sms['ready'] else 'SMS gateway', 'account': _sms['number']},
     }
 
