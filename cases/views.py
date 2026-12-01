@@ -282,6 +282,49 @@ class CaseEstimateView(APIView):
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 
 
+ASSIGN_DUES, ASSIGN_BANK = 'Pending dues', 'Collect bank details'
+
+
+class CaseAssignSupportView(APIView):
+    """The CPA asks Support to help a client who hasn't paid (kind=dues) or hasn't given refund bank details (kind=bank). It becomes a ticket for Support."""
+
+    def post(self, request, case_id):
+        from tickets import services as ticket_services
+        if request.user.role not in ('cpa', 'owner'):
+            raise PermissionDenied('Only the CPA and the Owner can assign a client to Support.')
+        case = get_case(request, case_id)
+        kind = request.data.get('kind')
+        if kind not in ('dues', 'bank'):
+            raise ValidationError('Choose dues or bank details.')
+        note = str(request.data.get('note') or '').strip()
+        subject = f'{ASSIGN_DUES if kind == "dues" else ASSIGN_BANK} · {case.lead.name}'
+        body = f'Assigned by {request.user.full_name} (CPA) · {case.file_no or case.case_id}: ' + (note or ('Client has not paid yet. Please call and resend the payment link.' if kind == 'dues' else 'Please collect the refund bank details so we can file.'))
+        ticket = ticket_services.create(request, request.user, case.lead, subject, body, 'Portal', 'Billing' if kind == 'dues' else 'Other', 'High')
+        CaseEvent.objects.create(case=case, kind='case', by=request.user, at=timezone.now(), text=f'Assigned to Support · ticket {ticket.ticket_id}')
+        from work.notify import tell
+        tell(f'{case.lead.name} assigned to Support by {request.user.full_name} · {ticket.ticket_id}', case.lead, roles=[Role.SUPPORT], skip=request.user)
+        return Response({'ticket_id': ticket.ticket_id}, status=http.HTTP_201_CREATED)
+
+
+class CpaFlagsView(APIView):
+    """For the CPA's My leads: per open file, is the refund bank missing, did the client ask for a paper cheque, and is Support already on it?"""
+
+    def get(self, request):
+        from tickets.models import Ticket
+        if request.user.role not in ('cpa', 'owner'):
+            raise PermissionDenied('Only the CPA and the Owner can open this.')
+        cases = list(visible_cases_queryset(request.user, Case.objects.exclude(status=CaseStatus.CLOSED).select_related('lead', 'lead__protected')))
+        tickets = {}
+        for t in Ticket.objects.filter(status=Ticket.Status.OPEN, source=Ticket.Source.CPA, lead__in=[c.lead for c in cases]).filter(Q(subject__startswith=ASSIGN_DUES) | Q(subject__startswith=ASSIGN_BANK)).order_by('id'):
+            tickets[t.lead_id] = t.ticket_id
+        out = {}
+        for c in cases:
+            d = getattr(c.lead, 'protected', None)
+            cheque = bool(d and d.refund_by_cheque)
+            out[c.case_id] = {'bank_missing': not (d and (d.bank_last4 or d.refund_by_cheque)), 'cheque': cheque, 'support_ticket': tickets.get(c.lead_id)}
+        return Response(out)
+
+
 class CaseEstimateSendView(APIView):
     """Billing sends the estimate to the client by WhatsApp, email or text."""
 

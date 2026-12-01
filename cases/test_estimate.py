@@ -163,3 +163,30 @@ class SendEstimateTests(EstimateBase):
         self.assertEqual(self.call(self.billing, 'post', self.go, {'channel': 'email', 'subject': '', 'body': 'x'}).status_code, 400)  # an email needs a subject
         self.assertEqual(self.call(self.billing, 'post', self.go, {'channel': 'email', 'subject': 's', 'body': 'My SSN is 123-45-6789'}).status_code, 400)
         self.assertEqual(len(self.call(self.billing, 'get', f'/api/cases/{self.case.case_id}').json()['est']['sent']), 1)  # only the Owner's send counted
+
+
+class CpaFlagsTests(EstimateBase):
+    def get(self, who):
+        return self.call(who, 'get', '/api/cases/cpa-flags')
+
+    def test_flags_say_which_files_lack_bank_details_and_whether_support_has_them(self):
+        r = self.get(self.cpa)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()[self.case.case_id], {'bank_missing': True, 'cheque': False, 'support_ticket': None})
+        r = self.call(self.cpa, 'post', f'/api/cases/{self.case.case_id}/assign-support', {'kind': 'bank', 'note': 'Please call Ravi.'})
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(self.get(self.cpa).json()[self.case.case_id]['support_ticket'], r.json()['ticket_id'])
+        from tickets.models import Ticket
+        t = Ticket.objects.get()
+        self.assertEqual((t.subject, t.source, t.priority, t.status), ('Collect bank details · Ravi Kumar', 'cpa', 'High', 'open'))
+        self.assertTrue(any('Assigned to Support' in h['text'] for h in self.call(self.cpa, 'get', f'/api/cases/{self.case.case_id}').json()['history']))
+        self.assertEqual(self.call(self.billing, 'post', f'/api/cases/{self.case.case_id}/assign-support', {'kind': 'bank'}).status_code, 403)
+        self.assertEqual(self.call(self.cpa, 'post', f'/api/cases/{self.case.case_id}/assign-support', {'kind': 'nope'}).status_code, 400)
+
+    def test_a_paper_cheque_counts_as_settled_and_only_cpa_and_owner_may_ask(self):
+        from securedata.models import ProtectedDetails as LeadProtected
+        LeadProtected.objects.create(lead=self.case.lead, refund_by_cheque=True)
+        self.assertEqual(self.get(self.cpa).json()[self.case.case_id]['bank_missing'], False)
+        self.assertEqual(self.get(self.cpa).json()[self.case.case_id]['cheque'], True)
+        self.assertEqual(self.get(self.billing).status_code, 403)
+        self.assertEqual(self.get(self.owner).status_code, 200)
