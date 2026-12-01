@@ -92,3 +92,82 @@ class CsvImportTests(LeadApiTestCase):
         self.assertEqual(r['Content-Type'], 'text/csv; charset=utf-8')
         self.assertIn(b'full_name,mobile,email,visa,state', r.content)
         self.assertEqual(self.as_(self.anita).get('/api/leads/import/sample').status_code, 403)
+
+
+class CsvLeadIdTests(LeadApiTestCase):
+    """The file may bring its own Lead IDs; blank cells still get one made by the CRM."""
+
+    def preview(self, text):
+        return self.as_(self.owner).post('/api/leads/import/preview', {'file': csv_file(text)}, format='multipart').json()
+
+    def run_import(self, text, assign=''):
+        return self.as_(self.owner).post('/api/leads/import', {'file': csv_file(text), 'assign': assign}, format='multipart')
+
+    def test_ids_in_the_file_are_used_as_given_and_blank_ones_are_made(self):
+        text = ('Lead ID,name,mobile,email,visa,state\n'
+                'TP-5001,Kavya Menon,+1 (512) 555-0187,kavya.m@example.com,H1B,Texas\n'
+                ',Rahul Gupta,+1 (408) 555-0162,rahul.g@example.com,H1B,California\n'
+                'tp-5003,Vivek Iyer,+1 (617) 555-0135,,OPT,Other\n')
+        r = self.run_import(text).json()
+        self.assertEqual((r['imported'], r['skipped']), (3, 0))
+        self.assertEqual(r['lead_ids'], ['TP-5001', 'IMP-1000', 'TP-5003'])  # IDs are kept in file order; lowercase is tidied
+        self.assertEqual(Lead.objects.get(lead_id='TP-5001').name, 'Kavya Menon')
+        self.assertEqual(Lead.objects.get(lead_id='IMP-1000').name, 'Rahul Gupta')
+
+    def test_preview_shows_the_id_each_row_will_get(self):
+        rows = self.preview('lead_id,name,mobile\nTP-1,A Person,5125550111\n,B Person,5125550112\n')['rows']
+        self.assertEqual([r['lead_id'] for r in rows], ['TP-1', ''])
+        self.assertEqual([r['result'] for r in rows], ['new', 'new'])
+
+    def test_an_id_that_is_already_used_is_refused_for_that_row_only(self):
+        text = f'lead id,name,mobile\n{self.lead_a.lead_id},New Person,5125550111\nTP-7,Other Person,5125550112\n'
+        rows = self.preview(text)['rows']
+        self.assertEqual(rows[0]['result'], 'invalid')
+        self.assertEqual(rows[0]['detail'], f'Lead ID {self.lead_a.lead_id} is already used by {self.lead_a.name}')
+        self.assertEqual(rows[1]['result'], 'new')
+        r = self.run_import(text).json()
+        self.assertEqual((r['imported'], r['skipped'], r['lead_ids']), (1, 1, ['TP-7']))
+
+    def test_the_same_id_twice_in_the_file_keeps_the_first_row(self):
+        rows = self.preview('lead id,name,mobile\nTP-9,First Person,5125550111\nTP-9,Second Person,5125550112\n')['rows']
+        self.assertEqual([r['result'] for r in rows], ['new', 'invalid'])
+        self.assertEqual(rows[1]['detail'], 'Lead ID TP-9 is also in row 2')
+
+    def test_an_id_in_the_wrong_shape_is_refused_with_an_example(self):
+        for bad in ('1001', 'TP1001', 'TOOLONGX-1', 'TP-', 'TP-12345678', 'T P-1'):
+            row = self.preview(f'lead id,name,mobile\n{bad},A Person,5125550111\n')['rows'][0]
+            self.assertEqual(row['result'], 'invalid', bad)
+            self.assertIn('should look like MT-1024', row['detail'])
+
+    def test_a_row_that_is_a_duplicate_person_is_still_skipped_whatever_its_id(self):
+        rows = self.preview(f'lead id,name,mobile\nTP-20,Same Person,{self.lead_a.phone}\n')['rows']
+        self.assertEqual(rows[0]['result'], 'duplicate')
+
+    def test_header_spellings_are_recognised_but_other_columns_are_not_mistaken_for_it(self):
+        for head in ('Lead ID', 'lead_id', 'LeadID', 'ID', 'Lead No'):
+            self.assertEqual(self.preview(f'{head},name,mobile\nTP-30,A Person,5125550111\n')['rows'][0]['lead_id'], 'TP-30', head)
+        row = self.preview('paid,name,mobile\nyes,A Person,5125550111\n')['rows'][0]
+        self.assertEqual(row['lead_id'], '')
+
+    def test_an_id_in_the_imp_range_never_clashes_with_the_ids_the_crm_makes(self):
+        text = 'lead id,name,mobile\n,A Person,5125550111\nIMP-1000,B Person,5125550112\n,C Person,5125550113\n'
+        r = self.run_import(text).json()
+        self.assertEqual(r['lead_ids'], ['IMP-1001', 'IMP-1000', 'IMP-1002'])
+        self.assertEqual(Lead.objects.filter(lead_id__startswith='IMP-').count(), 3)
+
+    def test_nothing_changes_for_a_file_without_the_column(self):
+        r = self.run_import(GOOD).json()
+        self.assertEqual(r['lead_ids'], ['IMP-1000', 'IMP-1001', 'IMP-1002'])
+
+    def test_ids_work_with_assigning_and_the_history_line(self):
+        r = self.run_import('lead id,name,mobile\nTP-40,A Person,5125550111\n', assign=str(self.anita.pk)).json()
+        lead = Lead.objects.get(lead_id=r['lead_ids'][0])
+        self.assertEqual(lead.owner, self.anita)
+        self.assertTrue(any(e.text.startswith('Imported from leads.csv') for e in lead.events.all()))
+
+    def test_an_excel_file_can_bring_ids_too(self):
+        import xlsxio
+        raw = xlsxio.build(['Lead ID', 'Name', 'Mobile'], [['TP-50', 'A Person', '5125550111']], 'Leads')
+        upload = SimpleUploadedFile('leads.xlsx', raw, content_type='application/octet-stream')
+        r = self.as_(self.owner).post('/api/leads/import', {'file': upload, 'assign': ''}, format='multipart').json()
+        self.assertEqual(r['lead_ids'], ['TP-50'])
