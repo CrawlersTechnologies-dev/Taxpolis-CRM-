@@ -176,5 +176,8 @@ class BadgesView(APIView):
         unread_chats = chat.unread_total(me)
         if unread_chats:
             badges['chat'] = [unread_chats, 'red']
+        from .badges import more_badges
+        for key, value in more_badges(me).items():
+            badges.setdefault(key, value)  # the counters above keep their own rules
         # Only counters above zero are shown.
         return Response({k: v for k, v in badges.items() if v[0]})

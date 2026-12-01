@@ -13,6 +13,7 @@ from audit import core as audit
 from cases.models import CaseEvent, CaseStatus, RefundStatus
 from cases.permissions import can_act_on_case
 from work.models import Task
+from work.notify import tell
 
 from .models import IRS_STATUSES, METHODS, CaseFiling, ClientInformed
 
@@ -44,6 +45,7 @@ def file_return(request, case, by, refund_status, paper, e_filed, copy_shared):
     CaseEvent.objects.create(case=case, kind='work', text='Filed on paper' if paper else 'E-filed with the IRS', by=by, at=now)
     Task.objects.filter(lead=case.lead, assignee=by, done=False).update(done=True, done_at=now)
     Task.objects.create(title=f'Inform the client: {case.lead.name} ({case.file_no or case.case_id})', role=Role.SUPPORT, lead=case.lead, due_at=now + timedelta(days=2))
+    tell(f'{case.lead.name}’s return is filed · inform the client and close', case.lead, roles=[Role.SUPPORT, Role.OWNER], skip=by)
     from . import dues
     dues.auto_clear_on_filing(case, by)
     audit.record(request, 'filing.filed', f'Marked the return filed ({method})', case.case_id)
@@ -99,5 +101,6 @@ def inform_client(request, case, by):
     case.save(update_fields=['status', 'status_since', 'closed_at'])
     CaseEvent.objects.create(case=case, kind='close', text='Client informed; case closed' + ('' if emailed else ' (the email could not be sent)'), by=by, at=now)
     Task.objects.filter(lead=case.lead, role=Role.SUPPORT, done=False).update(done=True, done_at=now)
+    tell(f'{case.lead.name} case closed', case.lead, roles=[Role.OWNER], skip=by)
     audit.record(request, 'filing.closed', 'Informed the client and closed the case', case.case_id)
     return emailed

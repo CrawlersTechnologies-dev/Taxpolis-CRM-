@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from accounts.models import Profile, Role
 from work.models import Notification, Task
+from work.notify import tell
 from .models import OPTIONAL_DOCS, CpaFirm, DocField, CpaFirmMember, Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
 
 DOC_LIBRARY = [
@@ -172,6 +173,7 @@ def external_documents_received(case, by):
         lead=case.lead,
         due_at=timezone.now() + timedelta(days=1),
     )
+    tell(f'{case.lead.name} sent to Process by {by.full_name} · documents received from WhatsApp / email', case.lead, roles=[Role.PROCESS, Role.OWNER], skip=by)
     return case
 
 
@@ -222,6 +224,8 @@ def client_submit(case, by_client=True):
         lead=case.lead,
         due_at=timezone.now() + timedelta(days=1),
     )
+    tell(f'{case.lead.name} submitted documents' + (' (resubmission)' if case.round > 1 else ''), case.lead,
+         roles=[Role.PROCESS, Role.OWNER], people=[case.agent])
     return case
 
 
@@ -242,6 +246,7 @@ def agent_send_to_process(case, by):
     case.save(update_fields=['status', 'status_since'])
     CaseEvent.objects.create(case=case, kind='agent', text='Agent reviewed the client’s documents and sent them to Process', by=by, at=timezone.now())
     Task.objects.create(title=f'Document review: {case.lead.name}', role=Role.PROCESS, lead=case.lead, due_at=timezone.now() + timedelta(days=1))
+    tell(f'{case.lead.name} sent to Process by {by.full_name}', case.lead, roles=[Role.PROCESS, Role.OWNER], skip=by)
     return case
 
 
@@ -363,6 +368,7 @@ def approve_case(case, cpa: Profile, by: Profile, file_no: str = None):
         text=f'New case assigned for quote: {case.lead.name} ({case.file_no})',
         lead=case.lead,
     )
+    tell(f'{case.lead.name} documents approved · sent to {cpa.full_name}', case.lead, roles=[Role.OWNER], skip=by)
     return case
 
 
@@ -420,6 +426,7 @@ def return_case(case, remarks: str, by: Profile):
             text=f'Case returned by Process: {case.lead.name} ({remarks})'[:300],
             lead=case.lead,
         )
+    tell(f'{case.lead.name} returned to the agent: {remarks}', case.lead, roles=[Role.OWNER], skip=by)
     return case
 
 
@@ -525,6 +532,7 @@ def submit_quotation(case, lines: list, note: str, by: Profile, fee_min=None, fe
         lead=case.lead,
         due_at=timezone.now() + timedelta(days=1),
     )
+    tell(f'Quotation for {case.lead.name} ready for billing review', case.lead, roles=[Role.BILLING, Role.OWNER], skip=by)
 
     return quote
 

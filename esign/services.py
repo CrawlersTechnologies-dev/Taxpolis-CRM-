@@ -12,6 +12,7 @@ from cases.models import CaseEvent, CaseStatus
 from cases.permissions import can_act_on_case
 from securedata.scan import sensitive_kind
 from work.models import Notification, Task
+from work.notify import tell
 
 from .models import CONTACT_CHANNELS, RECEIVED_VIA, SignatureContact, SignatureRequest
 
@@ -52,6 +53,7 @@ def start(request, case, by, summary, instructions):
     Task.objects.filter(lead=case.lead, assignee=by, done=False).update(done=True, done_at=timezone.now())
     Task.objects.create(title=f'Get signature: {case.lead.name} ({case.file_no or case.case_id})', role=Role.SUPPORT, lead=case.lead,
                         due_at=timezone.now() + timedelta(days=2))
+    tell(f'E-signature needed from {case.lead.name}: {instructions}', case.lead, roles=[Role.SUPPORT, Role.OWNER], skip=by)
     audit.record(request, 'esign.start', 'Finished filing work; sent for signature', case.case_id)
 
 
@@ -101,6 +103,7 @@ def verify(request, case, by):
     if case.exec_cpa:
         Notification.objects.create(recipient=case.exec_cpa, lead=case.lead,
                                     text=f'Signature verified for {case.lead.name}. Ready to file.')
+    tell(f'{case.lead.name} signature verified · ready to close', case.lead, roles=[Role.OWNER], skip=by)
     audit.record(request, 'esign.verify', 'Verified the client’s signature', case.case_id)
 
 
@@ -176,8 +179,7 @@ def portal_sign(request, case, name, agreed):
         sig.save()
         _event_client(case, f'{case.lead.name} signed Form 8879 in the portal')
     Task.objects.filter(lead=case.lead, role=Role.SUPPORT, done=False, title__startswith='Get signature').update(title=f'Verify signature: {case.lead.name} ({case.file_no or case.case_id})')
-    for p in Profile.objects.filter(role=Role.SUPPORT, status=Profile.Status.ACTIVE):
-        Notification.objects.create(recipient=p, lead=case.lead, text=f'{case.lead.name} signed Form 8879 in the portal · verify the signature')
+    tell(f'{case.lead.name} signed Form 8879 in the portal · verify the signature', case.lead, roles=[Role.SUPPORT, Role.OWNER])
     audit.record(request, 'esign.portal_signed', 'Client signed Form 8879 in the portal', case.case_id)
     from portal.activity import record
     record('sign', case.lead, case)
