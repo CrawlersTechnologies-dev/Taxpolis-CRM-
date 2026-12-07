@@ -123,7 +123,7 @@ def past_row(p, firms=()):
 
 
 def everything(firms):
-    """Closed cases and imported past files together, newest first."""
+    """Show closed cases and imported history together, newest first."""
     rows = [archive_row(c, firms) for c in closed_cases()] + [past_row(p, firms) for p in PastFile.objects.all()]
     return sorted(rows, key=lambda r: r['closed'], reverse=True)
 

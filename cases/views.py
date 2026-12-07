@@ -169,7 +169,10 @@ class CaseExternalDocsView(APIView):
 
     def post(self, request, case_id):
         case = get_case(request, case_id)
-        services.external_documents_received(case, request.user)
+        try:
+            services.external_documents_received(case, request.user)
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         audit.record(request, 'case.external_docs', 'Received external documents', case.case_id)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 
@@ -241,7 +244,10 @@ class CaseSubmitView(APIView):
 
     def post(self, request, case_id):
         case = get_case(request, case_id)
-        services.client_submit(case, by_client=False)  # the staff-side shortcut; the client's own Submit goes through doclinks
+        try:
+            services.client_submit(case, by_client=False)  # the staff-side shortcut; the client's own Submit goes through doclinks
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         audit.record(request, 'case.submit', 'Documents submitted for review', case.case_id)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 

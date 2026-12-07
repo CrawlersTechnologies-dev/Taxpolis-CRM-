@@ -6,6 +6,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import Profile, Role
+from cases.models import Case
+from cases.permissions import visible_cases_queryset
 from cases.views import get_case
 from leads.models import Lead
 from leads.permissions import visible_leads
@@ -36,6 +38,30 @@ def detail(t, me):
     now = timezone.now()
     d = row(t, me, now)
     d['messages'] = [{'by': m.by.full_name if m.by else '', 'by_id': m.by_id, 'text': m.text, 'at': m.at} for m in t.messages.select_related('by')]
+    if t.case_id:
+        case = visible_cases_queryset(me, Case.objects.filter(pk=t.case_id).select_related('filing_record__filed_by').prefetch_related('docs', 'filing_record__informed__by')).first()
+        if case:
+            filing = getattr(case, 'filing_record', None)
+            show_irs = rules.irs_mode(me) != 'none'
+            d['case_details'] = {
+                'status': case.get_status_display(), 'file_no': case.file_no or case.case_id, 'tax_year': case.tax_year,
+                'return_type': case.return_type, 'return_kind': 'Amended' if case.return_kind == 'AMD' else 'Regular',
+                'file_types': case.file_types or [], 'extension_filed': case.extension_filed,
+                'refund_status': case.get_refund_status_display() if case.refund_status else '',
+                'documents': [{'name': doc.name, 'status': doc.get_status_display(), 'optional': doc.optional,
+                               'uploaded_at': doc.uploaded_at, 'via': doc.via, 'remark': doc.remark}
+                              for doc in case.docs.all()],
+                'filing': None if not filing else {
+                    'filed_at': filing.filed_at, 'method': filing.method,
+                    'filed_by': filing.filed_by.full_name if filing.filed_by else '',
+                    'irs_visible': show_irs,
+                    'federal_status': filing.get_fed_status_display() if show_irs else '', 'federal_updated_at': filing.fed_updated_at if show_irs else None,
+                    'state_status': filing.get_state_status_display() if show_irs and filing.state_status else '',
+                    'state_updated_at': filing.state_updated_at if show_irs else None,
+                    'client_informed': ([{'at': item.at, 'by': item.by.full_name if item.by else '', 'emailed': item.emailed}
+                                         for item in filing.informed.all()] if show_irs else []),
+                },
+            }
     worker = services.is_worker(me, t)
     d['can'] = {'work': worker, 'note': worker or t.raised_by_id == me.pk or me.role == Role.OWNER, 'remind': t.status != 'resolved' and (t.raised_by_id == me.pk or me.role == Role.OWNER),
                 'reopen': t.status == 'resolved' and (t.raised_by_id == me.pk or worker)}

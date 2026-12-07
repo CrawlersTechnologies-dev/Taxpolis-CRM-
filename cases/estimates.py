@@ -106,6 +106,9 @@ def can_revise(profile, case):
 @transaction.atomic
 def save_estimate(case, by, data):
     """Send the first estimate to Billing (the case moves on), or save a revision of it. Returns the new version."""
+    first = case.status == CaseStatus.CPA_REVIEW
+    if first:
+        services._require_questionnaire_complete(case, 'Estimate not sent to Billing')
     tables = clean_tables(data.get('tables'))
     fee = services._optional_money(data.get('fee'), 'estimation fee')
     if fee is None or fee <= 0:
@@ -124,7 +127,6 @@ def save_estimate(case, by, data):
     note, change = _text(data.get('note'), 1000, 'The note for billing'), _text(data.get('change'), 1000, 'The change note')
 
     previous = case.estimates.order_by('-version').first()
-    first = case.status == CaseStatus.CPA_REVIEW
     if not first and not can_revise(by, case):
         raise ValueError('This estimate can’t be revised by you now.')
     if not first and not change:

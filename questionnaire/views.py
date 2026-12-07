@@ -1,3 +1,4 @@
+from django.shortcuts import get_object_or_404
 from rest_framework import status as http
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -5,6 +6,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Role
 from audit import core as audit
+from cases.models import Case
 from cases.views import get_case
 from doclinks.views import PublicView, services as link_services
 
@@ -185,7 +187,16 @@ class AgentFillView(APIView):
     lead, and the Owner). SSNs show masked here too; typing a new number replaces the saved one."""
 
     def _case(self, request, case_id):
-        case = get_case(request, case_id)
+        if request.user.role == Role.CALLER:
+            # A lead can be reassigned after its case was opened. The lead page
+            # shows Take details to the new owner, while the case's original
+            # `agent` remains unchanged. Resolve through current lead ownership
+            # and continue to honor the team's closed-case visibility rule.
+            from visibility.rules import hide_closed
+            visible = hide_closed(request.user, Case.objects.select_related('lead'))
+            case = get_object_or_404(visible.filter(lead__owner=request.user), case_id=case_id.upper())
+        else:
+            case = get_case(request, case_id)
         if not can(request.user, 'link', case.lead):
             raise PermissionDenied('Your role cannot fill in the questionnaire for a client.')
         return case

@@ -34,6 +34,21 @@ class AgentFillTests(LeadApiTestCase):
         self.assertTrue(d['sections'])
         self.assertTrue(AuditEntry.objects.filter(action='questionnaire.agent_open').exists())
 
+    def test_the_new_agent_can_take_details_after_the_lead_is_reassigned(self):
+        # The case keeps its original agent assignment, but the lead page and
+        # Take details action follow the current owner of the lead.
+        self.lead_a.owner = self.dev
+        self.lead_a.save(update_fields=['owner'])
+
+        opened = self.get(who=self.dev)
+        self.assertEqual(opened.status_code, 200, opened.content)
+        self.assertEqual(opened.json()['case_id'], self.case.case_id)
+
+        saved = self.put({'first_name': 'Imran'}, who=self.dev)
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertEqual(services.load(self.case)['first_name'], 'Imran')
+        self.assertEqual(self.get(who=self.anita).status_code, 404)
+
     def test_what_the_agent_types_is_saved_for_the_client_and_completes_it(self):
         r = self.put(required_answers())
         self.assertEqual(r.status_code, 200, r.content)

@@ -142,9 +142,20 @@ def approve_all_uploaded(case):
     case.docs.filter(status=DocStatus.UPLOADED).update(status=DocStatus.APPROVED, remark='')
 
 
+def _require_questionnaire_complete(case, action='Case not advanced'):
+    from questionnaire.services import is_complete, load, missing, prefill
+
+    if not is_complete(case):
+        answers = {**prefill(case), **load(case)}
+        count = len(missing(answers))
+        remaining = f'{count} required answer{"s" if count != 1 else ""} remain'
+        raise ValueError(f'{action}: the questionnaire is incomplete ({remaining}). Complete all required questions, then try again.')
+
+
 @transaction.atomic
 def external_documents_received(case, by):
     """Mark missing documents as received from WhatsApp/email/in person, and submit for review."""
+    _require_questionnaire_complete(case)
     for doc in case.docs.filter(status=DocStatus.MISSING):
         safe_name = re.sub(r'\W+', '_', doc.name).lower() + '.pdf'
         doc.status = DocStatus.UPLOADED
@@ -190,6 +201,7 @@ LINK_REVIEW_TASK = 'Review documents and send to Process: '
 @transaction.atomic
 def client_submit(case, by_client=True):
     """Client pressed Submit on the upload portal. With the review switch on, the submission stays with the agent first."""
+    _require_questionnaire_complete(case)
     if by_client and link_review_on() and case.status in (CaseStatus.LINK_SHARED, CaseStatus.RESUBMISSION):
         now = timezone.now()
         case.docs_in_at = now
@@ -238,6 +250,7 @@ def _clear_docs_in(case):
 @transaction.atomic
 def agent_send_to_process(case, by):
     """The agent checked what the client sent from the link and moves the file to Process."""
+    _require_questionnaire_complete(case)
     if not case.docs_in_at:
         raise ValueError('There are no new documents from the client waiting for review.')
     _clear_docs_in(case)
@@ -310,6 +323,7 @@ def correct_file_no(case, value):
 @transaction.atomic
 def approve_case(case, cpa: Profile, by: Profile, file_no: str = None):
     """Process team approves all documents and forwards to CPA for quoting."""
+    _require_questionnaire_complete(case)
     if case.docs.filter(status=DocStatus.REJECTED).exists():
         raise ValueError('Cannot approve case with flagged/rejected documents.')
     if case.docs.filter(status=DocStatus.MISSING, optional=False).exists():
@@ -469,6 +483,7 @@ def _optional_money(value, label):
 
 def submit_quotation(case, lines: list, note: str, by: Profile, fee_min=None, fee_max=None, last_fee=None):
     """CPA submits quotation for tax filing services, advancing case to Billing."""
+    _require_questionnaire_complete(case)
     if not lines or not isinstance(lines, list):
         raise ValueError('Provide at least one quote service line.')
 
