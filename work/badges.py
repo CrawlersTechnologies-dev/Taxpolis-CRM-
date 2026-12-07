@@ -33,6 +33,19 @@ def _call_review_open():
     return n
 
 
+def _breaks_over_allowance():
+    """People whose extra break time this month is past their allowance (the rows with a penalty on Breaks).
+    Cached a minute: it adds up every employee's month."""
+    n = cache.get('badge-hrbreak-over')
+    if n is None:
+        from hr import calc
+        from hr.models import BreakPolicy, Employee
+        policy = BreakPolicy.get()
+        n = sum(1 for e in Employee.objects.select_related('profile') if calc.break_month(e, policy=policy)['beyond'] > 0)
+        cache.set('badge-hrbreak-over', n, 60)
+    return n
+
+
 def _referral_earned():
     from billing.refmodel import by_referrer, priced
     return sum(1 for refs in by_referrer().values() for p in priced(refs).values() if p['state'] == 'earned')
@@ -85,9 +98,24 @@ def more_badges(me):
         from hr.models import LeaveRequest
         out['leave'] = LeaveRequest.objects.filter(status='pending').count()
 
+    from accounts.roleperms import has
+    if has(me, 'mod.hrmgr'):
+        out['hrbreak'] = _breaks_over_allowance()
+
+    # HR and Compliance only look at in-house tickets (they never work them), so their
+    # counter is every open ticket their In-house tickets page shows them.
+    if role in (Role.HR, Role.COMPLIANCE):
+        from django.utils import timezone
+        from inhouse.services import visible
+        todo = visible(me).exclude(status='resolved')
+        n = todo.count()
+        if n:
+            out['inhouse'] = [n, RED if todo.filter(due_at__lt=timezone.now()).exists() else '']
+
     from compliance.permissions import can_manage
     if can_manage(me):
         out['callreview'] = _call_review_open()
 
-    reds = {'tickets', 'leads', 'dialer', 'irsdues', 'inbox', 'callreview'}
-    return {k: [v, RED if k in reds else ''] for k, v in out.items() if v}
+    reds = {'tickets', 'leads', 'dialer', 'irsdues', 'inbox', 'callreview', 'hrbreak'}
+    # A value that is already [count, colour] keeps its own colour.
+    return {k: v if isinstance(v, list) else [v, RED if k in reds else ''] for k, v in out.items() if v}

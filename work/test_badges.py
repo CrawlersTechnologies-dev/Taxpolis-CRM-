@@ -70,6 +70,38 @@ class SidebarCounterTests(LeadApiTestCase):
         self.assertEqual(self.badges(self.hr)['leave'][0], 1)
         self.assertNotIn('leave', self.badges(self.anita))
 
+    def test_hr_counts_people_past_their_break_allowance_in_red(self):
+        from datetime import date, timedelta
+        from django.utils import timezone
+        from hr import calc
+        from hr.models import Attendance, BreakPolicy, Employee
+        Employee.objects.create(profile=self.anita, designation='Calling agent', status='Active', join_date=date(2025, 1, 3), gross='30000')
+        self.assertNotIn('hrbreak', self.badges(self.hr))
+        cache.clear()
+        p = BreakPolicy.get()
+        now = timezone.now()
+        Attendance.objects.create(profile=self.anita, date=calc.ist(now).date(), clock_in=now - timedelta(hours=9), clock_out=now,
+                                  break_minutes=p.daily + p.extra + 30)
+        self.assertEqual(self.badges(self.hr)['hrbreak'], [1, 'red'])
+        self.assertNotIn('hrbreak', self.badges(self.anita))
+
+    def test_hr_counts_the_open_inhouse_tickets_its_page_shows(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from inhouse.models import InhouseTicket
+        from visibility import rules
+        t = InhouseTicket.objects.create(team='billing', raised_by=self.anita, raised_role='caller', category='Payment / dues',
+                                         due_at=timezone.now() + timedelta(days=1))
+        self.assertNotIn('inhouse', self.badges(self.hr))  # by default HR sees only its own tickets
+        rules.save_inhouse({**rules.inhouse_settings(), 'hr': 'all'}, self.owner)
+        self.assertEqual(self.badges(self.hr)['inhouse'], [1, ''])
+        t.due_at = timezone.now() - timedelta(hours=1)
+        t.save()
+        self.assertEqual(self.badges(self.hr)['inhouse'], [1, 'red'])
+        t.status = 'resolved'
+        t.save()
+        self.assertNotIn('inhouse', self.badges(self.hr))
+
     def test_an_empty_day_shows_no_counters(self):
         self.at(CaseStatus.CLOSED)
         b = self.badges(self.billing)
