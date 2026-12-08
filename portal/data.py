@@ -94,6 +94,7 @@ def estimate_json(c):
 
 
 def case_json(c):
+    from filing.returncopy import filed_summary  # here, as filing.returncopy uses this module
     head, sub = HEADLINE[c.status]
     if c.status == 'esign' and hasattr(c, 'signature') and c.signature.status == 'signed':
         head, sub = SIGNED_WAIT
@@ -104,6 +105,7 @@ def case_json(c):
         'step': CLIENT_STEP[c.status], 'steps': STEPS, 'headline': head, 'sub': sub, 'client_name': c.lead.name, 'refund': c.refund_status,
         'docs': docs, 'docs_missing': sum(d['status'] == 'missing' for d in docs), 'invoice': invoice_json(c),
         'needs_action': needs_action(c), 'file_no': c.file_no, 'estimate': estimate_json(c),
+        'filed': filed_summary(c),
         'sign': {'waiting': c.status == 'esign' and hasattr(c, 'signature') and c.signature.status == 'sent', 'locked': bool(hasattr(c, 'signature') and c.signature.locked_at)},
     }
 
@@ -113,7 +115,7 @@ class MyCaseView(APIView):
     permission_classes = APIView.permission_classes + [IsClient]
 
     def get(self, request):
-        cases = list(own_cases(request.user).prefetch_related('docs', 'estimates', 'estimate_sends'))
+        cases = list(own_cases(request.user).select_related('filing_record', 'exec_cpa', 'review_cpa', 'lead__protected').prefetch_related('docs', 'estimates', 'estimate_sends'))
         lead = own_leads(request.user).first()
         emails = []
         if lead:
