@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts import permcatalog
-from accounts.models import Profile, Role
+from accounts.models import CustomRole, Profile, Role
 from audit import core as audit
 from work.models import Notification
 
@@ -16,6 +16,29 @@ from .models import AuthEvent
 # Roles the Owner can give when adding staff (the prototype's Team accounts form):
 # never another Owner, and clients join through the portal, not here.
 STAFF_ROLES = [r for r in Role if r not in (Role.OWNER, Role.CLIENT)]
+
+
+def role_choices():
+    """Every role the Owner can give: the built-in staff roles, then the custom roles made on Roles & permissions."""
+    return [{'key': r.value, 'label': r.label} for r in STAFF_ROLES] +         [{'key': c.key, 'label': c.label, 'custom': True, 'base_label': Role(c.base).label} for c in CustomRole.objects.all()]
+
+
+def parse_role(key):
+    """A role key from the form as (built-in role, custom role or None). Raises ValidationError for anything else."""
+    key = str(key or '')
+    if key.startswith('custom') and key[6:].isdigit():
+        custom = CustomRole.objects.filter(pk=key[6:]).first()
+        if custom:
+            return Role(custom.base), custom
+    elif key in {r.value for r in STAFF_ROLES}:
+        return Role(key), None
+    raise serializers.ValidationError({'role': 'Choose a role.'})
+
+
+def role_label(p):
+    if p.custom_role_id:
+        return p.custom_role.label
+    return permcatalog.lead_label(p.role) if p.team_lead and p.role in permcatalog.TEAM_LEADS else p.get_role_display()
 
 
 class IsOwner(BasePermission):
@@ -28,7 +51,7 @@ class IsOwner(BasePermission):
 class AddStaffSerializer(serializers.Serializer):
     email = serializers.EmailField()
     full_name = serializers.CharField(max_length=150, trim_whitespace=True)
-    role = serializers.ChoiceField(choices=[(r.value, r.label) for r in STAFF_ROLES])
+    role = serializers.CharField(max_length=20)
 
     def validate_email(self, value):
         value = value.strip().lower()
@@ -44,8 +67,8 @@ class AddStaffSerializer(serializers.Serializer):
 
 def staff_json(p, last_sign_in=None):
     return {
-        'id': p.id, 'full_name': p.full_name, 'email': p.email, 'role': p.role, 'role_label': permcatalog.lead_label(p.role) if p.team_lead and p.role in permcatalog.TEAM_LEADS else p.get_role_display(),
-        'team_lead': p.team_lead, 'can_lead': p.role in permcatalog.TEAM_LEADS,
+        'id': p.id, 'full_name': p.full_name, 'email': p.email, 'role': p.custom_role.key if p.custom_role_id else p.role, 'role_label': role_label(p),
+        'custom_role': bool(p.custom_role_id), 'team_lead': p.team_lead, 'can_lead': p.role in permcatalog.TEAM_LEADS and not p.custom_role_id,
         'status': p.status, 'status_label': p.get_status_display(), 'google_linked': bool(p.google_sub),
         # How they sign in: Google + emailed code (None until their first sign-in).
         'sign_in': 'google' if p.google_sub else None,
@@ -63,18 +86,19 @@ class StaffView(APIView):
         people = Profile.objects.filter(~Q(role=Role.CLIENT)).select_related('invited_by', 'totp').order_by('status', 'full_name')
         return Response({
             'staff': [staff_json(p, last.get(p.id)) for p in people],
-            'roles': [{'key': r.value, 'label': r.label} for r in STAFF_ROLES],
+            'roles': role_choices(),
         })
 
     def post(self, request):
         s = AddStaffSerializer(data=request.data)
         s.is_valid(raise_exception=True)
+        base, custom = parse_role(s.validated_data['role'])
         profile = Profile.objects.create(
             email=s.validated_data['email'], full_name=s.validated_data['full_name'],
-            role=s.validated_data['role'], status=Profile.Status.INVITED, invited_by=request.user,
+            role=base, custom_role=custom, status=Profile.Status.INVITED, invited_by=request.user,
         )
         log_event(request, AuthEvent.Kind.STAFF_ADDED, email=profile.email, profile=profile,
-                  detail=f'{profile.get_role_display()} · added by {request.user.full_name}')
+                  detail=f'{role_label(profile)} · added by {request.user.full_name}')
         return Response(staff_json(profile), status=status.HTTP_201_CREATED)
 
 
@@ -92,6 +116,8 @@ class TeamLeadView(APIView):
             return Response({'detail': 'Say whether to make them a team lead or not.'}, status=status.HTTP_400_BAD_REQUEST)
         if person.role not in permcatalog.TEAM_LEADS:
             return Response({'detail': 'Only Agents, Support and Billing people can be team leads.'}, status=status.HTTP_400_BAD_REQUEST)
+        if on and person.custom_role_id:
+            return Response({'detail': f'{person.full_name} has a custom role ({person.custom_role.label}). Change its switches on Roles & permissions instead.'}, status=status.HTTP_400_BAD_REQUEST)
         if on and person.status == Profile.Status.DEACTIVATED:
             return Response({'detail': 'This account is deactivated.'}, status=status.HTTP_400_BAD_REQUEST)
         if person.team_lead != on:
@@ -121,7 +147,7 @@ def _holding(p):
 
 class EditStaffSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=150, trim_whitespace=True, required=False)
-    role = serializers.ChoiceField(choices=[(r.value, r.label) for r in STAFF_ROLES], required=False)
+    role = serializers.CharField(max_length=20, required=False)
 
     def validate_full_name(self, value):
         if len(value) < 2:
@@ -147,17 +173,19 @@ class StaffDetailView(APIView):
         if 'full_name' in d and d['full_name'] != person.full_name:
             changes.append(f'name {person.full_name} → {d["full_name"]}')
             person.full_name = d['full_name']
-        if 'role' in d and d['role'] != person.role:
-            old = person.get_role_display()
-            person.role = d['role']
-            if person.role not in permcatalog.TEAM_LEADS:
-                person.team_lead = False  # a team lead's extra access belongs to Agent, Support and Billing only
-            changes.append(f'role {old} → {person.get_role_display()}')
+        if 'role' in d:
+            base, custom = parse_role(d['role'])
+            if (base, custom and custom.pk) != (person.role, person.custom_role_id):
+                old = role_label(person)
+                person.role, person.custom_role = base, custom
+                if person.role not in permcatalog.TEAM_LEADS or custom:
+                    person.team_lead = False  # a team lead's extra access belongs to Agent, Support and Billing only (not custom roles)
+                changes.append(f'role {old} → {role_label(person)}')
         if changes:
             person.save()
             audit.record(request, 'staff.edit', 'Changed a team account: ' + '; '.join(changes), person.email)
             if 'role' in d and any(c.startswith('role') for c in changes):
-                Notification.objects.create(recipient=person, text=f'Your role is now {person.get_role_display()}.')
+                Notification.objects.create(recipient=person, text=f'Your role is now {role_label(person)}.')
         body = staff_json(person)
         body['holding'] = _holding(person) if any(c.startswith('role') for c in changes) else None
         return Response(body)
