@@ -139,3 +139,30 @@ class CaseListPagingTests(APITestCase):
         self.assertEqual(ids('rejected'), [rejected.case_id])
         self.assertEqual(sorted(ids('not_informed')), sorted([old.case_id, rejected.case_id]))
         self.assertEqual(self.get(self.owner, '?status=filed,closed&sort=filed')['results'][0]['id'], informed.case_id)  # newest filing first
+
+
+class ReturningChipsAndMessageAllTests(CaseListPagingTests):
+    """Case tracker: ↺ Returning and New clients chips (old file numbers decide), and Message all's list of every client."""
+
+    def test_returning_and_new_chips_count_and_filter(self):
+        self.make('billing', old_file_nos='TP-0117')
+        self.make('cpa_review', old_file_nos='TP-0220,TP-0118')
+        self.make('billing')
+        d = self.get(self.owner, '?counts=1')
+        self.assertEqual((d['chips']['ret'], d['chips']['newc']), (2, 1))
+        self.assertEqual(self.get(self.owner, '?chip=ret')['total'], 2)
+        self.assertEqual([c['oldFileNos'] for c in self.get(self.owner, '?chip=newc')['results']], [[]])
+
+    def test_message_all_gets_every_client_of_the_list_not_one_page(self):
+        for _ in range(7):
+            self.make('billing')
+        self.make('closed')
+        d = self.get(self.owner, '?chip=open&page=1&page_size=5&lead_ids=1')
+        self.assertEqual((len(d['lead_ids']), d['total'], d['max']), (7, 7, 200))
+        self.assertTrue(self.get(self.owner, '?counts=1')['can_message_all'])
+
+    def test_only_team_leads_and_the_owner_get_message_all(self):
+        self.make('billing')
+        self.assertFalse(self.get(self.anita, '?counts=1')['can_message_all'])
+        r = self.client.get('/api/cases?lead_ids=1', HTTP_AUTHORIZATION='Bearer ' + issue_token(self.anita)[0])
+        self.assertEqual(r.status_code, 403)

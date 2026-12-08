@@ -14,7 +14,7 @@ from .models import CaseStatus, STATUS_STAGE_OWNER
 LATE_DAYS = {'link_shared': 3, 'resubmission': 2, 'returned': 1, 'submitted': 1, 'cpa_review': 2, 'billing': 1, 'invoiced': 7,
              'paid': 1, 'in_progress': 3, 'esign': 3, 'verified': 2, 'filed': 2}
 ROLE_OF = {'agent': Role.CALLER, 'process': Role.PROCESS, 'cpa': Role.CPA, 'billing': Role.BILLING, 'support': Role.SUPPORT}
-CHIPS = ['open', 'mine', 'late', 'agent', 'client', 'process', 'cpa', 'billing', 'support', 'closed']
+CHIPS = ['open', 'mine', 'late', 'agent', 'client', 'process', 'cpa', 'billing', 'support', 'closed', 'ret', 'newc']
 FILED_CHIPS = ['irs_check', 'not_informed', 'refund', 'due', 'rejected', 'paper']  # the Filed returns screen: IRS, refund and client-informed states
 PAGE_MAX = 200
 
@@ -30,6 +30,10 @@ def chip_q(chip, user, now=None):
         return ~Q(status=CaseStatus.CLOSED)
     if chip == 'closed':
         return Q(status=CaseStatus.CLOSED)
+    if chip == 'ret':  # returning clients: the case has old file numbers
+        return ~Q(old_file_nos='')
+    if chip == 'newc':
+        return Q(old_file_nos='')
     if chip == 'late':
         q = Q(pk__in=[])
         for status, days in LATE_DAYS.items():

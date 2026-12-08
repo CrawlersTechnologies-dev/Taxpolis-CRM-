@@ -68,9 +68,17 @@ class CaseListView(APIView):
         if params.get('filter') == 'returned':  # the older name for two stages together
             qs = qs.filter(status__in=[CaseStatus.RETURNED, CaseStatus.RESUBMISSION])
         qs = listing.apply(qs, params, request.user)
+        if params.get('lead_ids') == '1':  # Message all: every client in this list, not only the page shown
+            from messaging.bulk import MAX_AT_ONCE, can_message_all
+            if not can_message_all(request.user):
+                raise PermissionDenied('Only team leads and the Owner can message many clients at once.')
+            ids = list(dict.fromkeys(qs.values_list('lead__lead_id', flat=True)))
+            return Response({'lead_ids': ids[:MAX_AT_ONCE], 'total': len(ids), 'max': MAX_AT_ONCE})
         rows, info = listing.page_of(qs, params)
         out = {'results': CaseDetailSerializer(rows, many=True).data, **info}
         if params.get('counts') == '1':
+            from messaging.bulk import can_message_all
+            out['can_message_all'] = can_message_all(request.user)
             out['by_status'], out['chips'] = listing.counts(everything, request.user, [s for s in (params.get('exclude') or '').split(',') if s], filed=params.get('filed_counts') == '1')
         return Response(out)
 
