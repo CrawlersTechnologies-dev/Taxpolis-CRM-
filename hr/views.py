@@ -13,7 +13,7 @@ from audit import core as audit
 from work.models import Notification
 
 from . import calc
-from .models import BREAK_KINDS, DESIGNATIONS, STATUSES, TEAM_OF, Attendance, BreakPolicy, Employee, PunchRequest, ShiftTeam
+from .models import BREAK_KINDS, DESIGNATIONS, STATUSES, TEAM_OF, Attendance, BreakPolicy, Employee, LeaveRequest, PunchRequest, ShiftTeam
 
 DAY = timedelta(days=1)
 SHORT_DAY_MINUTES = 8 * 60
@@ -211,22 +211,25 @@ class LiveBoardView(APIView):
         tickets = {}
         for o in Ticket.objects.filter(status='open', owner__isnull=False).values_list('owner_id', flat=True):
             tickets[o] = tickets.get(o, 0) + 1
+        on_leave = set(LeaveRequest.objects.filter(status='approved', from_date__lte=today, to_date__gte=today).values_list('profile_id', flat=True))
         for e in Employee.objects.select_related('profile'):
             status, row = calc.live_status(e, now)
+            if not row and status in ('off', 'absent') and e.profile_id in on_leave:
+                status = 'leave'  # approved leave today, and not on the clock
             idle = bool(row and row.break_started and row.break_kind == attrules.IDLE_KIND)
             done = None
             if not row:  # not on the clock: did they clock out today, or never come in?
                 done = Attendance.objects.filter(profile=e.profile, date=today, clock_out__isnull=False).order_by('-clock_out').first()
             # what the board shows: a break they took, an automatic idle break (CRM left open or closed), clocked out, or not in
-            state = 'idle' if idle else 'out' if done else 'notin' if status == 'off' else status
+            state = 'idle' if idle else 'out' if done else 'notin' if status == 'off' else status  # 'leave' stays 'leave'
             seen = (max(row.last_active or row.clock_in, row.clock_in) if row else done.clock_out if done else None)
-            rows.append({'id': e.emp_id, 'name': e.profile.full_name, 'designation': e.designation, 'status': status, 'state': state,
+            rows.append({'id': e.emp_id, 'name': e.profile.full_name, 'designation': e.designation, 'team': e.profile.get_role_display(), 'status': status, 'state': state,
                          'clock_in': row.clock_in if row else done.clock_in if done else None, 'clock_out': done.clock_out if done else None,
                          'break_kind': row.break_kind if row and row.break_started else '', 'break_since': row.break_started if row and row.break_started else None,
                          'last_seen': seen, 'worked_minutes': calc.worked_minutes(row or done, now) if (row or done) else 0,
                          'break_minutes': calc.day_break(row or done, now) if (row or done) else 0, 'profile_id': e.profile_id,
                          'activity': (f'{calls.get(e.profile_id, 0)} call{"" if calls.get(e.profile_id, 0) == 1 else "s"} today' if e.profile.role == Role.CALLER else f'{tickets.get(e.profile_id, 0)} open ticket{"" if tickets.get(e.profile_id, 0) == 1 else "s"}' if e.profile.role == Role.SUPPORT else '')})
-        counts = {s: sum(1 for r in rows if r['status'] == s) for s in ('online', 'break', 'late', 'absent', 'off')}
+        counts = {s: sum(1 for r in rows if r['status'] == s) for s in ('online', 'break', 'late', 'absent', 'off', 'leave')}
         counts.update({s: sum(1 for r in rows if r['state'] == s) for s in ('idle', 'out', 'notin')})
         counts['working'] = counts['online'] + counts['late']
         counts['on_break'] = sum(1 for r in rows if r['state'] == 'break')  # a break they started (tea, lunch), not an automatic idle one

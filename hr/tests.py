@@ -182,6 +182,20 @@ class LiveBoardTests(HrTestCase):
         self.assertIsNotNone(d['rows'][0]['clock_out'])
         self.assertIsNotNone(d['rows'][0]['clock_in'])
 
+    def test_approved_leave_today_shows_on_leave_with_the_team(self):
+        from .models import LeaveRequest
+        t = self.today()
+        LeaveRequest.objects.create(profile=self.anita, kind='Casual', from_date=t, to_date=t, days=1, status='approved')
+        d = self.board()
+        self.assertEqual((d['rows'][0]['state'], d['counts']['leave'], d['counts']['notin']), ('leave', 1, 0))
+        self.assertEqual(d['rows'][0]['team'], 'Agent')
+        # a pending request doesn't count, and someone who clocked in anyway is working
+        LeaveRequest.objects.update(status='pending')
+        self.assertEqual(self.board()['rows'][0]['state'], 'notin')
+        LeaveRequest.objects.update(status='approved')
+        Attendance.objects.create(profile=self.anita, date=t, clock_in=timezone.now() - timedelta(minutes=10), last_active=timezone.now())
+        self.assertEqual(self.board()['rows'][0]['state'], 'online')
+
     def test_only_hr_and_the_owner_see_the_live_board(self):
         self.assertEqual(self.mgr('get', 'live', who=self.owner).status_code, 200)
         self.assertEqual(self.mgr('get', 'live', who=self.anita).status_code, 403)
@@ -201,6 +215,16 @@ class ReportTests(HrTestCase):
             self.assertEqual(r.status_code, 200, name)
             self.assertTrue(r['Content-Type'].startswith('application/vnd.openxmlformats'), name)
             self.assertTrue(r.content[:2] == b'PK', name)  # a real .xlsx file
+
+    def test_payable_days_also_downloads_as_a_pdf(self):
+        from . import payroll
+        m = payroll.month_list(timezone.now())[1]
+        r = self.as_(self.hr_person).get(f'/api/hr/reports/payable-days?month={m}&as=pdf')
+        self.assertEqual((r.status_code, r['Content-Type']), (200, 'application/pdf'))
+        self.assertTrue(r.content.startswith(b'%PDF-1.4') and r.content.rstrip().endswith(b'%%EOF'))
+        self.assertIn(b'Anita K.', r.content)
+        self.assertIn('.pdf', r['Content-Disposition'])
+        self.assertEqual(self.as_(self.anita).get(f'/api/hr/reports/payable-days?month={m}&as=pdf').status_code, 403)
 
     def test_only_hr_and_the_owner_can_download_and_it_is_audited(self):
         for who in (self.anita, self.support, self.compliance):

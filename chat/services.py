@@ -1,11 +1,12 @@
 """Team chat rules, all enforced here on the server.
 
 - Only staff with the Team chat switch (Roles & permissions) use chat, and only they can be added.
-- A channel is private to its members, the Owner included.
+- A channel is private to its members. The Owner is in every group and reads staff direct chats read only (audited).
 - Making a group needs the "Create group chats" switch; a group is edited by its creator or the Owner.
 - Messages can't be edited or deleted, and never contain SSNs or account numbers.
 - Creating, editing and leaving groups are audit-logged. Individual messages live in the chat table itself.
 """
+from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -67,6 +68,12 @@ def owner_joins_all_groups(owner):
         _system(channel, f'{owner.full_name} (Owner) was added automatically')
 
 
+def _join(channel, person):
+    """Add someone to a chat. Their "last read" mark is set just before now: on a coarse clock (Windows) a message sent
+    in the same tick would otherwise look already read."""
+    return Member.objects.create(channel=channel, profile=person, last_read_at=timezone.now() - timedelta(milliseconds=1))
+
+
 def _system(channel, text):
     return Message.objects.create(channel=channel, by=None, text=text)
 
@@ -91,7 +98,7 @@ def open_dm(request, me, other_id):
         return channel
     channel = Channel.objects.create(kind=Channel.Kind.DM, dm_key=key, created_by=me)
     for person in (me, other):
-        Member.objects.create(channel=channel, profile=person)
+        _join(channel, person)
     return channel
 
 
@@ -108,11 +115,11 @@ def create_group(request, me, name, member_ids):
         raise ValidationError('Add at least one member.')
     channel = Channel.objects.create(kind=Channel.Kind.GROUP, name=name[:60], created_by=me)
     for person in people:
-        Member.objects.create(channel=channel, profile=person)
+        _join(channel, person)
     _system(channel, f'{me.full_name} created the group')
     for owner in chat_owners():
         if owner.pk not in {p.pk for p in people}:
-            Member.objects.create(channel=channel, profile=owner)
+            _join(channel, owner)
             _system(channel, f'{owner.full_name} (Owner) was added automatically')
     audit.record(request, 'chat.group_create', 'Created a group chat', f'{channel.name} · {len(people)} people')
     return channel
@@ -139,7 +146,7 @@ def edit_group(request, me, channel, name, member_ids):
     added = [p for p in people if p.pk not in before]
     removed = [p for pid, p in before.items() if pid not in now_ids]
     for person in added:
-        Member.objects.create(channel=channel, profile=person)
+        _join(channel, person)
     channel.members.filter(profile__in=removed).delete()
     if name != channel.name:
         _system(channel, f'{me.full_name} renamed the group to “{name[:60]}”')
