@@ -90,6 +90,9 @@ INVYTRA_API_URL = env('INVYTRA_API_URL', 'https://app.invytra.com/api/v1').rstri
 # Where the client portal lives; the emailed sign-in link points here.
 # Uploaded client documents are kept here, each one encrypted. Never inside a web-served folder; back it up with the encryption key.
 PRIVATE_FILES_DIR = Path(env('PRIVATE_FILES_DIR', str(BASE_DIR / 'private_files')))
+# Staff steps (documents received, sent to Process, Process approves, CPA estimate) wait for a complete questionnaire.
+# Off until the client confirms; the client's own Submit on the documents link always needs it.
+STAFF_NEEDS_QUESTIONNAIRE = env('STAFF_NEEDS_QUESTIONNAIRE', 'false').lower() == 'true'
 PORTAL_URL = env('PORTAL_URL', 'http://localhost:5180').rstrip('/')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'Taxpolis <no-reply@taxpolis.local>')
 
