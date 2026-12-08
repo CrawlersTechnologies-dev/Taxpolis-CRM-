@@ -51,6 +51,22 @@ def _members_from(ids, me, must_include_me=True):
     return [people[i] for i in sorted(wanted)]
 
 
+def chat_owners():
+    """The active Owners (Admin) who can use Team chat. They are in every group: the client's decision (8 Dec 2026)."""
+    return [p for p in Profile.objects.filter(role=Role.OWNER, status=Profile.Status.ACTIVE) if can_chat(p)]
+
+
+def owner_joins_all_groups(owner):
+    """Put the Owner in any group they are not in yet (groups from before this rule, or a newly added Owner).
+    Called when the Owner opens Team chat. Old messages don't count as unread; the group sees a line saying so."""
+    if owner.role != Role.OWNER or not can_chat(owner):
+        return
+    now = timezone.now()
+    for channel in Channel.objects.filter(kind=Channel.Kind.GROUP).exclude(members__profile=owner):
+        Member.objects.get_or_create(channel=channel, profile=owner, defaults={'last_read_at': now})
+        _system(channel, f'{owner.full_name} (Owner) was added automatically')
+
+
 def _system(channel, text):
     return Message.objects.create(channel=channel, by=None, text=text)
 
@@ -94,6 +110,10 @@ def create_group(request, me, name, member_ids):
     for person in people:
         Member.objects.create(channel=channel, profile=person)
     _system(channel, f'{me.full_name} created the group')
+    for owner in chat_owners():
+        if owner.pk not in {p.pk for p in people}:
+            Member.objects.create(channel=channel, profile=owner)
+            _system(channel, f'{owner.full_name} (Owner) was added automatically')
     audit.record(request, 'chat.group_create', 'Created a group chat', f'{channel.name} · {len(people)} people')
     return channel
 
@@ -108,8 +128,12 @@ def edit_group(request, me, channel, name, member_ids):
     if len(name) < 2:
         raise ValidationError('Name the group.')
     people = _members_from(member_ids, me, must_include_me=me.role != Role.OWNER)
-    if len(people) < 2:
+    # Two people at least; the automatic Owner doesn't count unless the Owner is the one editing.
+    counted = people if me.role == Role.OWNER else [p for p in people if p.role != Role.OWNER]
+    if len(counted) < 2:
         raise ValidationError('A group needs at least two people.')
+    # The Owner can't be taken out of a group (they stay in every group).
+    people += [o for o in chat_owners() if o.pk not in {p.pk for p in people}]
     now_ids = {p.pk for p in people}
     before = {m.profile_id: m.profile for m in channel.members.select_related('profile')}
     added = [p for p in people if p.pk not in before]
@@ -133,7 +157,9 @@ def edit_group(request, me, channel, name, member_ids):
 def leave_group(request, me, channel):
     if channel.kind != Channel.Kind.GROUP:
         raise ValidationError('You can’t leave a direct message.')
-    if channel.members.count() <= 2:
+    if me.role == Role.OWNER:
+        raise ValidationError('The Owner stays in every group.')
+    if channel.members.exclude(profile__role=Role.OWNER).count() <= 2:
         raise ValidationError('A group needs at least two people.')
     channel.members.filter(profile=me).delete()
     _system(channel, f'{me.full_name} left the group')

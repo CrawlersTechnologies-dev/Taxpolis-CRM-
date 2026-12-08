@@ -146,11 +146,13 @@ def _require_questionnaire_complete(case, action='Case not advanced'):
     from django.conf import settings
     from questionnaire.services import is_complete, load, missing, prefill
 
-    if settings.STAFF_NEEDS_QUESTIONNAIRE and not is_complete(case):
+    # Returning clients (the case has old file numbers) carry on without it: the client's decision.
+    if settings.STAFF_NEEDS_QUESTIONNAIRE and not (case.old_file_nos or '').strip() and not is_complete(case):
         answers = {**prefill(case), **load(case)}
         count = len(missing(answers))
         remaining = f'{count} required answer{"s" if count != 1 else ""} remain'
-        raise ValueError(f'{action}: the questionnaire is incomplete ({remaining}). Complete all required questions, then try again.')
+        raise ValueError(f'{action}: the questionnaire is incomplete ({remaining}). Complete all required questions, '
+                         'or, for a returning client, add the old file numbers on the case, then try again.')
 
 
 @transaction.atomic

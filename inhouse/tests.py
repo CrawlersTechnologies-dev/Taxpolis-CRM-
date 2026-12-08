@@ -217,3 +217,42 @@ class SupportSendOnTests(InhouseBase):
     def test_only_support_can_send_a_client_ticket_on(self):
         for who in (self.agent, self.billing):
             self.assertEqual(self.call(who, 'post', f'/api/tickets/{self.client_ticket.ticket_id}/send-to-team', {'team': 'billing'}).status_code, 403, who.role)
+
+
+class OwnerHearsEverythingTests(InhouseBase):
+    """The client's decision (8 Dec 2026): the Owner gets a bell for every new ticket and every reply, in every team."""
+
+    def owner_bells(self):
+        return list(Notification.objects.filter(recipient=self.owner).values_list('text', flat=True))
+
+    def test_a_new_ticket_for_any_team_tells_the_owner_once(self):
+        for team in ('billing', 'process', 'cpa'):
+            tid = self.make(team=team)
+            bells = [b for b in self.owner_bells() if tid in b]
+            self.assertEqual(len(bells), 1, bells)
+            self.assertIn('New in-house ticket', bells[0])
+
+    def test_every_reply_tells_the_owner_with_the_text(self):
+        tid = self.make()
+        url = f'/api/inhouse/{tid}'
+        self.call(self.billing, 'post', url, {'note': 'Checking the bank statement'})
+        self.call(self.agent, 'post', url, {'note': 'Client sent the receipt too'})
+        self.call(self.billing, 'post', url, {'status': 'resolved', 'note': 'Payment found'})
+        bells = [b for b in self.owner_bells() if tid in b and 'New in-house' not in b]
+        self.assertEqual(len(bells), 3, bells)
+        self.assertTrue(any('Checking the bank statement' in b for b in bells))
+        self.assertTrue(any('resolved by Bill: Payment found' in b for b in bells))
+
+    def test_the_owner_is_not_told_about_their_own_ticket_or_reply_and_not_twice(self):
+        tid = self.make(who=self.owner)
+        self.assertEqual([b for b in self.owner_bells() if tid in b], [])
+        self.call(self.owner, 'post', f'/api/inhouse/{tid}', {'note': 'Any news?'})
+        self.assertEqual([b for b in self.owner_bells() if tid in b], [])
+        self.call(self.billing, 'post', f'/api/inhouse/{tid}', {'note': 'Yes, found it'})
+        self.assertEqual(len([b for b in self.owner_bells() if tid in b]), 1)  # the "replied on your ticket" bell only
+
+    def test_a_status_change_without_a_reply_does_not_ring(self):
+        tid = self.make()
+        before = len(self.owner_bells())
+        self.call(self.billing, 'post', f'/api/inhouse/{tid}', {'status': 'working'})
+        self.assertEqual(len(self.owner_bells()), before)

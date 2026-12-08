@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Profile, Role
 from accounts.roleperms import has
+from audit import core as audit
 from cases.models import Case
 from cases.permissions import visible_cases_queryset
 
@@ -35,14 +36,15 @@ def channel_json(channel, me, members=None, last=None, unread=0):
         'subtitle': f'{len(people)} members' if is_group else (other.get_role_display() if other else ''),
         'members': [{**person(p), 'creator': p.pk == channel.created_by_id} for p in people],
         'can_edit': is_group and (me.role == Role.OWNER or channel.created_by_id == me.pk),
-        'can_leave': is_group and len(people) > 2,
+        'can_leave': is_group and len(people) > 2 and me.role != Role.OWNER,
         'last': {'by': last.by_id, 'text': last.text[:80], 'at': last.at} if last else None,
         'unread': unread, 'created_at': channel.created_at,
     }
 
 
 def my_channel(request, channel_id):
-    """A channel this person belongs to; otherwise not found (the Owner can't read other people's chats either)."""
+    """A channel this person belongs to; otherwise not found. (The Owner reads other people's direct chats only
+    through the read-only "Staff direct chats" view below, and each opening is audited.)"""
     services.require_chat(request.user)
     channel = Channel.objects.filter(pk=channel_id, members__profile=request.user).first()
     if not channel:
@@ -86,6 +88,7 @@ class ChannelListView(APIView):
     def get(self, request):
         services.require_chat(request.user)
         me = request.user
+        services.owner_joins_all_groups(me)
         channels = list(Channel.objects.filter(members__profile=me).prefetch_related('members__profile'))
         q = request.query_params.get('q', '').strip().lower()
         matching = set(Message.objects.filter(channel__in=channels, text__icontains=q).values_list('channel_id', flat=True)) if q else set()
@@ -99,7 +102,7 @@ class ChannelListView(APIView):
                 continue
             rows.append(data)
         rows.sort(key=lambda r: (r['last']['at'] if r['last'] else r['created_at']), reverse=True)
-        return Response({'channels': rows, 'can_create_groups': has(me, 'chat.groups'), 'me': me.pk})
+        return Response({'channels': rows, 'can_create_groups': has(me, 'chat.groups'), 'me': me.pk, 'can_read_all': me.role == Role.OWNER})
 
 
 class DmView(APIView):
@@ -150,3 +153,44 @@ class LeaveView(APIView):
     def post(self, request, channel_id):
         services.leave_group(request, request.user, my_channel(request, channel_id))
         return Response(status=http.HTTP_204_NO_CONTENT)
+
+
+def require_owner(me):
+    services.require_chat(me)
+    if me.role != Role.OWNER:
+        raise Http404
+
+
+def staff_dm_name(channel):
+    return ' ↔ '.join(sorted(m.profile.full_name for m in channel.members.all())) or 'Direct message'
+
+
+class StaffDmListView(APIView):
+    """The Owner's read-only list of direct chats between other staff (the client's decision, 8 Dec 2026)."""
+
+    def get(self, request):
+        me = request.user
+        require_owner(me)
+        rows = []
+        for ch in Channel.objects.filter(kind=Channel.Kind.DM).exclude(members__profile=me).prefetch_related('members__profile'):
+            last = ch.messages.order_by('-at', '-id').first()
+            if not last:
+                continue
+            rows.append({'id': ch.pk, 'name': staff_dm_name(ch), 'members': [person(m.profile) for m in ch.members.all()],
+                         'last': {'by': last.by_id, 'text': last.text[:80], 'at': last.at}, 'count': ch.messages.count()})
+        rows.sort(key=lambda r: r['last']['at'], reverse=True)
+        return Response({'channels': rows})
+
+
+class StaffDmView(APIView):
+    """One direct chat between two other staff members, read only. Every opening goes to the audit log."""
+
+    def get(self, request, channel_id):
+        me = request.user
+        require_owner(me)
+        channel = Channel.objects.filter(pk=channel_id, kind=Channel.Kind.DM).exclude(members__profile=me).first()
+        if not channel:
+            raise Http404
+        name = staff_dm_name(channel)
+        audit.record(request, 'chat.owner_read', 'Read a direct chat between staff', name)
+        return Response({**detail(channel, me), 'name': name, 'subtitle': 'Direct message · read only', 'read_only': True})

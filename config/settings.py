@@ -90,9 +90,11 @@ INVYTRA_API_URL = env('INVYTRA_API_URL', 'https://app.invytra.com/api/v1').rstri
 # Where the client portal lives; the emailed sign-in link points here.
 # Uploaded client documents are kept here, each one encrypted. Never inside a web-served folder; back it up with the encryption key.
 PRIVATE_FILES_DIR = Path(env('PRIVATE_FILES_DIR', str(BASE_DIR / 'private_files')))
-# Staff steps (documents received, sent to Process, Process approves, CPA estimate) wait for a complete questionnaire.
-# Off until the client confirms; the client's own Submit on the documents link always needs it.
-STAFF_NEEDS_QUESTIONNAIRE = env('STAFF_NEEDS_QUESTIONNAIRE', 'false').lower() == 'true'
+# Staff steps (documents received, sent to Process, Process approves, CPA estimate) wait for a complete
+# questionnaire, for new clients only: a case with old file numbers (a returning client) carries on.
+# On by default (the client's decision, 8 Dec 2026). The automated tests run with it off, except the
+# tests written for it, so the many older tests that move a case along need no questionnaire.
+STAFF_NEEDS_QUESTIONNAIRE = env('STAFF_NEEDS_QUESTIONNAIRE', 'false' if 'test' in sys.argv[1:2] else 'true').lower() == 'true'
 PORTAL_URL = env('PORTAL_URL', 'http://localhost:5180').rstrip('/')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'Taxpolis <no-reply@taxpolis.local>')
 
