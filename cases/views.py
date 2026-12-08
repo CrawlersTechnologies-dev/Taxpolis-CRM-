@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -11,6 +14,7 @@ from accounts.models import Profile, Role
 from accounts.roleperms import has
 from audit import core as audit
 from leads.models import Lead
+from securedata.scan import sensitive_kind
 
 from . import filetypes, listing, services
 from .models import BILL_DISPOSITIONS, Case, CaseEvent, CaseStatus, DocField
@@ -41,7 +45,7 @@ def with_related(qs):
     """Load everything the case list needs in a handful of queries, instead of a set of queries for every case."""
     return qs.select_related('lead', 'lead__protected', 'lead__referral', 'agent', 'review_cpa', 'exec_cpa', 'filing_record', 'filing_record__filed_by',
                              'quote', 'quote__by', 'invoice', 'signature', 'questionnaire').prefetch_related(
-        'docs', 'docs__stored_files', 'reviews__by', 'history__by', 'filing_record__informed', 'invoice__payments', 'signature__contacts__by')
+        'estimates__by', 'estimate_sends__by', 'docs', 'docs__stored_files', 'reviews__by', 'history__by', 'filing_record__informed', 'invoice__payments', 'signature__contacts__by')
 
 
 class CaseListView(APIView):
@@ -68,10 +72,21 @@ class CaseListView(APIView):
         if params.get('filter') == 'returned':  # the older name for two stages together
             qs = qs.filter(status__in=[CaseStatus.RETURNED, CaseStatus.RESUBMISSION])
         qs = listing.apply(qs, params, request.user)
+        if params.get('lead_ids') == '1':  # Message all: every client in this list, not only the page shown
+            from messaging.bulk import MAX_AT_ONCE, can_message_all
+            if not can_message_all(request.user):
+                raise PermissionDenied('Only team leads and the Owner can message many clients at once.')
+            ids = list(dict.fromkeys(qs.values_list('lead__lead_id', flat=True)))
+            return Response({'lead_ids': ids[:MAX_AT_ONCE], 'total': len(ids), 'max': MAX_AT_ONCE})
         rows, info = listing.page_of(qs, params)
         out = {'results': CaseDetailSerializer(rows, many=True).data, **info}
         if params.get('counts') == '1':
-            out['by_status'], out['chips'] = listing.counts(everything, request.user, [s for s in (params.get('exclude') or '').split(',') if s], filed=params.get('filed_counts') == '1')
+            from messaging.bulk import can_message_all
+            out['can_message_all'] = can_message_all(request.user)
+            excluded = [s for s in (params.get('exclude') or '').split(',') if s]
+            out['by_status'], out['chips'] = listing.counts(everything, request.user, excluded, filed=params.get('filed_counts') == '1')
+            if params.get('type_counts') == '1':
+                out['file_type_counts'] = listing.file_type_counts(everything, excluded)
         return Response(out)
 
 
@@ -106,7 +121,7 @@ class CaseMetaView(APIView):
             'cpas': [{'id': c.id, 'name': c.full_name, 'next_file_no': services.next_file_no(services.firm_for(c))} for c in cpas],
             'doc_library': services.library_names(),
             'file_types': filetypes.all_types(),
-            'doc_fields': [{'name': f.name, 'auto': f.auto, 'tags': f.tags, 'required': f.required} for f in DocField.objects.filter(active=True)],
+            'doc_fields': [{'name': f.name, 'auto': f.auto, 'tags': f.tags, 'required': f.required} for f in DocField.objects.filter(active=True, kind='file')],
         })
 
 
@@ -169,7 +184,10 @@ class CaseExternalDocsView(APIView):
 
     def post(self, request, case_id):
         case = get_case(request, case_id)
-        services.external_documents_received(case, request.user)
+        try:
+            services.external_documents_received(case, request.user)
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         audit.record(request, 'case.external_docs', 'Received external documents', case.case_id)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 
@@ -241,7 +259,10 @@ class CaseSubmitView(APIView):
 
     def post(self, request, case_id):
         case = get_case(request, case_id)
-        services.client_submit(case, by_client=False)  # the staff-side shortcut; the client's own Submit goes through doclinks
+        try:
+            services.client_submit(case, by_client=False)  # the staff-side shortcut; the client's own Submit goes through doclinks
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         audit.record(request, 'case.submit', 'Documents submitted for review', case.case_id)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 
@@ -263,6 +284,80 @@ class CaseQuoteView(APIView):
             return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
 
         audit.record(request, 'case.quote', f'Submitted quotation (${quote.total_amount:,.2f})', case.case_id)
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
+class CaseEstimateView(APIView):
+    """The CPA's tax planning estimate: the first one goes to Billing (the case moves on); later ones are revisions kept as new versions."""
+
+    def post(self, request, case_id):
+        from . import estimates
+        case = get_case(request, case_id)
+        if not (estimates.can_prepare(request.user, case) or estimates.can_revise(request.user, case)):
+            raise PermissionDenied('You can’t prepare or revise this estimate now.')
+        try:
+            est = estimates.save_estimate(case, request.user, request.data)
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'case.estimate', f'Saved estimate v{est.version} (fee ${est.fee:,.2f})', case.case_id)
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
+ASSIGN_DUES, ASSIGN_BANK = 'Pending dues', 'Collect bank details'
+
+
+class CaseAssignSupportView(APIView):
+    """The CPA asks Support to help a client who hasn't paid (kind=dues) or hasn't given refund bank details (kind=bank). It becomes a ticket for Support."""
+
+    def post(self, request, case_id):
+        from tickets import services as ticket_services
+        if request.user.role not in ('cpa', 'owner'):
+            raise PermissionDenied('Only the CPA and the Owner can assign a client to Support.')
+        case = get_case(request, case_id)
+        kind = request.data.get('kind')
+        if kind not in ('dues', 'bank'):
+            raise ValidationError('Choose dues or bank details.')
+        note = str(request.data.get('note') or '').strip()
+        subject = f'{ASSIGN_DUES if kind == "dues" else ASSIGN_BANK} · {case.lead.name}'
+        body = f'Assigned by {request.user.full_name} (CPA) · {case.file_no or case.case_id}: ' + (note or ('Client has not paid yet. Please call and resend the payment link.' if kind == 'dues' else 'Please collect the refund bank details so we can file.'))
+        ticket = ticket_services.create(request, request.user, case.lead, subject, body, 'Portal', 'Billing' if kind == 'dues' else 'Other', 'High')
+        CaseEvent.objects.create(case=case, kind='case', by=request.user, at=timezone.now(), text=f'Assigned to Support · ticket {ticket.ticket_id}')
+        from work.notify import tell
+        tell(f'{case.lead.name} assigned to Support by {request.user.full_name} · {ticket.ticket_id}', case.lead, roles=[Role.SUPPORT], skip=request.user)
+        return Response({'ticket_id': ticket.ticket_id}, status=http.HTTP_201_CREATED)
+
+
+class CpaFlagsView(APIView):
+    """For the CPA's My leads and Billing's lists: per open file, is the refund bank missing, did the client ask for a paper cheque, and is Support already on it?"""
+
+    def get(self, request):
+        from tickets.models import Ticket
+        if request.user.role not in ('cpa', 'owner', 'billing'):
+            raise PermissionDenied('Only the CPA, Billing and the Owner can open this.')
+        cases = list(visible_cases_queryset(request.user, Case.objects.exclude(status=CaseStatus.CLOSED).select_related('lead', 'lead__protected')))
+        tickets = {}
+        for t in Ticket.objects.filter(status=Ticket.Status.OPEN, source=Ticket.Source.CPA, lead__in=[c.lead for c in cases]).filter(Q(subject__startswith=ASSIGN_DUES) | Q(subject__startswith=ASSIGN_BANK)).order_by('id'):
+            tickets[t.lead_id] = t.ticket_id
+        out = {}
+        for c in cases:
+            d = getattr(c.lead, 'protected', None)
+            cheque = bool(d and d.refund_by_cheque)
+            out[c.case_id] = {'bank_missing': not (d and (d.bank_last4 or d.refund_by_cheque)), 'cheque': cheque, 'support_ticket': tickets.get(c.lead_id)}
+        return Response(out)
+
+
+class CaseEstimateSendView(APIView):
+    """Billing sends the estimate to the client by WhatsApp, email or text."""
+
+    def post(self, request, case_id):
+        from . import estimates
+        case = get_case(request, case_id)
+        if not estimates.can_send(request.user, case):
+            raise PermissionDenied('You can’t send this estimate to the client.')
+        try:
+            estimates.send_to_client(request, case, request.user, request.data.get('channel'), request.data.get('subject'), request.data.get('body'))
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
 
 
@@ -370,6 +465,8 @@ class CaseBillingNoteView(APIView):
             raise PermissionDenied('Only Billing can update this.')
         case = get_case(request, case_id)
         d = request.data
+        if d.get('response'):
+            return self.log_response(request, case, d)
         did = []
         if 'disposition' in d:
             v = (d.get('disposition') or '').strip()
@@ -390,6 +487,47 @@ class CaseBillingNoteView(APIView):
         case.save(update_fields=['bill_disposition', 'bill_remarks', 'updated_at'])
         audit.record(request, 'case.billing_note', 'Billing updated a file: ' + ', '.join(did), f'{case.case_id} · {case.lead.name}')
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+    @transaction.atomic
+    def log_response(self, request, case, d):
+        """Log response (as in the prototype): what the client said, a note and when to follow up. "Will pay on date" needs the date.
+        Sets the file's disposition, keeps the response on the file, writes the case history and gives Billing a follow-up task."""
+        from django.utils.dateparse import parse_datetime
+        from work.models import Task
+        u = request.user
+        if case.status not in (CaseStatus.BILLING, CaseStatus.INVOICED, CaseStatus.PAID):
+            raise ValidationError('Responses are logged while the file is with Billing, invoiced or paid.')
+        st = (d.get('disposition') or '').strip()
+        if st not in BILL_DISPOSITIONS:
+            raise ValidationError('Choose the client’s response.')
+        note = str(d.get('note') or '').strip()
+        if len(note) > 300:
+            raise ValidationError('Keep the note under 300 characters.')
+        if sensitive_kind(note):
+            raise ValidationError('The note seems to contain an SSN or account number. Remove it.')
+        raw = str(d.get('next_at') or '').strip()
+        nxt = parse_datetime(raw) if raw else None
+        if raw and (not nxt or timezone.is_naive(nxt)):
+            raise ValidationError('Pick a valid follow-up date and time.')
+        if st == 'willpay' and not nxt:
+            raise ValidationError('Pick the date they said they will pay.')
+        now = timezone.now()
+        if nxt and nxt < now - timedelta(minutes=5):
+            raise ValidationError('The follow-up date is in the past.')
+        label = BILL_DISPOSITIONS[st]
+        case.bill_disposition = st
+        case.bill_next_at = nxt
+        case.bill_log = ([{'st': st, 'label': label, 'note': note, 'next': nxt.isoformat() if nxt else None, 'by': u.full_name, 'at': now.isoformat()}] + list(case.bill_log or []))[:50]
+        if note:
+            case.bill_remarks = (list(case.bill_remarks or []) + [{'by': u.full_name, 'text': note, 'at': int(now.timestamp() * 1000)}])[-50:]
+        case.save(update_fields=['bill_disposition', 'bill_next_at', 'bill_log', 'bill_remarks', 'updated_at'])
+        when = timezone.localtime(nxt).strftime('%b %d, %I:%M %p') if nxt else ''
+        CaseEvent.objects.create(case=case, kind='payment', by=u, at=now,
+                                 text=f'Billing response: {label}' + (f' · {note}' if note else '') + (f' · follow up {when}' if nxt else ''))
+        if nxt:
+            Task.objects.create(title=f'Follow up {case.lead.name}: {label}'[:200], assignee=u, role=Role.BILLING, lead=case.lead, due_at=nxt)
+        audit.record(request, 'case.billing_response', f'Billing logged a response: {label}', f'{case.case_id} · {case.lead.name}')
+        return Response(CaseDetailSerializer(get_case(request, case.case_id)).data)
 
 
 class CaseCpaBackView(APIView):

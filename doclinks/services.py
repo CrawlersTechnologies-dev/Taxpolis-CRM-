@@ -193,9 +193,66 @@ def still_needed(case):
     return case.docs.filter(Q(status=DocStatus.MISSING, optional=False) | Q(status=DocStatus.REJECTED)).count()
 
 
+def questions_left(case):
+    """Required link questions the client hasn't answered yet."""
+    return case.questions.filter(required=True, value='').count()
+
+
+def check_answer(q, raw):
+    """The client's answer to one link question, cleaned; '' clears it. Raises ValidationError when it doesn't fit the question."""
+    import datetime
+    value = ' '.join(str(raw if raw is not None else '').split())
+    if not value:
+        return ''
+    if q.kind == 'text':
+        if len(value) > 200:
+            raise ValidationError(f'{q.label}: keep it under 200 characters.')
+    elif q.kind == 'number':
+        value = value.replace(',', '')
+        if not re.fullmatch(r'-?\d{1,12}(\.\d{1,2})?', value):
+            raise ValidationError(f'{q.label}: enter a number.')
+    elif q.kind == 'date':
+        try:
+            day = datetime.date.fromisoformat(value)
+        except ValueError:
+            raise ValidationError(f'{q.label}: enter a date.')
+        if not 1900 <= day.year <= 2100:
+            raise ValidationError(f'{q.label}: enter a date.')
+        value = day.isoformat()
+    elif q.kind == 'select':
+        if value not in q.options:
+            raise ValidationError(f'{q.label}: pick one of the choices.')
+    return value
+
+
+def save_answers(case, answers):
+    """Save the client's answers ({question id: value}). Only while they can still upload."""
+    from django.utils import timezone
+    if not can_upload(case):
+        raise ValidationError('These documents were already submitted. Your agent will contact you if anything else is needed.')
+    if not isinstance(answers, dict) or len(answers) > 50:
+        raise ValidationError('Send your answers.')
+    by_id = {str(q.pk): q for q in case.questions.all()}
+    cleaned = {}
+    for key, raw in answers.items():
+        q = by_id.get(str(key))
+        if not q:
+            raise ValidationError('That question is not on your link.')
+        cleaned[q] = check_answer(q, raw)  # checks every answer before saving any
+    changed = []
+    for q, value in cleaned.items():
+        if value != q.value:
+            q.value, q.answered_at = value, timezone.now() if value else None
+            q.save(update_fields=['value', 'answered_at'])
+            changed.append(q.label)
+    return changed
+
+
 def submit(case):
     if not can_upload(case):
         raise ValidationError('These documents were already submitted.')
+    if questions_left(case):
+        raise ValidationError('Please answer every required question first.')
     from questionnaire.services import is_complete
     if not is_complete(case):
         raise ValidationError('Please finish the questionnaire first: every required question needs an answer.')

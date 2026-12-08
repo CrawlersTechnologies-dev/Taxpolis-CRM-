@@ -9,6 +9,7 @@ urlpatterns = [
     path('leads/dialer', dialer.DialerView.as_view(), name='leads-dialer'),
     path('leads/analytics', dialer.AnalyticsView.as_view(), name='leads-analytics'),
     path('leads/agent-referrals', dialer.AgentReferralsView.as_view(), name='leads-agent-referrals'),
+    path('portal/ref-open', dialer.ReferralLinkOpenedView.as_view(), name='portal-ref-open'),
     path('leads/agent-referrals/ask', dialer.AgentReferralAskView.as_view(), name='leads-agent-referral-ask'),
     path('leads/meta', views.LeadMetaView.as_view(), name='leads-meta'),
     path('leads/assign', views.LeadAssignView.as_view(), name='leads-assign'),

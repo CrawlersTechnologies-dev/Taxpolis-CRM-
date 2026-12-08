@@ -1,5 +1,6 @@
 """D2: Admin -> Referral leads (friends staff added for clients) and the client's own My referrals page."""
 import math
+import re
 from datetime import timedelta
 
 from django.conf import settings
@@ -18,10 +19,11 @@ from cases.models import CaseStatus
 from leads import services as lead_services
 from leads.models import Lead, Status
 from portal.data import IsClient, own_cases, own_leads
+from securedata.scan import sensitive_kind
 from signin.staff import IsOwner
 from work.models import Notification
 
-from .models import Referral, ReferralGrant
+from .models import PAYOUT_METHODS, PayoutMethod, Referral, ReferralGrant
 from .refmodel import fee_offer, friend_type, priced, rates, rule
 
 STATUS_LABEL = dict(Status.choices)
@@ -163,7 +165,67 @@ class MyReferralsView(APIView):
         out['successful'] = sum(1 for p in rows.values() if p['state'] in ('earned', 'paid'))
         done = ReferralGrant.objects.filter(referrer__in=own_cases(request.user), offer=offer).exists()
         out['fee_refund'] = 'refunded' if done else ('reached' if out['successful'] >= current.fee_back_at else None)
+        out['payout'] = payout_json(getattr(case.lead, 'payout_method', None))
+        out['payouts'] = payout_history(refs)
         return Response(out)
+
+
+def payout_json(pm):
+    return {'method': pm.method, 'detail': pm.detail, 'updated_at': pm.updated_at} if pm else None
+
+
+def payout_history(refs):
+    """Each time Billing paid this client: the date, how many referrals, the method and the amount. One payment marks them all at once."""
+    groups = {}
+    for r in refs:
+        if r.paid_at and r.paid_amount:
+            g = groups.setdefault(r.paid_at, {'at': r.paid_at, 'count': 0, 'method': r.paid_method or 'Not recorded', 'amount': 0.0})
+            g['count'] += 1
+            g['amount'] += float(r.paid_amount)
+    return sorted(groups.values(), key=lambda g: g['at'], reverse=True)
+
+
+EMAIL = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+
+
+def clean_payout(method, detail):
+    """The payout detail for the method, or an error message. A bank transfer takes only the last four digits of the account."""
+    detail = ' '.join(str(detail or '').split())
+    if method not in PAYOUT_METHODS:
+        return None, 'Pick Zelle, PayPal or Bank transfer.'
+    if not detail:
+        return None, 'Enter where to send the reward.'
+    if method == 'Bank transfer (US)':
+        digits = re.sub(r'\D', '', detail)
+        if len(digits) != 4 or len(detail) > 12:
+            return None, 'For a bank transfer enter only the last 4 digits of the account. We confirm the rest with you by phone before paying.'
+        return '•••• ' + digits, None
+    if sensitive_kind(detail):
+        return None, 'Don’t enter an SSN or account number here.'
+    if EMAIL.match(detail):
+        return detail.lower()[:100], None
+    if method == 'Zelle' and len(re.sub(r'\D', '', detail)) in (10, 11) and re.fullmatch(r'[\d\s()+.-]+', detail):
+        return detail, None
+    return None, 'Enter your Zelle email or US mobile number.' if method == 'Zelle' else 'Enter your PayPal email.'
+
+
+class PayoutMethodView(APIView):
+    """The client sets where their referral rewards go: Zelle, PayPal or a bank transfer (last four digits only). Audited."""
+
+    allow_clients = True
+    permission_classes = APIView.permission_classes + [IsClient]
+
+    def put(self, request):
+        case = own_cases(request.user).first()
+        if not case:
+            return Response({'detail': 'Payouts open once you become a client.'}, status=http.HTTP_400_BAD_REQUEST)
+        method = request.data.get('method')
+        detail, error = clean_payout(method, request.data.get('detail'))
+        if error:
+            return Response({'detail': error}, status=http.HTTP_400_BAD_REQUEST)
+        pm, created = PayoutMethod.objects.update_or_create(lead=case.lead, defaults={'method': method, 'detail': detail})
+        audit.record(request, 'portal.payout_method', f'Client {"added" if created else "changed"} their referral payout method ({method})', f'{case.lead.lead_id} · {case.lead.name}')
+        return Response(payout_json(pm))
 
 
 INVITES_PER_DAY = 5

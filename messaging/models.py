@@ -21,6 +21,7 @@ class MessageTemplate(models.Model):
     class Approval(models.TextChoices):
         PENDING = 'pending', 'Awaiting WhatsApp approval'
         APPROVED = 'approved', 'Approved'
+        REJECTED = 'rejected', 'Rejected by WhatsApp'
 
     name = models.CharField(max_length=120)
     channel = models.CharField(max_length=10, choices=list(CHANNELS.items()))
@@ -31,6 +32,8 @@ class MessageTemplate(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE, db_index=True)
     # WhatsApp only: Meta must approve a template before it can be sent.
     approval = models.CharField(max_length=10, choices=Approval.choices, null=True, blank=True)
+    # Set for WhatsApp templates fetched from Invytra ("name|language"). Their words and approval come from there, not from this screen.
+    provider_key = models.CharField(max_length=160, blank=True, db_index=True)
     uses = models.PositiveIntegerField(default=0)
     created_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     updated_at = models.DateTimeField(default=timezone.now)

@@ -50,6 +50,8 @@ class TelCall(models.Model):
     started_at = models.DateTimeField(default=timezone.now, db_index=True)
     answered_at = models.DateTimeField(null=True, blank=True)
     ended_at = models.DateTimeField(null=True, blank=True)
+    held_at = models.DateTimeField(null=True, blank=True)  # on hold since; empty when not on hold
+    hold_seconds = models.PositiveIntegerField(default=0)  # time on hold so far
 
     class Meta:
         ordering = ['-started_at']

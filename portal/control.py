@@ -18,6 +18,7 @@ from .models import PortalBanner, PortalSettings
 SECTIONS = [
     ('docs', 'Your documents', 'The list of documents and their upload status'),
     ('fee', 'Taxpolis fee / invoice', 'The invoice, payments and the Pay now button'),
+    ('estimate', 'Your tax estimate', 'The estimate tables the CPA prepared, once Billing has sent them'),
     ('refunds', 'Track your refunds', 'Refund status and the IRS refund link'),
     ('emails', 'Emails from Taxpolis', 'Copies of recent emails sent to the client'),
     ('help', 'Help & requests', 'Raising a ticket and seeing replies (also turns off the page)'),

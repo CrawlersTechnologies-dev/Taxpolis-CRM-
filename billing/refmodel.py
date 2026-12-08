@@ -74,7 +74,7 @@ def priced(referrals, current=None):
 
 def by_referrer():
     out = {}
-    for r in Referral.objects.select_related('lead', 'lead__case', 'referrer', 'referrer__lead').order_by('created_at', 'pk'):
+    for r in Referral.objects.select_related('lead', 'lead__case', 'referrer', 'referrer__lead', 'referrer__lead__payout_method').order_by('created_at', 'pk'):
         out.setdefault(r.referrer_id, []).append(r)
     return out
 

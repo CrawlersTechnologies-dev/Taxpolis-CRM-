@@ -60,8 +60,17 @@ def _team_people(team, owner=None):
 
 
 def _tell(people, text, lead, skip=None):
-    for p in {p for p in people if p and p != skip}:
+    told = {p for p in people if p and p != skip}
+    for p in told:
         Notification.objects.create(recipient=p, text=text[:300], lead=lead)
+    return told
+
+
+def _tell_owners(text, lead, skip=None, told=()):
+    """The Owner (Admin) hears about every new ticket and every reply, in every team: the client's decision (8 Dec 2026).
+    Someone already told about it, or who did it, is not told twice."""
+    owners = Profile.objects.filter(role=Role.OWNER, status=Profile.Status.ACTIVE)
+    _tell([o for o in owners if o not in told], text, lead, skip=skip)
 
 
 def _case_note(t, text, by):
@@ -103,7 +112,8 @@ def create(request, by, team, owner, case, lead, category, priority, body, sourc
     InhouseMessage.objects.create(ticket=t, by=by, text=body)
     Task.objects.create(title=f'{t.ticket_id} · {category}: {lead.name} (from {by.get_role_display()})', role='' if owner else team, assignee=owner, lead=lead, due_at=t.due_at)
     who = _team_people(team, owner) if not owner else [owner]
-    _tell(who, f'New in-house ticket {t.ticket_id} from {by.get_role_display()}: {category} · {lead.name}', lead, skip=by)
+    told = _tell(who, f'New in-house ticket {t.ticket_id} from {by.get_role_display()}: {category} · {lead.name}', lead, skip=by)
+    _tell_owners(f'New in-house ticket {t.ticket_id} for {TEAM_LABEL[team]} from {by.full_name}: {category} · {lead.name}', lead, skip=by, told=told)
     _case_note(t, f'Ticket {t.ticket_id} raised for {TEAM_LABEL[team]} by {by.full_name} · {category}: {body[:200]}', by)
     audit.record(request, 'inhouse.create', f'Raised an in-house ticket for {TEAM_LABEL[team]}', f'{t.ticket_id} · {lead.name}')
     return t
@@ -160,7 +170,9 @@ def update(request, t, by, owner_given, owner_id, status, note):
             t.owner = by
         t.save()
         word = {'resolved': 'resolved', 'working': 'being worked on', 'open': 'reopened'}[status]
-        _tell([t.raised_by] if worker else _team_people(t.team, t.owner), f'Ticket {t.ticket_id} ({_name(t)}) was {word} by {by.full_name}' if worker else f'{by.full_name} {word} ticket {t.ticket_id} ({_name(t)})', t.lead, skip=by)
+        told = _tell([t.raised_by] if worker else _team_people(t.team, t.owner), f'Ticket {t.ticket_id} ({_name(t)}) was {word} by {by.full_name}' if worker else f'{by.full_name} {word} ticket {t.ticket_id} ({_name(t)})', t.lead, skip=by)
+        if note:  # a reply that also changes the status (a resolve always has one)
+            _tell_owners(f'{t.ticket_id} ({TEAM_LABEL.get(t.team, t.team)} · {_name(t)}) was {word} by {by.full_name}: {note[:120]}', t.lead, skip=by, told=told)
         if status == 'open' and t.owner:
             _tell([t.owner], f'{t.ticket_id} was reopened by {by.full_name}', t.lead, skip=by)
         _case_note(t, f'Ticket {t.ticket_id} {word} by {by.full_name}' + (f' · {note[:200]}' if note else ''), by)
@@ -168,9 +180,10 @@ def update(request, t, by, owner_given, owner_id, status, note):
     elif note:
         InhouseMessage.objects.create(ticket=t, by=by, text=note)
         if worker:
-            _tell([t.raised_by], f'{by.full_name} replied on your ticket {t.ticket_id} ({_name(t)})', t.lead, skip=by)
+            told = _tell([t.raised_by], f'{by.full_name} replied on your ticket {t.ticket_id} ({_name(t)})', t.lead, skip=by)
         else:
-            _tell(_team_people(t.team, t.owner), f'{by.full_name} added a note on {t.ticket_id}', t.lead, skip=by)
+            told = _tell(_team_people(t.team, t.owner), f'{by.full_name} added a note on {t.ticket_id}', t.lead, skip=by)
+        _tell_owners(f'{by.full_name} replied on {t.ticket_id} ({TEAM_LABEL.get(t.team, t.team)} · {_name(t)}): {note[:120]}', t.lead, skip=by, told=told)
         changed = True
     if not changed:
         raise ValidationError('Nothing changed. Add a note or change the status.')

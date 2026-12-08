@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from audit.models import AuditEntry
 from billing.models import Invoice, Payment
-from cases.models import Case, CaseReview, CaseStatus
+from cases.models import STATUS_STEP_NUMBER, Case, CaseReview, CaseStatus
 from compliance import review as comp_review, scan, watch
 from leads.models import Lead, LeadCall, LeadEvent
 from tickets.models import Ticket
@@ -21,6 +21,8 @@ HOUR = timedelta(hours=1)
 LATE_DAYS = {'link_shared': 3, 'resubmission': 2, 'returned': 1, 'submitted': 1, 'cpa_review': 2, 'billing': 1, 'invoiced': 7,
              'paid': 1, 'in_progress': 3, 'esign': 3, 'verified': 2, 'filed': 2}
 STEP_LABEL = {s.value: s.label for s in CaseStatus}
+# The steps of a case as the prototype names them (step 10 is a filed return waiting to be closed).
+STEP_NAMES = {2: 'Documents', 3: 'Process', 4: 'CPA estimate', 5: 'Billing', 6: 'Payment', 7: 'CPA prepares', 8: 'Client signs', 9: 'CPA files', 10: 'Filed'}
 
 
 def open_cases():
@@ -41,14 +43,14 @@ def money(v):
 
 
 def revenue(now):
-    """What has come in, what is still owed, and the last eight weeks of money received (weeks start on Monday)."""
+    """What has come in, what is still owed, and the last twelve weeks of money received (each week is the seven days ending now)."""
     local = timezone.localtime(now)
     month_start = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     week_start = (local - timedelta(days=local.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
-    weeks = [week_start - timedelta(weeks=i) for i in range(7, -1, -1)]
-    payments = list(Payment.objects.filter(at__gte=weeks[0]).values_list('amount', 'at'))
-    chart = [{'label': w.strftime('%b ') + str(w.day),
-              'amount': money(sum(a for a, t in payments if w <= timezone.localtime(t) < w + timedelta(weeks=1)))} for w in weeks]
+    ends = [now - timedelta(weeks=i) for i in range(11, -1, -1)]
+    payments = list(Payment.objects.filter(at__gt=ends[0] - timedelta(weeks=1)).values_list('amount', 'at'))
+    chart = [{'label': (timezone.localtime(e - timedelta(weeks=1)) + DAY).strftime('%b ') + str((timezone.localtime(e - timedelta(weeks=1)) + DAY).day),
+              'amount': money(sum(a for a, t in payments if e - timedelta(weeks=1) < t <= e))} for e in ends]
     unpaid = [i for i in Invoice.objects.filter(case__status=CaseStatus.INVOICED).select_related('case').prefetch_related('payments')]
     week_total = lambda start: sum(a for a, t in payments if timezone.localtime(t) >= start)
     return {
@@ -96,7 +98,10 @@ def dashboard(now):
     by_step = {}
     for c in cases:
         by_step[c.status] = by_step.get(c.status, 0) + 1
-    order = [s.value for s in CaseStatus][1:]
+    steps = {}
+    for status, n in by_step.items():
+        num = STATUS_STEP_NUMBER[status]
+        steps[num] = steps.get(num, 0) + n
     cases_by_agent = list(Case.objects.exclude(agent__isnull=True).values('agent__full_name').annotate(n=Count('id')).order_by('-n'))
     return {
         'kpis': {'leads': leads_total, 'cases': converted, 'conversion': round(converted / max(1, leads_total) * 100), 'open_cases': len(cases),
@@ -104,7 +109,7 @@ def dashboard(now):
         'billing_connected': True,
         'revenue': revenue(now),
         'exceptions': exceptions(now),
-        'by_step': [{'label': STEP_LABEL[s], 'n': by_step[s]} for s in order if s in by_step],
+        'by_step': [{'label': STEP_NAMES[num], 'n': steps[num]} for num in sorted(steps) if num in STEP_NAMES],
         'by_agent': [{'name': r['agent__full_name'], 'n': r['n']} for r in cases_by_agent],
         'leads_split': {
             'Unassigned': Lead.objects.filter(owner__isnull=True).exclude(status__in=watch.DONE).count(),

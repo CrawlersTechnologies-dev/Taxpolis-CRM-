@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from accounts.models import Profile, Role
 from work.models import Notification, Task
+from work.notify import tell
 from .models import OPTIONAL_DOCS, CpaFirm, DocField, CpaFirmMember, Case, CaseDocument, CaseEvent, CaseQuote, CaseReview, CaseStatus, DocStatus
 
 DOC_LIBRARY = [
@@ -24,13 +25,13 @@ DOC_LIBRARY = [
 
 def library_names():
     """The documents agents can pick from: the active document fields (or the built-in list if none have been set up)."""
-    names = list(DocField.objects.filter(active=True).values_list('name', flat=True))
+    names = list(DocField.objects.filter(active=True, kind='file').values_list('name', flat=True))
     return names or DOC_LIBRARY
 
 
 def docs_for_return(return_type: str):
     """Initial checklist of documents for a return type: every active field that is added to all links, or to this kind of return."""
-    fields = DocField.objects.filter(active=True)
+    fields = DocField.objects.filter(active=True, kind='file')
     if not fields.exists():  # nothing set up yet: the built-in rules
         docs = ['W-2', 'Passport / visa (I-797)']
         if 'FBAR' in return_type:
@@ -38,23 +39,40 @@ def docs_for_return(return_type: str):
         if 'Business' in return_type:
             docs.extend(['Business P&L', '1099-NEC'])
         return docs + ['Prior-year return']
-    return [f.name for f in fields if f.auto == 'all' or (f.auto == 'tags' and any(re.search(re.escape(t), return_type or '', re.I) for t in f.tags))]
+    return [f.name for f in fields if applies(f, return_type)]
+
+
+def applies(field, return_type):
+    """Is this field added to a new link for this return type by itself?"""
+    return field.auto == 'all' or (field.auto == 'tags' and any(re.search(re.escape(t), return_type or '', re.I) for t in field.tags))
+
+
+def add_link_questions(case):
+    """The questions from Admin → Document fields that apply to this case's return type, copied onto the case for the client to answer."""
+    from .models import CaseQuestion
+    for i, f in enumerate(f for f in DocField.objects.filter(active=True).exclude(kind='file') if applies(f, case.return_type)):
+        try:
+            help_text = f.help.format(year=case.tax_year, prev=case.tax_year - 1)
+        except (KeyError, IndexError, ValueError):  # a stray { in the help text: show it as written
+            help_text = f.help
+        CaseQuestion.objects.create(case=case, field=f, label=f.name, kind=f.kind, help=help_text,
+                                    options=list(f.options), required=f.required, order=i)
 
 
 def is_optional(name):
     """Whether a document of this name may stay missing: its field says so (or, with no field, the built-in list does)."""
-    field = DocField.objects.filter(name__iexact=name).first()
+    field = DocField.objects.filter(name__iexact=name, kind='file').first()
     return (not field.required) if field else name.lower() in OPTIONAL_DOCS
 
 
 def help_for(name, year):
-    field = DocField.objects.filter(name__iexact=name).first()
+    field = DocField.objects.filter(name__iexact=name, kind='file').first()
     return field.help.format(year=year, prev=year - 1) if field and field.help else None
 
 
 def accepted_types(name):
     """The file types allowed for a document (every type when it has no field of its own)."""
-    field = DocField.objects.filter(name__iexact=name).first()
+    field = DocField.objects.filter(name__iexact=name, kind='file').first()
     return set(field.accept) if field and field.accept else {'PDF', 'JPG', 'PNG'}
 
 
@@ -95,6 +113,7 @@ def get_or_create_case(lead, by, return_type='Federal + State', docs=None):
     # Initial checklist
     for name in (clean_doc_names(docs) or docs_for_return(return_type)):
         CaseDocument.objects.create(case=case, name=name, status=DocStatus.MISSING, optional=is_optional(name))
+    add_link_questions(case)
 
     CaseEvent.objects.create(
         case=case,
@@ -141,9 +160,23 @@ def approve_all_uploaded(case):
     case.docs.filter(status=DocStatus.UPLOADED).update(status=DocStatus.APPROVED, remark='')
 
 
+def _require_questionnaire_complete(case, action='Case not advanced'):
+    from django.conf import settings
+    from questionnaire.services import is_complete, load, missing, prefill
+
+    # Returning clients (the case has old file numbers) carry on without it: the client's decision.
+    if settings.STAFF_NEEDS_QUESTIONNAIRE and not (case.old_file_nos or '').strip() and not is_complete(case):
+        answers = {**prefill(case), **load(case)}
+        count = len(missing(answers))
+        remaining = f'{count} required answer{"s" if count != 1 else ""} remain'
+        raise ValueError(f'{action}: the questionnaire is incomplete ({remaining}). Complete all required questions, '
+                         'or, for a returning client, add the old file numbers on the case, then try again.')
+
+
 @transaction.atomic
 def external_documents_received(case, by):
     """Mark missing documents as received from WhatsApp/email/in person, and submit for review."""
+    _require_questionnaire_complete(case)
     for doc in case.docs.filter(status=DocStatus.MISSING):
         safe_name = re.sub(r'\W+', '_', doc.name).lower() + '.pdf'
         doc.status = DocStatus.UPLOADED
@@ -172,6 +205,7 @@ def external_documents_received(case, by):
         lead=case.lead,
         due_at=timezone.now() + timedelta(days=1),
     )
+    tell(f'{case.lead.name} sent to Process by {by.full_name} · documents received from WhatsApp / email', case.lead, roles=[Role.PROCESS, Role.OWNER], skip=by)
     return case
 
 
@@ -188,6 +222,7 @@ LINK_REVIEW_TASK = 'Review documents and send to Process: '
 @transaction.atomic
 def client_submit(case, by_client=True):
     """Client pressed Submit on the upload portal. With the review switch on, the submission stays with the agent first."""
+    _require_questionnaire_complete(case)
     if by_client and link_review_on() and case.status in (CaseStatus.LINK_SHARED, CaseStatus.RESUBMISSION):
         now = timezone.now()
         case.docs_in_at = now
@@ -222,6 +257,8 @@ def client_submit(case, by_client=True):
         lead=case.lead,
         due_at=timezone.now() + timedelta(days=1),
     )
+    tell(f'{case.lead.name} submitted documents' + (' (resubmission)' if case.round > 1 else ''), case.lead,
+         roles=[Role.PROCESS, Role.OWNER], people=[case.agent])
     return case
 
 
@@ -234,6 +271,7 @@ def _clear_docs_in(case):
 @transaction.atomic
 def agent_send_to_process(case, by):
     """The agent checked what the client sent from the link and moves the file to Process."""
+    _require_questionnaire_complete(case)
     if not case.docs_in_at:
         raise ValueError('There are no new documents from the client waiting for review.')
     _clear_docs_in(case)
@@ -242,6 +280,7 @@ def agent_send_to_process(case, by):
     case.save(update_fields=['status', 'status_since'])
     CaseEvent.objects.create(case=case, kind='agent', text='Agent reviewed the client’s documents and sent them to Process', by=by, at=timezone.now())
     Task.objects.create(title=f'Document review: {case.lead.name}', role=Role.PROCESS, lead=case.lead, due_at=timezone.now() + timedelta(days=1))
+    tell(f'{case.lead.name} sent to Process by {by.full_name}', case.lead, roles=[Role.PROCESS, Role.OWNER], skip=by)
     return case
 
 
@@ -305,6 +344,7 @@ def correct_file_no(case, value):
 @transaction.atomic
 def approve_case(case, cpa: Profile, by: Profile, file_no: str = None):
     """Process team approves all documents and forwards to CPA for quoting."""
+    _require_questionnaire_complete(case)
     if case.docs.filter(status=DocStatus.REJECTED).exists():
         raise ValueError('Cannot approve case with flagged/rejected documents.')
     if case.docs.filter(status=DocStatus.MISSING, optional=False).exists():
@@ -363,6 +403,7 @@ def approve_case(case, cpa: Profile, by: Profile, file_no: str = None):
         text=f'New case assigned for quote: {case.lead.name} ({case.file_no})',
         lead=case.lead,
     )
+    tell(f'{case.lead.name} documents approved · sent to {cpa.full_name}', case.lead, roles=[Role.OWNER], skip=by)
     return case
 
 
@@ -420,6 +461,7 @@ def return_case(case, remarks: str, by: Profile):
             text=f'Case returned by Process: {case.lead.name} ({remarks})'[:300],
             lead=case.lead,
         )
+    tell(f'{case.lead.name} returned to the agent: {remarks}', case.lead, roles=[Role.OWNER], skip=by)
     return case
 
 
@@ -462,6 +504,7 @@ def _optional_money(value, label):
 
 def submit_quotation(case, lines: list, note: str, by: Profile, fee_min=None, fee_max=None, last_fee=None):
     """CPA submits quotation for tax filing services, advancing case to Billing."""
+    _require_questionnaire_complete(case)
     if not lines or not isinstance(lines, list):
         raise ValueError('Provide at least one quote service line.')
 
@@ -525,6 +568,7 @@ def submit_quotation(case, lines: list, note: str, by: Profile, fee_min=None, fe
         lead=case.lead,
         due_at=timezone.now() + timedelta(days=1),
     )
+    tell(f'Quotation for {case.lead.name} ready for billing review', case.lead, roles=[Role.BILLING, Role.OWNER], skip=by)
 
     return quote
 

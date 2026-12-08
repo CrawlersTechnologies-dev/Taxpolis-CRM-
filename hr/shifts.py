@@ -75,6 +75,11 @@ class ShiftsView(APIView):
 
 
 class PunchRequestView(APIView):
+    def get(self, request):
+        """The person's own correction requests, newest first."""
+        own_employee(request.user)
+        return Response({'rows': [punch_row(p) for p in PunchRequest.objects.filter(profile=request.user).order_by('-id')[:10]]})
+
     def post(self, request):
         own_employee(request.user)
         data = request.data

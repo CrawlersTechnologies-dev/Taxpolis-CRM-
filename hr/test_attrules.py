@@ -104,3 +104,43 @@ class AttendanceRulesTests(HrTestCase):
         self.assertTrue(row.auto_closed and row.clock_out and row.break_started is None)
         self.assertLess(row.break_minutes, 5)  # nothing like six days of break
         self.assertLess(s['used'], 5)
+
+
+class ShiftDoneTests(HrTestCase):
+    """The screens hide the Clock in button (and its error) once today's shift has been worked."""
+
+    def state(self):
+        return self.as_(self.anita).get('/api/hr/me/attendance').json()
+
+    def today(self):
+        from . import calc
+        from .views import own_employee
+        return calc.shift_day_and_late(own_employee(self.anita), timezone.now())[0]
+
+    def test_nothing_worked_yet_means_the_clock_in_button_stays(self):
+        self.assertFalse(self.state()['shift_done'])
+
+    def test_clocked_in_is_not_done(self):
+        Attendance.objects.create(profile=self.anita, date=self.today(), clock_in=timezone.now() - timedelta(hours=1), last_active=timezone.now())
+        s = self.state()
+        self.assertEqual((s['shift_done'], s['status'] in ('online', 'late')), (False, True))
+
+    def test_clocked_out_for_the_shift_is_done(self):
+        Attendance.objects.create(profile=self.anita, date=self.today(), clock_in=timezone.now() - timedelta(hours=9), clock_out=timezone.now() - timedelta(hours=1))
+        self.assertTrue(self.state()['shift_done'])
+
+    def test_yesterdays_shift_does_not_count_today(self):
+        Attendance.objects.create(profile=self.anita, date=self.today() - timedelta(days=1), clock_in=timezone.now() - timedelta(hours=33),
+                                  clock_out=timezone.now() - timedelta(hours=25))
+        self.assertFalse(self.state()['shift_done'])
+
+    def test_somebody_elses_shift_does_not_count(self):
+        Attendance.objects.create(profile=self.process, date=self.today(),
+                                  clock_in=timezone.now() - timedelta(hours=9), clock_out=timezone.now() - timedelta(hours=1))
+        self.assertFalse(self.state()['shift_done'])
+
+    def test_the_server_still_refuses_a_second_clock_in_for_the_same_shift(self):
+        Attendance.objects.create(profile=self.anita, date=self.today(), clock_in=timezone.now() - timedelta(hours=9), clock_out=timezone.now() - timedelta(hours=1))
+        r = self.as_(self.anita).post('/api/hr/me/clock-in', {}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(Attendance.objects.filter(profile=self.anita).count(), 1)

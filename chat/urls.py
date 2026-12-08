@@ -11,4 +11,6 @@ urlpatterns = [
     path('chat/channels/<int:channel_id>/send', views.SendView.as_view(), name='chat-send'),
     path('chat/channels/<int:channel_id>/read', views.ReadView.as_view(), name='chat-read'),
     path('chat/channels/<int:channel_id>/leave', views.LeaveView.as_view(), name='chat-leave'),
+    path('chat/staff-dms', views.StaffDmListView.as_view(), name='chat-staff-dms'),
+    path('chat/staff-dms/<int:channel_id>', views.StaffDmView.as_view(), name='chat-staff-dm'),
 ]

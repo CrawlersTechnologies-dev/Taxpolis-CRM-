@@ -12,7 +12,7 @@ def template_json(t, channels):
     return {
         'id': t.code, 'name': t.name, 'channel': t.channel, 'category': t.category, 'teams': t.teams, 'subject': t.subject,
         'body': t.body, 'status': t.status, 'approval': t.approval, 'state': services.state_of(t, channels), 'uses': t.uses,
-        'updated_at': t.updated_at,
+        'updated_at': t.updated_at, 'from_invytra': bool(t.provider_key),
     }
 
 
@@ -91,6 +91,14 @@ class TemplateDuplicateView(APIView):
     def post(self, request, code):
         t = services.duplicate_template(request, request.user, get_template(request, code))
         return Response(template_json(t, services.channel_status()), status=http.HTTP_201_CREATED)
+
+
+class TemplateSyncView(APIView):
+    """Fetch the WhatsApp templates from Invytra with the API key."""
+
+    def post(self, request):
+        from . import template_sync
+        return Response(template_sync.sync(request, request.user))
 
 
 class TemplateApproveView(APIView):

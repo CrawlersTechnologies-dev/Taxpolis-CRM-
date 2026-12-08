@@ -76,6 +76,14 @@ def start_call(to):
     raise ProviderError('Calling from the browser is not connected yet. Use your own phone for now.')
 
 
+def call_control(call, action, digits=''):
+    """Hold, resume or send keypad tones on a live call. Fake mode only pretends. Real calls need the Twilio voice set-up (the live step),
+    so until then this says so plainly, like start_call."""
+    if call.simulated or mode() == 'fake':
+        return
+    raise ProviderError('Hold and keypad work once Twilio calling is connected.')
+
+
 def send_sms(to, body):
     """Send one text. Returns {'sid': provider id, 'simulated': bool}. Raises ProviderError with a plain message."""
     number = e164(to)

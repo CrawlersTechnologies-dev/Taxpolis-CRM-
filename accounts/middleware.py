@@ -1,3 +1,5 @@
+from visibility import rules
+
 from . import phones
 
 
@@ -9,7 +11,9 @@ class ClearViewerMiddleware:
 
     def __call__(self, request):
         phones.reset()
+        rules.begin_request()
         try:
             return self.get_response(request)
         finally:
             phones.reset()
+            rules.end_request()

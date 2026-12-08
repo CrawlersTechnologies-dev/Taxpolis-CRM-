@@ -21,7 +21,7 @@ FIRST = ['Aditi', 'Bharat', 'Charu', 'Dinesh', 'Esha', 'Farhan', 'Gita', 'Hemant
          'Sandeep', 'Tanvi', 'Uday', 'Vimala', 'Waqar', 'Yamini', 'Zubin', 'Anjali', 'Bhavesh', 'Chitra', 'Deepak', 'Eshwar']
 LAST = ['Iyer', 'Nair', 'Menon', 'Pillai', 'Reddy', 'Rao', 'Shah', 'Desai', 'Kapoor', 'Gupta', 'Joshi', 'Mishra', 'Bose', 'Sen', 'Das', 'Khan']
 STATES = ['California', 'Texas', 'New Jersey', 'Illinois', 'Washington', 'Massachusetts', 'Georgia', 'Florida', 'Virginia']
-TYPES = [['Standard'], ['Itemized'], ['Standard', 'Schedule E (rental)'], ['1040-NR'], ['Business (LLC / S-Corp / C-Corp / Sch C)'], ['Itemized', 'Schedule E (rental)'], []]
+TYPES = [['Standard'], ['Itemized'], ['Standard', 'Schedule E'], ['1040-NR'], ['Business · LLC'], ['Itemized', 'Schedule E'], []]  # names from cases/filetypes.BASE_TYPES
 
 
 def _slug(name):

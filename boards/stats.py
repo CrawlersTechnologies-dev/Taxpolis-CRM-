@@ -41,7 +41,10 @@ def agent(u, since):
     from cases.models import Case
     from filing.models import CaseFiling
     from leads.models import Lead, LeadCall
-    leads = Lead.objects.filter(Q(owner=u) | Q(second_agent=u), **_w(since, 'created_at')).count()
+    new_leads = Lead.objects.filter(Q(owner=u) | Q(second_agent=u), **_w(since, 'created_at'))
+    leads = new_leads.count()
+    # Conversion: of the new leads in the period, how many have become cases (got a file number). Like with like, so never over 100%.
+    won_new = new_leads.filter(case__file_no__isnull=False).distinct().count()
     notes = LeadCall.objects.filter(by=u, **_w(since, 'at'))
     cases = Case.objects.filter(agent=u, **_w(since, 'created_at'))
     pays = Payment.objects.filter(invoice__case__agent=u, **_w(since, 'at'))
@@ -49,7 +52,7 @@ def agent(u, since):
     return {'leads': leads, 'calls': notes.count(), 'reach': notes.values('lead').distinct().count(), 'links': cases.count(), 'conv': conv,
             'paid': pays.values('invoice__case').distinct().count(),
             'filed': CaseFiling.objects.filter(case__agent=u, **_w(since, 'filed_at')).count(),
-            'rev': _money(pays.aggregate(s=Sum('amount'))['s']), 'rate': round(conv / leads * 100, 1) if leads else None}
+            'rev': _money(pays.aggregate(s=Sum('amount'))['s']), 'won_new': won_new, 'rate': round(won_new / leads * 100, 1) if leads else None}
 
 
 def billing(u, since):
@@ -127,7 +130,7 @@ TEAM_ROLES = {k: v[0] for k, v in TEAMS.items()}
 
 def allowed(user, team):
     # The agent leaderboard is also shown to the back-office teams (as in the prototype); every other board is for its own team and the Owner.
-    return user.role == Role.OWNER or TEAM_ROLES[team] == user.role or (TEAM_ROLES[team] == Role.CALLER and user.role in (Role.PROCESS, Role.BILLING, Role.CPA, Role.SUPPORT))
+    return user.role in (Role.OWNER, Role.COMPLIANCE) or TEAM_ROLES[team] == user.role or (TEAM_ROLES[team] == Role.CALLER and user.role in (Role.PROCESS, Role.BILLING, Role.CPA, Role.SUPPORT))
 
 
 def can_fee(user):
@@ -169,7 +172,7 @@ def kpis(team, rows, fee):
     t = lambda k: sum(r.get(k) or 0 for r in rows)
     if team == 'agents':
         leads, conv = t('leads'), t('conv')
-        return [{'l': 'Converted to cases', 'v': conv}, {'l': 'Conversion rate', 'v': f'{round(conv / leads * 100, 1)}%' if leads else '—', 'd': f'{leads} new leads'},
+        return [{'l': 'Converted to cases', 'v': conv}, {'l': 'Conversion rate', 'v': f'{round(t("won_new") / leads * 100, 1)}%' if leads else '—', 'd': f'{leads} new leads'},
                 {'l': 'Paying clients', 'v': t('paid'), 'd': f'${t("rev"):,.0f} collected' if fee else ''}, {'l': 'Calls made', 'v': t('calls'), 'd': f'{t("reach")} leads reached'}]
     if team == 'billing':
         return [{'l': 'Invoices sent', 'v': t('sent')}, {'l': 'Closings', 'v': t('close')}, {'l': 'Revenue collected', 'v': f'${t("rev"):,.0f}' if fee else '—'},
@@ -254,3 +257,41 @@ def health(now):
                         'score': round(att_score * .4 + out_score * .4 + back * .2)})
     out.sort(key=lambda x: (-x['score'], x['name']))
     return out
+
+
+# ---- Owner: one person in a pop-up (from Team report, Employee health and Scorecards) ----
+
+def person(p, user, now):
+    """A person's numbers for the last 30 days (by their team), today's attendance, the last 30 days of attendance,
+    their open and overdue tasks, and the last 10 things they did on cases."""
+    from cases.models import CaseEvent
+    from hr.models import Attendance
+    from inhouse.models import InhouseTicket
+    from work.models import Task
+    since = now - timedelta(days=30)
+    team = next((k for k, v in TEAMS.items() if v[0] == p.role), None)
+    numbers = []
+    if team:
+        fee = can_fee(user)
+        vals = TEAMS[team][1](p, since)
+        numbers = [{'key': k, 'label': label, 'kind': kind, 'value': vals.get(k)} for k, label, kind in TEAMS[team][3] if fee or kind != '$']
+    # today
+    open_row = Attendance.objects.filter(profile=p, clock_out__isnull=True).order_by('-clock_in').first()
+    if open_row:
+        today = {'state': 'break' if open_row.break_started else 'working', 'since': open_row.clock_in, 'late': open_row.late_minutes}
+    else:
+        done = Attendance.objects.filter(profile=p, date=calc.ist(now).date()).first()
+        today = {'state': 'out', 'since': done.clock_out, 'late': done.late_minutes} if done else {'state': 'none', 'since': None, 'late': 0}
+    att = list(Attendance.objects.filter(profile=p, clock_in__gte=since))
+    worked = sum(calc.worked_minutes(a, now) for a in att)
+    tasks = Task.objects.filter(assignee=p, done=False)
+    inhouse = InhouseTicket.objects.filter(owner=p).exclude(status='resolved')
+    work = (CaseEvent.objects.filter(by=p).select_related('case__lead').order_by('-at', '-id')[:10])
+    return {
+        'id': p.pk, 'name': p.full_name, 'role': p.role, 'role_label': p.get_role_display(), 'team': TEAMS[team][2] if team else '',
+        'numbers': numbers, 'today': today,
+        'month': {'days': len(att), 'late': sum(1 for a in att if a.late_minutes > 10), 'auto': sum(1 for a in att if a.auto_closed), 'minutes': worked},
+        'open_tasks': tasks.count() + inhouse.count(),
+        'overdue': tasks.filter(due_at__lt=now).count() + inhouse.filter(due_at__lt=now).count(),
+        'recent': [{'case': e.case.case_id, 'client': e.case.lead.name, 'text': e.text[:200], 'at': e.at} for e in work],
+    }

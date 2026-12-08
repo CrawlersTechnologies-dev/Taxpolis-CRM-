@@ -30,6 +30,14 @@ class Command(BaseCommand):
         n = calc.close_stale(now)
         self.stdout.write(f'Closed {n} forgotten attendance day(s); idle rules applied.')
 
+        from messaging import invytra, invytra_pull
+        if invytra.configured():  # a safety net: the webhook is the fast way, this catches anything it missed
+            try:
+                r = invytra_pull.pull(None, force=True)
+                self.stdout.write(f"Checked WhatsApp: {r['new']} new message(s).")
+            except invytra.InvytraError as error:
+                self.stdout.write(f'Could not ask WhatsApp: {error.message}')
+
         if daily:
             self.send_daily(now)
 

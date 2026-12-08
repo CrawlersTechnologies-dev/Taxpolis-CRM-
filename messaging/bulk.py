@@ -4,7 +4,7 @@ from rest_framework import status as http
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
+ 
 from accounts.models import Role
 from accounts.roleperms import effective
 from audit import core as audit

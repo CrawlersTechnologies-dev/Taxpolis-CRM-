@@ -1,5 +1,6 @@
 """Who sees what (Owner decides): clients' fees, closed cases, and the IRS status panel. Settings are stored as small JSON rows;
 a team with no saved value behaves like the shipped default. The server applies these rules, so a hidden item is never sent."""
+import threading
 from datetime import timedelta
 
 from django.db.models import Q
@@ -26,13 +27,34 @@ IRS_MODES = ['edit', 'view', 'none']
 IRS_DEFAULT = {'caller': 'view', 'process': 'view', 'cpa': 'edit', 'billing': 'view', 'support': 'edit', 'compliance': 'view', 'hr': 'none'}
 
 
+_local = threading.local()
+
+
+def begin_request():
+    """While a request runs, each rule is read from the database once (a case list asks for the same rule for every case). Outside a request nothing is kept."""
+    _local.cache = {}
+
+
+def end_request():
+    _local.cache = None
+
+
 def _get(key):
+    kept = getattr(_local, 'cache', None)
+    if kept is not None and key in kept:
+        return kept[key]
     row = Rule.objects.filter(key=key).first()
-    return row.data if row else {}
+    data = row.data if row else {}
+    if kept is not None:
+        kept[key] = data
+    return data
 
 
 def _put(key, data, by):
     Rule.objects.update_or_create(key=key, defaults={'data': data, 'updated_by': by})
+    kept = getattr(_local, 'cache', None)
+    if kept is not None:
+        kept.pop(key, None)
 
 
 # ---------- fees

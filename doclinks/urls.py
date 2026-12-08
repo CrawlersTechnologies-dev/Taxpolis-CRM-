@@ -9,6 +9,7 @@ urlpatterns = [
     path('upload/<str:token>', views.UploadPageView.as_view(), name='upload-page'),
     path('upload/<str:token>/docs', views.AddDocView.as_view(), name='upload-add-doc'),
     path('upload/<str:token>/docs/<int:doc_id>', views.UploadFileView.as_view(), name='upload-file'),
+    path('upload/<str:token>/answers', views.AnswersView.as_view(), name='upload-answers'),
     path('upload/<str:token>/submit', views.UploadSubmitView.as_view(), name='upload-submit'),
     # staff
     path('cases/<str:case_id>/doc-link', views.StaffLinkView.as_view(), name='doc-link'),

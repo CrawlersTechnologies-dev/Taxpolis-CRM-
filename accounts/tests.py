@@ -67,19 +67,20 @@ class SidebarAndScreenTests(SignedInTestCase):
         me = self.client.get('/api/me').json()
         self.assertEqual(
             [(s['key'], [i['key'] for i in s['items']]) for s in me['sidebar']],
-            [('home', ['home']), ('leads', ['leads', 'dialer', 'agrefs', 'analytics', 'lbag']),
-             ('cases', ['cases', 'efiled']), ('inhouse', ['inhouse']), ('comms', ['templates', 'comms']), ('chat', ['chat']),
+            [('home', ['home']), ('inhouse', ['inhouse']), ('leads', ['leads', 'dialer', 'agrefs', 'analytics', 'lbag']),
+             ('cases', ['cases', 'efiled']), ('comms', ['templates', 'comms']), ('chat', ['chat']),
              ('hr', ['myhr', 'hrme', 'leave'])],
         )
-        self.assertEqual(me['sidebar'][1]['icon'], 'phone')
+        self.assertEqual(me['sidebar'][2]['icon'], 'phone')
+        self.assertEqual((me['sidebar'][1]['label'], me['sidebar'][1]['items'][0]['label']), ('In-house tickets', 'My tickets'))
 
     def test_cpa_and_hr_see_only_their_desks(self):
         self.sign_in_as(Role.CPA)
         self.assertEqual(self.screens_in_sidebar(),
-                         {'home', 'cases', 'efiled', 'inhouse', 'cpadesk', 'cpaleads', 'lbag', 'lbcpa', 'myhr', 'hrme', 'leave'})
+                         {'home', 'cases', 'efiled', 'inhouse', 'cpadesk', 'cpaleads', 'itk_cpa', 'lbcpa', 'myhr', 'hrme', 'leave'})
         self.sign_in_as(Role.HR)
         self.assertEqual(self.screens_in_sidebar(), {
-            'home', 'hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',
+            'home', 'inhouse', 'hrhome', 'hremp', 'hrletters', 'hrpay', 'hrinc', 'hradv', 'hrappr', 'hrbreak',
             'myhr', 'hrme', 'leave', 'liveboard', 'shifts',
         })
 
@@ -111,7 +112,7 @@ class SidebarAndScreenTests(SignedInTestCase):
         self.assertEqual([t['key'] for t in tabs], ['leads', 'dialer', 'analytics', 'agrefs', 'lbag'])
         self.sign_in_as(Role.OWNER)
         tabs = self.client.get('/api/screens/billing').json()['tabs']
-        self.assertEqual([t['label'] for t in tabs], ['Invoices & payments', 'Auto dialer', 'Referral payouts', 'Leaderboard'])
+        self.assertEqual([t['label'] for t in tabs], ['Invoices & payments', 'Auto dialer', 'Referral payouts', 'Internal tickets', 'Leaderboard'])
 
     def test_compliance_sees_other_teams_read_only(self):
         self.sign_in_as(Role.COMPLIANCE)

@@ -22,6 +22,7 @@ from .models import US_STATES, Lead, LeadEvent, LeadSource, Visa, phone_key
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 5000
 EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+LEAD_ID_RE = re.compile(r'^[A-Z]{1,6}-\d{1,7}$')  # the same shape the "Edit lead ID" screen allows
 
 VISA_ALIASES = {
     'h1b': Visa.H1B, 'h-1b': Visa.H1B, 'h1-b': Visa.H1B, 'h1': Visa.H1B,
@@ -91,9 +92,11 @@ def parse(text, name):
     def find(*keys, alt=None):
         return next((i for i, h in enumerate(header) if any(k in h for k in keys) and (alt is None or is_alt(h) == alt)), -1)
 
+    # An optional Lead ID column: a header that reads "Lead ID", "lead_id", "LeadID", "ID", "Lead no" and the like (not "paid", "idea"...).
+    id_col = next((i for i, h in enumerate(header) if re.sub(r'[^a-z]', '', h) in ('leadid', 'id', 'leadno', 'leadnumber', 'leadcode')), -1)
     cols = {'name': find('name'), 'phone': find('phone', 'mobile', alt=False), 'email': find('email', alt=False),
             'alt_phone': find('phone', 'mobile', alt=True), 'alt_email': find('email', alt=True),
-            'visa': find('visa'), 'state': find('state')}
+            'visa': find('visa'), 'state': find('state'), 'lead_id': id_col}
     if cols['name'] < 0 or cols['phone'] < 0:
         raise CsvProblem(f'We couldn’t find a name and phone column in “{name}”. '
                            'Rename the headers to “name” and “mobile”.')
@@ -104,7 +107,7 @@ def parse(text, name):
 
     return [{'row': n, 'name': cell(r, 'name'), 'phone': cell(r, 'phone'), 'email': cell(r, 'email'),
              'alt_phone': cell(r, 'alt_phone'), 'alt_email': cell(r, 'alt_email'),
-             'visa_raw': cell(r, 'visa'), 'state_raw': cell(r, 'state')}
+             'visa_raw': cell(r, 'visa'), 'state_raw': cell(r, 'state'), 'lead_id': cell(r, 'lead_id').upper()}
             for n, r in enumerate(rows[1:], start=2)]
 
 
@@ -132,7 +135,9 @@ def check(rows):
         for e in (lead.email_key, lead.alt_email_key):
             if e:
                 existing.setdefault(('e', e), lead)
-    seen = {}
+    asked = {r['lead_id'] for r in rows if r.get('lead_id')}
+    id_owner = dict(Lead.objects.filter(lead_id__in=asked).values_list('lead_id', 'name')) if asked else {}
+    seen, seen_ids = {}, {}
     for r in rows:
         r['visa'] = match_visa(r['visa_raw'])
         r['state'] = match_state(r['state_raw'])
@@ -157,11 +162,29 @@ def check(rows):
             r.update(result='duplicate', detail=f'Duplicate of {dup.lead_id} {dup.name}')
         elif twin:
             r.update(result='duplicate', detail=f'Same person as row {twin}')
+        elif (bad_id := id_problem(r, id_owner, seen_ids)):
+            r.update(result='invalid', detail=bad_id)
         else:
             r.update(result='new', detail='')
             for m in mine:
                 seen[m] = r['row']
+            if r.get('lead_id'):
+                seen_ids[r['lead_id']] = r['row']
     return rows
+
+
+def id_problem(r, taken, seen_ids):
+    """Why the Lead ID given in the file can't be used for this row, or None (a blank ID is fine: the CRM makes one)."""
+    given = r.get('lead_id') or ''
+    if not given:
+        return None
+    if not LEAD_ID_RE.match(given):
+        return f'Lead ID “{given}” should look like MT-1024 (letters, a dash, a number)'
+    if given in taken:
+        return f'Lead ID {given} is already used by {taken[given]}'
+    if given in seen_ids:
+        return f'Lead ID {given} is also in row {seen_ids[given]}'
+    return None
 
 
 def preview(upload):
@@ -177,7 +200,12 @@ def run_import(upload, by, assign_to=None, split_between=None):
     checked = check(parse(read_file(upload), upload.name))
     rows = [r for r in checked if r['result'] == 'new']
     source = LeadSource.objects.get(prefix='IMP')
-    ids = LeadSource.allocate_ids(source.pk, len(rows))
+    given = {r['lead_id'] for r in rows if r.get('lead_id')}
+    # Rows with their own ID keep it; the rest get the next free IMP- numbers (skipping any number the file itself uses).
+    auto = sum(1 for r in rows if not r.get('lead_id'))
+    clash = sum(1 for g in given if g.startswith('IMP-'))  # numbers we might hand out that the file already uses
+    spare = iter([i for i in LeadSource.allocate_ids(source.pk, auto + clash) if i not in given][:auto]) if auto else iter(())
+    ids = [r['lead_id'] if r.get('lead_id') else next(spare) for r in rows]
     now = timezone.now()
     leads = Lead.objects.bulk_create([
         Lead(lead_id=lead_id, name=r['name'], phone=r['phone'], phone_key=phone_key(r['phone']),

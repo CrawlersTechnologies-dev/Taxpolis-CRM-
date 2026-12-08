@@ -89,6 +89,23 @@ class Referral(models.Model):
     paid_at = models.DateTimeField(null=True, blank=True)
     paid_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # the reward at the time it was paid
     paid_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    paid_method = models.CharField(max_length=120, blank=True)  # how it was paid, from the client's payout method at the time
+
+
+PAYOUT_METHODS = ['Zelle', 'PayPal', 'Bank transfer (US)']
+
+
+class PayoutMethod(models.Model):
+    """Where a client wants their referral rewards sent. Never a full bank account: for a bank transfer only the last four digits,
+    and Billing confirms the rest with the client before paying."""
+
+    lead = models.OneToOneField('leads.Lead', on_delete=models.CASCADE, related_name='payout_method')
+    method = models.CharField(max_length=20)
+    detail = models.CharField(max_length=100)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.method} · {self.detail}'
 
 
 class ReferralAsk(models.Model):
@@ -97,6 +114,17 @@ class ReferralAsk(models.Model):
     case = models.ForeignKey('cases.Case', on_delete=models.CASCADE, related_name='referral_asks')
     by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     channel = models.CharField(max_length=20)
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-at', '-id']
+
+
+class ReferralOpen(models.Model):
+    """Someone opened a client's referral link (the sign-up page with ?ref=CODE). Counted once per browser visit;
+    nothing about the visitor is kept. Gives the Referrals page its "Link opens" numbers."""
+
+    case = models.ForeignKey('cases.Case', on_delete=models.CASCADE, related_name='referral_opens')
     at = models.DateTimeField(default=timezone.now)
 
     class Meta:

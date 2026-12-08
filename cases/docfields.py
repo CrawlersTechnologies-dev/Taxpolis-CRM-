@@ -1,6 +1,7 @@
-"""Admin → Document fields: the documents clients can be asked for, and when each is added to a new link by itself. Owner only.
+"""Admin → Document fields: what clients are asked for on the upload link. Documents to upload, and short questions to answer
+(text, number, date or dropdown), each added to new links for every return or some return types. Owner only.
 
-Clients answer the tax questionnaire (see the questionnaire app) separately; this screen is about documents.
+The tax questionnaire (see the questionnaire app) is separate and the same for every client.
 """
 from rest_framework import status as http
 from rest_framework.response import Response
@@ -9,7 +10,7 @@ from rest_framework.views import APIView
 from audit import core as audit
 from signin.staff import IsOwner
 
-from .models import CaseDocument, DocField
+from .models import CaseDocument, CaseQuestion, DocField
 
 TYPES = ['PDF', 'JPG', 'PNG']
 TAGS = [('State', 'State return'), ('FBAR', 'FBAR'), ('FATCA', 'FATCA'), ('Business', 'Business')]
@@ -19,12 +20,14 @@ AUTO_LABELS = {'none': 'Only when picked', 'all': 'Every link'}
 def field_json(f):
     names = dict(TAGS)
     auto = AUTO_LABELS.get(f.auto) or (', '.join(names.get(t, t) for t in f.tags) + ' returns')
-    return {'id': f.pk, 'name': f.name, 'help': f.help, 'required': f.required, 'auto': f.auto, 'auto_text': auto, 'tags': f.tags, 'accept': f.accept, 'active': f.active,
-            'used': CaseDocument.objects.filter(name=f.name).count()}
+    used = CaseDocument.objects.filter(name=f.name).count() if f.kind == 'file' else CaseQuestion.objects.filter(field=f).count()
+    return {'id': f.pk, 'name': f.name, 'kind': f.kind, 'kind_label': f.get_kind_display(), 'options': f.options, 'help': f.help, 'required': f.required,
+            'auto': f.auto, 'auto_text': auto, 'tags': f.tags, 'accept': f.accept, 'active': f.active, 'used': used}
 
 
 def snapshot():
-    return {'fields': [field_json(f) for f in DocField.objects.all()], 'tags': [{'key': k, 'label': l} for k, l in TAGS], 'types': TYPES}
+    return {'fields': [field_json(f) for f in DocField.objects.all()], 'tags': [{'key': k, 'label': l} for k, l in TAGS], 'types': TYPES,
+            'kinds': [{'key': k, 'label': l} for k, l in DocField.KINDS]}
 
 
 def clean(data, current=None):
@@ -33,21 +36,35 @@ def clean(data, current=None):
     auto = data.get('auto', 'none')
     tags = [t for t in (data.get('tags') or []) if t in dict(TAGS)]
     accept = [t for t in TYPES if t in (data.get('accept') or [])]
+    kind = data.get('kind', current.kind if current else 'file')
+    if kind not in dict(DocField.KINDS):
+        return None, 'Pick the type.'
+    if current and kind != current.kind and (current.kind == 'file') != (kind == 'file') and field_json(current)['used']:
+        return None, 'This field is already on existing links, so it can’t change between a document and a question. Add a new field instead.'
+    options = []
+    for o in (data.get('options') or []):
+        o = ' '.join(str(o).split())[:60]
+        if o and o.lower() not in {x.lower() for x in options}:
+            options.append(o)
     if not 2 <= len(name) <= 60:
-        return None, 'Name the document (2 to 60 characters).'
+        return None, 'Name the field (2 to 60 characters).'
     if len(help_text) > 200:
         return None, 'Keep the help text under 200 characters.'
     if auto not in ('none', 'all', 'tags'):
         return None, 'Pick when it is added to new links.'
     if auto == 'tags' and not tags:
         return None, 'Pick at least one return type.'
-    if not accept:
+    if kind == 'file' and not accept:
         return None, 'Allow at least one file type.'
+    if kind != 'file' and auto == 'none':
+        return None, 'Pick when the question is asked: every link, or some return types.'
+    if kind == 'select' and not 2 <= len(options) <= 20:
+        return None, 'Add 2 to 20 dropdown options.'
     others = DocField.objects.exclude(pk=current.pk) if current else DocField.objects.all()
     if others.filter(name__iexact=name).exists():
-        return None, 'A document with this name already exists.'
-    return {'name': name, 'help': help_text, 'auto': auto, 'tags': tags if auto == 'tags' else [], 'accept': accept, 'required': bool(data.get('required', True)),
-            'active': bool(data.get('active', True))}, None
+        return None, 'A field with this name already exists.'
+    return {'name': name, 'kind': kind, 'help': help_text, 'auto': auto, 'tags': tags if auto == 'tags' else [], 'accept': accept if kind == 'file' else [],
+            'options': options if kind == 'select' else [], 'required': bool(data.get('required', True)), 'active': bool(data.get('active', True))}, None
 
 
 class FieldsView(APIView):
@@ -62,7 +79,7 @@ class FieldsView(APIView):
             return Response({'detail': error}, status=http.HTTP_400_BAD_REQUEST)
         last = DocField.objects.order_by('-order').first()
         f = DocField.objects.create(order=(last.order + 1) if last else 0, **values)
-        audit.record(request, 'admin.doc_field', 'Added a document field', f.name)
+        audit.record(request, 'admin.doc_field', 'Added a document field' if f.kind == 'file' else 'Added a client question', f.name)
         return Response(snapshot(), status=http.HTTP_201_CREATED)
 
 

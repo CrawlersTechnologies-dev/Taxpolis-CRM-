@@ -81,9 +81,20 @@ EMAIL_TIMEOUT = 15
 # WhatsApp Business (Meta Cloud API): both are chosen in Meta's app dashboard. Until they are set, the webhook is off.
 WHATSAPP_APP_SECRET = env('WHATSAPP_APP_SECRET')
 WHATSAPP_VERIFY_TOKEN = env('WHATSAPP_VERIFY_TOKEN')
+# WhatsApp through Invytra (https://invytra.com/developers/whatsapp-api). The key starts with inv_ and is shown once in Invytra.
+# INVYTRA_NUMBER (optional) is the business number to send from; INVYTRA_WEBHOOK_SECRET signs the calls Invytra sends us.
+INVYTRA_API_KEY = env('INVYTRA_API_KEY')
+INVYTRA_WEBHOOK_SECRET = env('INVYTRA_WEBHOOK_SECRET')
+INVYTRA_NUMBER = env('INVYTRA_NUMBER')
+INVYTRA_API_URL = env('INVYTRA_API_URL', 'https://app.invytra.com/api/v1').rstrip('/')
 # Where the client portal lives; the emailed sign-in link points here.
 # Uploaded client documents are kept here, each one encrypted. Never inside a web-served folder; back it up with the encryption key.
 PRIVATE_FILES_DIR = Path(env('PRIVATE_FILES_DIR', str(BASE_DIR / 'private_files')))
+# Staff steps (documents received, sent to Process, Process approves, CPA estimate) wait for a complete
+# questionnaire, for new clients only: a case with old file numbers (a returning client) carries on.
+# On by default (the client's decision, 8 Dec 2026). The automated tests run with it off, except the
+# tests written for it, so the many older tests that move a case along need no questionnaire.
+STAFF_NEEDS_QUESTIONNAIRE = env('STAFF_NEEDS_QUESTIONNAIRE', 'false' if 'test' in sys.argv[1:2] else 'true').lower() == 'true'
 PORTAL_URL = env('PORTAL_URL', 'http://localhost:5180').rstrip('/')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'Taxpolis <no-reply@taxpolis.local>')
 
@@ -184,6 +195,7 @@ if 'test' in sys.argv[1:2]:
     FIELD_ENCRYPTION_KEYS = ['Gqu_WQCSvgJxXC9FF99yyxmyAsQpD1WgG6FRzib1fhw=']  # a throwaway key, used only by the tests
     DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}}
     TWILIO_MODE = 'off'  # whatever backend/.env says, tests start with no phone provider (tests that need one switch it on themselves)
+    INVYTRA_API_KEY = INVYTRA_WEBHOOK_SECRET = INVYTRA_NUMBER = ''  # tests never see the real WhatsApp key, so nothing real can be sent
 
 
 # Password validation
@@ -242,7 +254,7 @@ REST_FRAMEWORK = {
         'accounts.permissions.ClientsOnlyWhereAllowed',
     ],
     # Only views that name a throttle scope are limited (the public upload page).
-    'DEFAULT_THROTTLE_RATES': {'upload_page': '300/hour', 'upload_file': '60/hour'},
+    'DEFAULT_THROTTLE_RATES': {'upload_page': '300/hour', 'upload_file': '60/hour', 'ref_open': '120/hour'},
 }
 
 

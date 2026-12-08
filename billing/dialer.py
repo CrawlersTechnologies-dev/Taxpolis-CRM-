@@ -50,7 +50,7 @@ def _bank_line(lead):
 
 def queue(chosen):
     base = (Case.objects.filter(status__in=[CaseStatus.BILLING, CaseStatus.INVOICED, CaseStatus.PAID], lead__consent_call=True)
-            .exclude(lead__status='dnc').select_related('lead', 'lead__protected', 'quote', 'invoice').prefetch_related('billing_calls__by', 'invoice__payments'))
+            .exclude(lead__status='dnc').select_related('lead', 'lead__protected', 'quote', 'invoice').prefetch_related('billing_calls__by', 'invoice__payments', 'estimates'))
     rows = []
     for c in base:
         bank = needs_bank(c)
@@ -65,9 +65,10 @@ def queue(chosen):
         last = next(iter(c.billing_calls.all()), None)
         inv = getattr(c, 'invoice', None)
         quote = getattr(c, 'quote', None)
+        ests = list(c.estimates.all())  # the latest version's tables, for the call card
         rows.append({'case_id': c.case_id, 'file_no': c.file_no, 'name': c.lead.name, 'phone': phones.shown(c.lead.phone), 'alt_phone': phones.shown(c.lead.alt_phone), 'state': c.lead.state,
                      'status': c.status, 'status_label': c.get_status_display(), 'why': 'Collect refund bank details' if chosen == 'bank' or c.status == CaseStatus.PAID else why(c),
-                     'bank_missing': bank, 'bank': _bank_line(c.lead), 'lines': quote.lines if quote else [], 'fee': float(inv.total if inv else quote.total_amount) if (inv or quote) else 0.0,
+                     'bank_missing': bank, 'bank': _bank_line(c.lead), 'tables': ests[-1].tables if ests else [], 'lines': quote.lines if quote else [], 'fee': float(inv.total if inv else quote.total_amount) if (inv or quote) else 0.0,
                      'balance': float(inv.balance) if inv else None,
                      'last_call': {'outcome': last.outcome, 'notes': last.notes, 'at': last.at, 'by': last.by.full_name if last.by else ''} if last else None,
                      '_t': last.at.timestamp() if last else 0, '_since': c.status_since.timestamp()})

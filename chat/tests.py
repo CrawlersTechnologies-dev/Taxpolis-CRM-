@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 from accounts.models import Profile, Role, RolePermissions
 from accounts.tests import sign_in
 from audit.models import AuditEntry
+from work.models import Notification
 from cases import services as case_services
 from leads.models import Lead, LeadSource
 
@@ -152,8 +153,8 @@ class SendingRulesTests(ChatTestCase):
 class GroupTests(ChatTestCase):
     def test_creating_a_group(self):
         g = self.group(self.support, 'Billing + Support', [self.billing])
-        self.assertEqual((g['kind'], g['name'], g['subtitle'], g['can_edit']), ('group', 'Billing + Support', '2 members', True))
-        self.assertEqual(sorted(m['name'] for m in g['members']), ['Farah S.', 'Kiran B.'])
+        self.assertEqual((g['kind'], g['name'], g['subtitle'], g['can_edit']), ('group', 'Billing + Support', '3 members', True))
+        self.assertEqual(sorted(m['name'] for m in g['members']), ['Farah S.', 'Kiran B.', 'Upaad'])  # the Owner joins every group
         self.assertEqual(g['messages'][0]['by'], None)
         self.assertIn('created the group', g['messages'][0]['text'])
         self.assertTrue(AuditEntry.objects.filter(action='chat.group_create').exists())
@@ -181,7 +182,7 @@ class GroupTests(ChatTestCase):
         r = self.as_(self.support).put(f"/api/chat/channels/{g['id']}", {'name': 'New name', 'members': [self.support.pk, self.billing.pk, self.anita.pk]}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
         d = r.json()
-        self.assertEqual((d['name'], sorted(m['name'] for m in d['members'])), ('New name', ['Anita K.', 'Farah S.', 'Kiran B.']))
+        self.assertEqual((d['name'], sorted(m['name'] for m in d['members'])), ('New name', ['Anita K.', 'Farah S.', 'Kiran B.', 'Upaad']))
         texts = [m['text'] for m in d['messages'] if m['by'] is None]
         self.assertTrue(any('renamed' in t for t in texts) and any('added Anita K.' in t for t in texts) and any('removed Nandini P.' in t for t in texts))
         self.assertEqual(self.as_(self.process).get(f"/api/chat/channels/{g['id']}").status_code, 404)  # removed: no longer sees it
@@ -194,11 +195,16 @@ class GroupTests(ChatTestCase):
         self.assertEqual(self.as_(self.anita).put(f"/api/chat/channels/{g['id']}", body, format='json').status_code, 404)  # not a member
         self.assertEqual(Channel.objects.get().name, 'Team')
 
-    def test_owner_who_is_a_member_may_edit_and_may_leave_themselves_out(self):
-        g = self.group(self.support, 'Team', [self.billing, self.owner])
+    def test_the_owner_may_edit_but_stays_in_the_group(self):
+        g = self.group(self.support, 'Team', [self.billing, self.process])
         r = self.as_(self.owner).put(f"/api/chat/channels/{g['id']}", {'name': 'Team', 'members': [self.support.pk, self.billing.pk]}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(sorted(m['name'] for m in r.json()['members']), ['Farah S.', 'Kiran B.'])
+        self.assertEqual(sorted(m['name'] for m in r.json()['members']), ['Farah S.', 'Kiran B.', 'Upaad'])
+        # the creator can't take the Owner out either, and the Owner can't leave
+        r = self.as_(self.support).put(f"/api/chat/channels/{g['id']}", {'name': 'Team', 'members': [self.support.pk, self.billing.pk]}, format='json')
+        self.assertIn('Upaad', [m['name'] for m in r.json()['members']])
+        self.assertEqual(self.as_(self.owner).post(f"/api/chat/channels/{g['id']}/leave").status_code, 400)
+        self.assertFalse(self.as_(self.owner).get(f"/api/chat/channels/{g['id']}").json()['can_leave'])
 
     def test_a_group_needs_two_people(self):
         g = self.group(self.support, 'Team', [self.billing])
@@ -234,3 +240,41 @@ class UnreadTests(ChatTestCase):
         self.assertEqual(self.as_(self.process).get('/api/chat/channels').json()['channels'][0]['unread'], 0)
         self.say(self.anita, ch, 'new')
         self.assertEqual(self.as_(self.process).get('/api/chat/channels').json()['channels'][0]['unread'], 1)
+
+
+class OwnerSeesAllTests(ChatTestCase):
+    """The client's decision (8 Dec 2026): the Owner is in every group and can read staff direct chats, read only and audited."""
+
+    def test_groups_made_before_the_rule_get_the_owner_when_they_open_team_chat(self):
+        g = self.group(self.support, 'Old team', [self.billing, self.process])
+        Member.objects.filter(channel_id=g['id'], profile=self.owner).delete()  # as if made before the rule
+        names = [c['name'] for c in self.as_(self.owner).get('/api/chat/channels').json()['channels']]
+        self.assertIn('Old team', names)
+        texts = [m['text'] for m in self.as_(self.support).get(f"/api/chat/channels/{g['id']}").json()['messages']]
+        self.assertIn('Upaad (Owner) was added automatically', texts)
+
+    def test_the_owner_gets_the_bell_for_group_messages(self):
+        g = self.group(self.support, 'Team', [self.billing, self.process])
+        self.say(self.billing, g, 'Invoice for TX-4101 is out')
+        self.assertTrue(Notification.objects.filter(recipient=self.owner, text__contains='Invoice for TX-4101').exists())
+
+    def test_the_owner_reads_staff_direct_chats_read_only_and_each_opening_is_audited(self):
+        ch = self.dm(self.anita, self.process)
+        self.say(self.anita, ch, 'Can you check the W-2?')
+        rows = self.as_(self.owner).get('/api/chat/staff-dms').json()['channels']
+        self.assertEqual([r['name'] for r in rows], ['Anita K. ↔ Nandini P.'])
+        d = self.as_(self.owner).get(f"/api/chat/staff-dms/{ch['id']}").json()
+        self.assertTrue(d['read_only'])
+        self.assertEqual([m['text'] for m in d['messages']], ['Can you check the W-2?'])
+        self.assertTrue(AuditEntry.objects.filter(action='chat.owner_read', record='Anita K. ↔ Nandini P.').exists())
+        # read only: the Owner can't write in it, and isn't made a member
+        self.assertEqual(self.as_(self.owner).post(f"/api/chat/channels/{ch['id']}/send", {'text': 'hi'}, format='json').status_code, 404)
+        self.assertFalse(Member.objects.filter(channel_id=ch['id'], profile=self.owner).exists())
+
+    def test_only_the_owner_has_the_staff_direct_chats_view(self):
+        ch = self.dm(self.anita, self.process)
+        for who in (self.support, self.billing, self.dev):
+            self.assertEqual(self.as_(who).get('/api/chat/staff-dms').status_code, 404)
+            self.assertEqual(self.as_(who).get(f"/api/chat/staff-dms/{ch['id']}").status_code, 404)
+        self.assertFalse(self.as_(self.support).get('/api/chat/channels').json()['can_read_all'])
+        self.assertTrue(self.as_(self.owner).get('/api/chat/channels').json()['can_read_all'])

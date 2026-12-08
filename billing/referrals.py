@@ -49,7 +49,8 @@ class ReferralsView(APIView):
             ref = refs[0].referrer
             ok = sum(1 for p in priced_rows.values() if p['state'] in ('earned', 'paid'))
             g = groups[ref.case_id] = {'id': ref.case_id, 'name': ref.lead.name, 'code': ref.ref_code, 'referred': len(refs), 'successful': ok,
-                                       'fee_back': ok >= current.fee_back_at, 'pending': 0.0, 'earned': 0.0, 'paid': 0.0}
+                                       'fee_back': ok >= current.fee_back_at, 'pending': 0.0, 'earned': 0.0, 'paid': 0.0,
+                                       'payout': str(getattr(ref.lead, 'payout_method', None) or '')}
             for r in refs:
                 p = priced_rows[r.pk]
                 if p['state'] in ('pending', 'earned', 'paid'):
@@ -98,10 +99,12 @@ class PayReferrerView(APIView):
                 return Response({'detail': 'There is no cash reward to pay for this person yet.'}, status=http.HTTP_400_BAD_REQUEST)
             now = timezone.now()
             total = Decimal('0')
+            pm = getattr(referrer.lead, 'payout_method', None)
+            how = pm.method if pm else 'Paid outside the CRM'
             for r in earned:
                 amt = priced_rows[r.pk]['amount']
-                r.paid_at, r.paid_amount, r.paid_by = now, amt, request.user
-                r.save(update_fields=['paid_at', 'paid_amount', 'paid_by'])
+                r.paid_at, r.paid_amount, r.paid_by, r.paid_method = now, amt, request.user, how
+                r.save(update_fields=['paid_at', 'paid_amount', 'paid_by', 'paid_method'])
                 total += amt
         audit.record(request, 'billing.referral_paid', f'Marked ${total:,.2f} of referral rewards paid', referrer.case_id)
         try:
@@ -110,7 +113,7 @@ class PayReferrerView(APIView):
             notified = True
         except Exception:
             notified = False
-        return Response({'paid': _money(total), 'count': len(earned), 'notified': notified})
+        return Response({'paid': _money(total), 'count': len(earned), 'notified': notified, 'method': how})
 
 
 class LeadReferralView(APIView):

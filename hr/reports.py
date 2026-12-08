@@ -51,6 +51,12 @@ class PayableDaysExportView(APIView):
             b = calc.break_month(e, month=month, now=now, policy=policy)
             rows.append([e.emp_id, e.profile.full_name, e.designation, len(att), sum(1 for a in att if a.late_minutes), b['lop'], 30 - b['lop']])
         head = ['Emp ID', 'Name', 'Designation', 'Days present', 'Late days', 'Loss of pay days', 'Payable days']
+        if request.query_params.get('as') == 'pdf':
+            import pdfmini
+            audit.record(request, 'hr.payable_days.export', f'Downloaded payable days (PDF) for {payroll.month_label(month)}', month)
+            data = pdfmini.build(f'Payable days · {payroll.month_label(month)}', f'Taxpolis · {len(rows)} employees · loss of pay from extra break time, 30-day month',
+                                 head, rows)
+            return pdfmini.response(data, f'taxpolis_payable_days_{month}.pdf')
         audit.record(request, 'hr.payable_days.export', f'Downloaded payable days for {payroll.month_label(month)}', month)
         return xlsxio.response(xlsxio.build(head, rows, 'Payable days'), f'taxpolis_payable_days_{month}.xlsx')
 

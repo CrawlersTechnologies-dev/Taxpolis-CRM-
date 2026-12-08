@@ -90,3 +90,21 @@ class IrsDues(models.Model):
     debit_at = models.DateTimeField(null=True, blank=True)
     entered_at = models.DateTimeField(null=True, blank=True)  # the CPA put it on the return
     entered_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+
+class ReturnCopy(models.Model):
+    """The filed return (PDF) a CPA or Support puts on the file for the client to download from the portal.
+    Stored like client documents: the bytes are on disk, encrypted, under a random name; every version is kept and the newest is shown."""
+
+    case = models.ForeignKey('cases.Case', on_delete=models.CASCADE, related_name='return_copies')
+    version = models.PositiveSmallIntegerField()
+    blob = models.CharField(max_length=40, unique=True)  # the random file name on disk
+    original_name = models.CharField(max_length=200)
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)  # of the plain file, to prove it was not changed
+    uploaded_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    uploaded_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-version']
+        constraints = [models.UniqueConstraint(fields=['case', 'version'], name='one_return_copy_per_version')]

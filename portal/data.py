@@ -83,7 +83,18 @@ def invoice_json(c):
             'payments': [{'amount': float(p.amount), 'method': p.method, 'at': p.at} for p in payments]}
 
 
+def estimate_json(c):
+    """The estimate the client was last sent (never a newer draft they haven't been given). Tables only: the fee is on the invoice."""
+    sent = list(c.estimate_sends.all())
+    if not sent:
+        return None
+    version = max(s.version for s in sent)
+    est = next((e for e in c.estimates.all() if e.version == version), None)
+    return {'v': est.version, 'tables': est.tables, 'updated': est.version > 1} if est else None
+
+
 def case_json(c):
+    from filing.returncopy import filed_summary  # here, as filing.returncopy uses this module
     head, sub = HEADLINE[c.status]
     if c.status == 'esign' and hasattr(c, 'signature') and c.signature.status == 'signed':
         head, sub = SIGNED_WAIT
@@ -93,7 +104,8 @@ def case_json(c):
         'id': c.case_id, 'tax_year': c.tax_year, 'return_type': c.return_type, 'status': c.status, 'status_label': CaseStatus(c.status).label,
         'step': CLIENT_STEP[c.status], 'steps': STEPS, 'headline': head, 'sub': sub, 'client_name': c.lead.name, 'refund': c.refund_status,
         'docs': docs, 'docs_missing': sum(d['status'] == 'missing' for d in docs), 'invoice': invoice_json(c),
-        'needs_action': needs_action(c), 'file_no': c.file_no,
+        'needs_action': needs_action(c), 'file_no': c.file_no, 'estimate': estimate_json(c),
+        'filed': filed_summary(c),
         'sign': {'waiting': c.status == 'esign' and hasattr(c, 'signature') and c.signature.status == 'sent', 'locked': bool(hasattr(c, 'signature') and c.signature.locked_at)},
     }
 
@@ -103,7 +115,7 @@ class MyCaseView(APIView):
     permission_classes = APIView.permission_classes + [IsClient]
 
     def get(self, request):
-        cases = list(own_cases(request.user).prefetch_related('docs'))
+        cases = list(own_cases(request.user).select_related('filing_record', 'exec_cpa', 'review_cpa', 'lead__protected').prefetch_related('docs', 'estimates', 'estimate_sends'))
         lead = own_leads(request.user).first()
         emails = []
         if lead:
@@ -113,6 +125,8 @@ class MyCaseView(APIView):
         record('portal', lead, cases[0] if cases else None)
         if any(getattr(c, 'invoice', None) or getattr(c, 'quote', None) for c in cases) and control.section_on('fee'):
             record('estimate', lead, next(c for c in cases if getattr(c, 'invoice', None) or getattr(c, 'quote', None)))
+        elif control.section_on('estimate') and any(estimate_json(c) for c in cases):
+            record('estimate', lead, next(c for c in cases if estimate_json(c)))
         show = {k: control.section_on(k) for k, *_ in control.SECTIONS}
         out = sorted((case_json(c) for c in cases), key=lambda j: (not j['needs_action'], -j['tax_year']))  # the filing waiting for the client comes first
         for c in out:  # a hidden section is left out of what the server sends
@@ -122,6 +136,8 @@ class MyCaseView(APIView):
                 c['invoice'] = None
             if not show['refunds']:
                 c['refund'] = None
+            if not show['estimate']:
+                c['estimate'] = None
         return Response({'cases': out, 'emails': emails if show['emails'] else [], 'name': lead.name if lead else request.user.full_name,
                          'sections': show, 'pages': {k: control.page_on(k) for k, *_ in control.PAGES}, 'banners': control.banners_for(list(cases))})
 
@@ -150,7 +166,8 @@ def message_json(m):
 def ticket_json(t):
     msgs = [m for m in t.messages.select_related('by') if m.kind != TicketMessage.Kind.SYSTEM]
     return {'id': t.ticket_id, 'category': t.category, 'subject': t.subject, 'status': 'resolved' if t.status == Ticket.Status.CLOSED else (
-        'replied' if any(m.kind == TicketMessage.Kind.AGENT for m in msgs) else 'open'), 'created_at': t.created_at, 'messages': [message_json(m) for m in msgs]}
+        'replied' if any(m.kind == TicketMessage.Kind.AGENT for m in msgs) else 'open'), 'created_at': t.created_at, 'messages': [message_json(m) for m in msgs],
+            'resolution': {'note': t.resolution, 'at': t.closed_at} if t.status == Ticket.Status.CLOSED and t.resolution else None}
 
 
 def check_text(text, what):

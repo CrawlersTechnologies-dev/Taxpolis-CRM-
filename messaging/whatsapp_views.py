@@ -1,3 +1,5 @@
+import json
+
 from django.conf import settings
 
 from accounts import phones
@@ -19,7 +21,9 @@ from leads.models import Lead, phone_key
 from leads.permissions import visible_leads
 from tickets.models import Ticket
 
-from . import whatsapp
+from accounts.roleperms import has
+
+from . import invytra, invytra_events, invytra_pull, whatsapp
 from .models import ClientMessage, StrayMessage
 
 MAX_WEBHOOK_BYTES = 1_000_000
@@ -51,6 +55,41 @@ class WebhookView(View):
             return HttpResponse(status=400)
         whatsapp.ingest(payload)
         return HttpResponse(status=200)  # always 200 once it is ours, so Meta doesn't keep retrying
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+class InvytraWebhookView(View):
+    """Invytra calls this with every incoming message, outgoing message and delivery update.
+    No sign-in: every call is checked with the webhook secret (Invytra-Signature) instead."""
+
+    def post(self, request):
+        if not settings.INVYTRA_WEBHOOK_SECRET:
+            raise Http404
+        raw = request.body
+        if len(raw) > MAX_WEBHOOK_BYTES:
+            return HttpResponse(status=413)
+        if not invytra.verify_signature(raw, request.headers.get('Invytra-Signature')):
+            return HttpResponseForbidden()
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            return HttpResponse(status=400)
+        if not isinstance(event, dict):
+            return HttpResponse(status=400)
+        invytra_events.handle(request, event)
+        return HttpResponse(status=200)  # always 200 once it is ours, so Invytra doesn't keep retrying
+
+
+class PullView(APIView):
+    """Ask Invytra for incoming messages we haven't got yet (the inbox and conversations screens do this on their own)."""
+
+    def post(self, request):
+        if not (has(request.user, 'mod.support') or has(request.user, 'mod.comms')):
+            raise PermissionDenied('Your role can’t open WhatsApp messages.')
+        try:
+            return Response(invytra_pull.pull(request))
+        except invytra.InvytraError as error:
+            raise ValidationError(error.message)
 
 
 # ---- the staff inbox ----
@@ -118,7 +157,7 @@ class InboxView(APIView):
         return Response({
             'threads': shown[:THREAD_LIMIT], 'shown_of': len(shown),  # the newest conversations; search finds older ones
             'counts': {'all': len(threads), 'needs_reply': sum(t['needs_reply'] for t in threads), 'unknown': sum(t['lead_id'] is None for t in threads)},
-            'connected': False, 'webhook_ready': whatsapp.configured(),
+            'connected': invytra.configured(), 'webhook_ready': whatsapp.configured() or bool(settings.INVYTRA_WEBHOOK_SECRET),
             'can_simulate': settings.DEBUG and request.user.role == Role.OWNER,
         })
 

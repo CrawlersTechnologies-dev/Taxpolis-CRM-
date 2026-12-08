@@ -110,3 +110,53 @@ class PortalDataTests(LeadApiTestCase):
         staff = self.as_(self.anita)
         for path in ('/api/portal/case', '/api/portal/tickets', '/api/portal/details'):
             self.assertEqual(staff.get(path).status_code, 403, path)
+
+
+class PortalEstimateTests(LeadApiTestCase):
+    """The client sees the estimate Billing sent them (the version they were sent, never a newer draft), without the fee."""
+
+    def setUp(self):
+        super().setUp()
+        self.case = Case.objects.create(case_id='TX-9200', lead=self.lead_a, ref_code='abc', status='cpa_review')
+        self.imran = self.person(Role.CLIENT, 'Imran Das')
+        Lead.objects.filter(pk=self.lead_a.pk).update(email='imran@x.com', email_key='imran@x.com')
+        self.imran.email = 'imran@x.com'
+        self.imran.save()
+        self.api = self.as_(self.imran, aal='aal1')
+
+    TABLES = [{'head': 'Tax planning estimation', 'title': 'TP', 'rows': [{'p': 'Federal', 'a': 1500}, {'p': 'State (TX)', 'a': -200}]}]
+
+    def estimate(self, version, fee=350):
+        from cases.models import CaseEstimate
+        return CaseEstimate.objects.create(case=self.case, version=version, tables=self.TABLES, fee=fee, by=self.cpa)
+
+    def sent(self, version):
+        from cases.models import EstimateSent
+        EstimateSent.objects.create(case=self.case, version=version, channel='email', by=self.owner)
+
+    def mine(self):
+        return self.api.get('/api/portal/case').json()['cases'][0]
+
+    def test_nothing_is_shown_until_billing_sends_it(self):
+        self.estimate(1)
+        self.assertIsNone(self.mine()['estimate'])
+
+    def test_the_client_sees_the_tables_of_the_version_they_were_sent_and_no_fee(self):
+        self.estimate(1)
+        self.sent(1)
+        self.estimate(2, fee=425)  # a newer draft the client hasn't been sent
+        e = self.mine()['estimate']
+        self.assertEqual((e['v'], e['updated'], e['tables'][0]['rows'][1]), (1, False, {'p': 'State (TX)', 'a': -200}))
+        self.assertNotIn('350', str(e))
+        self.assertNotIn('425', str(e))
+        self.sent(2)
+        self.assertEqual((self.mine()['estimate']['v'], self.mine()['estimate']['updated']), (2, True))
+
+    def test_the_owner_can_hide_the_section(self):
+        from portal.models import PortalSettings
+        self.estimate(1)
+        self.sent(1)
+        s, _ = PortalSettings.objects.get_or_create(pk=1)
+        s.hidden_sections = ['estimate']
+        s.save()
+        self.assertIsNone(self.mine()['estimate'])

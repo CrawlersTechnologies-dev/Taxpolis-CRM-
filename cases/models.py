@@ -24,13 +24,13 @@ class CaseStatus(models.TextChoices):
     SUBMITTED = 'submitted', 'In process review'
     RETURNED = 'returned', 'Returned to agent'
     RESUBMISSION = 'resubmission', 'Awaiting resubmission'
-    CPA_REVIEW = 'cpa_review', 'CPA review & quote'
-    BILLING = 'billing', 'Billing review'
+    CPA_REVIEW = 'cpa_review', 'CPA estimate'
+    BILLING = 'billing', 'With Billing'
     INVOICED = 'invoiced', 'Awaiting payment'
     PAID = 'paid', 'Payment received'
-    IN_PROGRESS = 'in_progress', 'Filing in progress'
-    ESIGN = 'esign', 'E-signature pending'
-    VERIFIED = 'verified', 'Signature verified'
+    IN_PROGRESS = 'in_progress', 'CPA preparing documents'
+    ESIGN = 'esign', 'Support · client signing'
+    VERIFIED = 'verified', 'Signed · CPA to file'
     FILED = 'filed', 'Filed · Support to inform client'
     CLOSED = 'closed', 'Closed'
 
@@ -103,6 +103,8 @@ class Case(models.Model):
     extension_filed = models.BooleanField(default=False)  # the client's extension (Form 4868) has been filed
     bill_disposition = models.CharField(max_length=20, blank=True)  # what Billing last agreed with the client (see BILL_DISPOSITIONS); empty = not set
     bill_remarks = models.JSONField(default=list, blank=True)  # Billing's remarks on this file: [{by, text, at}], newest last
+    bill_log = models.JSONField(default=list, blank=True)  # Billing's logged responses: [{st, note, next, by, at}], newest first
+    bill_next_at = models.DateTimeField(null=True, blank=True)  # when Billing follows up next (from the last logged response)
     cpa_back = models.JSONField(null=True, blank=True)  # the CPA sent the file back to Process: who, why, remarks, documents, what they want done
     docs_in_at = models.DateTimeField(null=True, blank=True)  # the client submitted from the link and the agent has not yet sent it to Process
     docs_in_count = models.PositiveSmallIntegerField(default=0)
@@ -255,6 +257,45 @@ class CaseQuote(models.Model):
         return f'{self.case.case_id} Quote: ${self.total_amount}'
 
 
+class CaseEstimate(models.Model):
+    """One version of the CPA's tax planning estimate: up to six tables of expected refund (or amount due) per line, and the fee
+    Taxpolis would charge. A revision is a new row; the earlier ones are kept so Billing can see what changed."""
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='estimates')
+    version = models.PositiveSmallIntegerField()
+    tables = models.JSONField(default=list)  # [{'head': str, 'title': str, 'rows': [{'p': str, 'a': number}]}]; refunds positive, amounts due negative
+    fee = models.DecimalField(max_digits=10, decimal_places=2)  # the estimation fee Taxpolis charges
+    last_fee = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    last_remarks = models.CharField(max_length=300, blank=True)
+    details = models.TextField(blank=True)  # what the client still has to give before filing
+    note = models.TextField(blank=True)  # note for Billing
+    change_note = models.TextField(blank=True)  # what changed in this version (revisions only)
+    fee_min = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    fee_max = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['version']
+        constraints = [models.UniqueConstraint(fields=['case', 'version'], name='one_estimate_per_version')]
+
+    def __str__(self):
+        return f'{self.case.case_id} estimate v{self.version}'
+
+
+class EstimateSent(models.Model):
+    """The estimate (one version of it) went to the client: by which channel, who sent it and when."""
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='estimate_sends')
+    version = models.PositiveSmallIntegerField()
+    channel = models.CharField(max_length=10)  # whatsapp, email or sms
+    by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['at', 'id']
+
+
 class CpaFirm(models.Model):
     """A firm of CPAs. Each firm has its own file number series (prefix + number, like TP-0123)."""
 
@@ -284,7 +325,11 @@ class DocField(models.Model):
     Existing cases keep the documents they were already given; changes here apply to new links.
     """
 
+    KINDS = [('file', 'Document upload'), ('text', 'Short text'), ('number', 'Number'), ('date', 'Date'), ('select', 'Dropdown')]
+
     name = models.CharField(max_length=60, unique=True)
+    kind = models.CharField(max_length=10, choices=KINDS, default='file')  # a document to upload, or a question the client answers
+    options = models.JSONField(default=list, blank=True)  # the choices of a dropdown question
     help = models.CharField(max_length=200, blank=True)  # may use {year} and {prev} for the tax year and the one before
     required = models.BooleanField(default=True)  # an optional document never holds up Submit
     auto = models.CharField(max_length=10, default='none')
@@ -298,3 +343,25 @@ class DocField(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class CaseQuestion(models.Model):
+    """A question from Admin → Document fields that this case's upload link asks, and the client's answer.
+    Copied when the link is made, so later changes to the field don't change what this client was asked."""
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='questions')
+    field = models.ForeignKey(DocField, null=True, blank=True, on_delete=models.SET_NULL, related_name='asked')
+    label = models.CharField(max_length=60)
+    kind = models.CharField(max_length=10)
+    help = models.CharField(max_length=200, blank=True)
+    options = models.JSONField(default=list, blank=True)
+    required = models.BooleanField(default=True)
+    value = models.CharField(max_length=200, blank=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return f'{self.case_id}: {self.label}'

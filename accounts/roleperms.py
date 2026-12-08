@@ -18,6 +18,11 @@ def effective(profile):
     role = profile.role
     if role == Role.OWNER:
         result = permcatalog.everything()
+    elif getattr(profile, 'custom_role_id', None) and role in permcatalog.EDITABLE_ROLES:
+        # A custom role: the base role as shipped, with the custom role's own switches on top (not the base role's changes).
+        custom = profile.custom_role
+        result = permcatalog.defaults(role)
+        result.update({k: v for k, v in (custom.changes or {}).items() if valid(k, v)})
     else:
         result = permcatalog.defaults(role)
         if role in permcatalog.EDITABLE_ROLES:

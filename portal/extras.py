@@ -98,7 +98,7 @@ def inbox_items(user):
         for m in agent_msgs:
             items.append({'kind': 'reply', 'id': f'r{m.pk}', 'at': m.at, 'title': f'Reply on {t.ticket_id} · {t.category or "Request"}', 'body': m.text[:600], 'ticket': t.ticket_id})
         if t.status == Ticket.Status.CLOSED:
-            items.append({'kind': 'resolved', 'id': f'c{t.pk}', 'at': t.closed_at or t.created_at, 'title': f'Ticket {t.ticket_id} resolved', 'body': 'Our support team closed your request.', 'ticket': t.ticket_id})
+            items.append({'kind': 'resolved', 'id': f'c{t.pk}', 'at': t.closed_at or t.created_at, 'title': f'Ticket {t.ticket_id} resolved', 'body': t.resolution or 'Our support team closed your request.', 'ticket': t.ticket_id})
     return sorted(items, key=lambda i: i['at'], reverse=True)[:40]
 
 

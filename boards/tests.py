@@ -124,3 +124,71 @@ class BoardTests(HrTestCase):
         self.assertIn('done', [c['key'] for c in d['columns']])
         self.assertEqual(d['rank'], 'done')
         self.assertEqual(d['kpis'][0]['v'], 1)
+
+
+class AllBoardsTests(BoardTests):
+    """Owner → Leaderboards: the top three of every team at a glance."""
+
+    def test_the_owner_sees_a_card_per_team_and_only_the_owner_may(self):
+        self.paid_case()
+        d = self.get('boards/all').json()
+        self.assertEqual([c['title'] for c in d['cards']], ['Agents · converted to cases', 'Agents · revenue', 'Support · tickets resolved', 'Billing · closings',
+                                                          'Process · files reviewed', 'CPA · returns filed'])
+        self.assertTrue(all(len(c['rows']) <= 3 for c in d['cards']))
+        self.assertEqual(self.get('boards/all?period=7').json()['period'], '7')
+        for who in (self.anita, self.support, self.compliance):
+            self.assertEqual(self.get('boards/all', who).status_code, 403)
+
+
+class PersonPopupTests(HrTestCase):
+    """Owner clicks a person on Team report, Employee health or Scorecards: numbers, attendance, tasks and recent work."""
+    get = BoardTests.get
+    paid_case = BoardTests.paid_case
+
+    def test_an_agents_numbers_attendance_tasks_and_recent_work(self):
+        from cases.models import CaseEvent
+        from work.models import Task
+        now = timezone.now()
+        case = self.paid_case()
+        CaseEvent.objects.create(case=case, kind='agent', by=self.anita, text='Sent the document link')
+        Attendance.objects.create(profile=self.anita, date=timezone.localdate(), clock_in=now - timedelta(hours=2), late_minutes=15)
+        Task.objects.create(title='Call back', assignee=self.anita, due_at=now - timedelta(hours=1))
+        Task.objects.create(title='Later', assignee=self.anita, due_at=now + timedelta(days=1))
+        d = self.get(f'owner/people/{self.anita.pk}').json()
+        self.assertEqual((d['name'], d['team']), ('Anita K.', 'Agents'))
+        nums = {n['key']: n['value'] for n in d['numbers']}
+        self.assertEqual((nums['links'], nums['rev']), (1, 100.0))
+        self.assertEqual((d['today']['state'], d['today']['late']), ('working', 15))
+        self.assertEqual((d['month']['days'], d['month']['late']), (1, 1))
+        self.assertEqual((d['open_tasks'], d['overdue']), (2, 1))
+        self.assertEqual(d['recent'][0], {'case': case.case_id, 'client': self.lead_a.name, 'text': 'Sent the document link', 'at': d['recent'][0]['at']})
+
+    def test_someone_not_clocked_in_and_without_a_team_board(self):
+        d = self.get(f'owner/people/{self.hr_person.pk}').json()
+        self.assertEqual((d['numbers'], d['today']['state'], d['recent']), ([], 'none', []))
+
+    def test_only_the_owner_and_never_a_client(self):
+        self.assertEqual(self.get(f'owner/people/{self.anita.pk}', self.anita).status_code, 403)
+        self.assertEqual(self.get(f'owner/people/{self.anita.pk}', self.support).status_code, 403)
+        self.assertEqual(self.get('owner/people/999999').status_code, 404)
+        client = self.person(Role.CLIENT, 'Kavita C.')
+        self.assertEqual(self.get(f'owner/people/{client.pk}').status_code, 404)
+
+
+class ConversionRateTests(HrTestCase):
+    """Conversion = of the new leads in the period, how many became cases. Old leads converting now count as converted, not in the rate."""
+
+    def test_old_leads_converting_now_cannot_push_the_rate_over_100(self):
+        from cases.models import Case
+        from leads.models import Lead
+        Lead.objects.filter(owner=self.anita).update(created_at=timezone.now() - timedelta(days=90))
+        old = Lead.objects.filter(owner=self.anita).first()
+        case = case_services.get_or_create_case(old, self.anita, '1040')[0]
+        Case.objects.filter(pk=case.pk).update(file_no='TP-9001')
+        new = Lead.objects.create(name='New Lead', phone='2145550199', email='new@example.com', source=old.source, owner=self.anita)
+        r = next(x for x in self.as_(self.owner).get('/api/boards/agents?period=30').json()['rows'] if x['id'] == self.anita.pk)
+        self.assertEqual((r['leads'], r['conv'], r['rate']), (1, 1, 0.0))  # before: 1 / 1 = 100%, and more old conversions went past 100
+        case2 = case_services.get_or_create_case(new, self.anita, '1040')[0]
+        Case.objects.filter(pk=case2.pk).update(file_no='TP-9002')
+        r = next(x for x in self.as_(self.owner).get('/api/boards/agents?period=30').json()['rows'] if x['id'] == self.anita.pk)
+        self.assertEqual((r['leads'], r['conv'], r['rate']), (1, 2, 100.0))

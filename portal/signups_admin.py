@@ -49,7 +49,15 @@ def row(s, contacted_ids):
     return {'lead_id': lead.lead_id, 'name': lead.name, 'email': lead.email, 'phone': phones.shown(lead.phone), 'visa': lead.visa, 'state': lead.state,
             'at': s.created_at, 'country': s.country, 'consent': s.consent, 'terms': s.terms_version, 'ref_by': referrer_name(lead),
             'agent': lead.owner.full_name if lead.owner else '', 'agent_id': lead.owner_id, 'stage': stage_of(s, contacted_ids), 'seen': s.seen,
-            'case_id': lead.case.case_id if hasattr(lead, 'case') else None, 'status': lead.get_status_display()}
+            'case_id': lead.case.case_id if hasattr(lead, 'case') else None, 'status': lead.get_status_display(),
+            'verified': True,  # an account is only made once the emailed 6-digit code is entered
+            'can_assign': lead.owner_id is None and not hasattr(lead, 'case')}
+
+
+def contacted_ids():
+    """Leads someone has reached out to: a message sent to them or a call logged."""
+    from leads.models import LeadCall
+    return set(ClientMessage.objects.filter(direction='out').values_list('lead_id', flat=True)) | set(LeadCall.objects.values_list('lead_id', flat=True))
 
 
 def queryset():
@@ -71,13 +79,25 @@ def filtered(p):
     return qs
 
 
+def kpis(contacted):
+    """The cards at the top: over every sign-up, whatever the filters."""
+    every = [row(s, contacted) for s in queryset()]
+    today = timezone.localdate()
+    week = timezone.now() - timedelta(days=7)
+    started = sum(1 for r in every if r['stage'] == 'case')
+    return {'today': sum(1 for r in every if timezone.localtime(r['at']).date() == today), 'week': sum(1 for r in every if r['at'] >= week),
+            'unseen': sum(1 for r in every if not r['seen']), 'unassigned': sum(1 for r in every if r['stage'] == 'unas'),
+            'nocontact': sum(1 for r in every if r['stage'] == 'nocontact'), 'started': started,
+            'started_pct': round(started * 100 / len(every)) if every else 0, 'referred': sum(1 for r in every if r['ref_by']), 'all': len(every)}
+
+
 class SignupsView(APIView):
     permission_classes = APIView.permission_classes + [IsOwner]
 
     def get(self, request):
         p = request.query_params
         base = filtered(p)
-        contacted = set(ClientMessage.objects.filter(direction='out').values_list('lead_id', flat=True))
+        contacted = contacted_ids()
         rows = [row(s, contacted) for s in base]
         stage = p.get('stage', '')
         counts = {k: sum(1 for r in rows if r['stage'] == k) for k, _ in STAGES if k}
@@ -87,8 +107,28 @@ class SignupsView(APIView):
         page = min(max(1, int(p['page'])) if p.get('page', '').isdigit() else 1, pages)
         agents = [{'id': a.pk, 'name': a.full_name} for a in Profile.objects.filter(role=Role.CALLER).exclude(status=Profile.Status.DEACTIVATED).order_by('full_name')]
         return Response({'rows': shown[(page - 1) * size:page * size], 'total': len(shown), 'page': page, 'pages': pages, 'stages': STAGES, 'counts': counts,
-                         'kpis': {'all': len(rows), 'unseen': sum(1 for r in rows if not r['seen']), 'unassigned': counts.get('unas', 0), 'referred': sum(1 for r in rows if r['ref_by']),
-                                  'no_consent': sum(1 for r in rows if not r['consent'])}, 'agents': agents})
+                         'kpis': kpis(contacted), 'agents': agents})
+
+
+class DetailView(APIView):
+    """One sign-up, for the pop-up: account, verification and consent, referral, follow-up and recent activity. Opening it marks it seen."""
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def get(self, request, lead_id):
+        s = queryset().filter(lead__lead_id=lead_id.upper()).first()
+        if not s:
+            return Response({'detail': 'No such sign-up.'}, status=http.HTTP_404_NOT_FOUND)
+        if not s.seen:
+            Signup.objects.filter(pk=s.pk).update(seen=True)
+        lead = s.lead
+        out = row(s, contacted_ids())
+        calls = lead.calls.all()
+        last = max([lead.last_touch_at, s.created_at] + [c.at for c in calls[:1]])
+        out.update({'seen': True, 'ref_entered': s.ref_code, 'new_lead': s.new_lead,
+                    'consent_by': {'call': lead.consent_call, 'whatsapp': lead.consent_whatsapp, 'sms': lead.consent_sms},
+                    'calls': calls.count(), 'last_activity': last,
+                    'activity': [{'text': e.text, 'at': e.at} for e in lead.events.all()[:5]]})
+        return Response(out)
 
 
 class SeenView(APIView):
@@ -104,13 +144,28 @@ class AssignView(APIView):
 
     def post(self, request):
         ids = request.data.get('lead_ids')
-        agent = Profile.objects.filter(pk=request.data.get('agent') if str(request.data.get('agent')).isdigit() else 0, role=Role.CALLER).exclude(status=Profile.Status.DEACTIVATED).first()
-        if not isinstance(ids, list) or not ids or len(ids) > 500 or not agent:
+        active = Profile.objects.filter(role=Role.CALLER).exclude(status=Profile.Status.DEACTIVATED)
+        share = request.data.get('agent') == 'share'
+        agent = None if share else active.filter(pk=request.data.get('agent') if str(request.data.get('agent')).isdigit() else 0).first()
+        agents = list(active.order_by('full_name')) if share else [agent] if agent else []
+        if not isinstance(ids, list) or not ids or len(ids) > 500 or not agents:
             return Response({'detail': 'Choose sign-ups and an active agent.'}, status=http.HTTP_400_BAD_REQUEST)
-        leads = list(Lead.objects.filter(lead_id__in=[str(i).upper() for i in ids], signup__isnull=False))
-        n = lead_services.assign(leads, agent, request.user)
+        leads = list(Lead.objects.filter(lead_id__in=[str(i).upper() for i in ids], signup__isnull=False).order_by('created_at'))
+        if share:
+            # Share across agents: each sign-up goes to whoever has the fewest open leads (no case yet) at that moment.
+            load = {a.pk: Lead.objects.filter(owner=a, case__isnull=True).count() for a in agents}
+            n = 0
+            for lead in leads:
+                a = min(agents, key=lambda x: (load[x.pk], x.full_name))
+                got = lead_services.assign([lead], a, request.user)
+                load[a.pk] += got
+                n += got
+            who = 'shared across agents'
+        else:
+            n = lead_services.assign(leads, agent, request.user)
+            who = agent.full_name
         Signup.objects.filter(lead__in=leads).update(seen=True)
-        audit.record(request, 'signup.assign', f'Assigned {n} new sign-ups to {agent.full_name}', f'{len(leads)} sign-ups')
+        audit.record(request, 'signup.assign', f'Assigned {n} new sign-ups to {who}' if not share else f'{n} new sign-ups {who}', f'{len(leads)} sign-ups')
         return Response({'assigned': n})
 
 
@@ -118,7 +173,7 @@ class ExportView(APIView):
     permission_classes = APIView.permission_classes + [IsOwner]
 
     def get(self, request):
-        contacted = set(ClientMessage.objects.filter(direction='out').values_list('lead_id', flat=True))
+        contacted = contacted_ids()
         stage_label = dict(STAGES)
         rows = [row(s, contacted) for s in filtered(request.query_params)]
         stage = request.query_params.get('stage', '')

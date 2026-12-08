@@ -9,6 +9,7 @@ from django.utils import timezone
 from accounts.models import Profile, Role
 from cases.models import CaseEvent, CaseStatus
 from work.models import Notification, Task
+from work.notify import tell
 
 from .models import CARD_METHOD, METHODS, Invoice, Payment
 
@@ -53,6 +54,7 @@ def share_invoice(case, discount, channel, by):
         CaseEvent.objects.create(case=case, kind='payment', by=by, at=timezone.now(), text=f'Referral discount {money(friend)} applied (referred by {case.lead.referral.referrer.lead.name})')
     _move(case, CaseStatus.INVOICED, f'Invoice {invoice.number} sent by {channel}: {money(invoice.total)}', by, 'invoice')
     Task.objects.filter(lead=case.lead, role=Role.BILLING, done=False).update(done=True, done_at=timezone.now())
+    tell(f'Invoice sent to {case.lead.name}', case.lead, roles=[Role.OWNER], skip=by)
     return invoice
 
 
@@ -79,6 +81,7 @@ def _record(case, invoice, amount, method, by, external_id=None):
         ask_for_numbers(case)
         Task.objects.create(title=f'Confirm payment and assign CPA: {case.lead.name} ({case.file_no or case.case_id})',
                             role=Role.BILLING, lead=case.lead, due_at=timezone.now() + timedelta(days=1))
+        tell(f'{case.lead.name} paid {invoice.number} · confirm and assign CPA', case.lead, roles=[Role.BILLING, Role.OWNER], skip=by)
     else:
         CaseEvent.objects.create(case=case, kind='payment', text=f'Partial payment: {money(amount)} · {method}', by=by, at=timezone.now())
     return invoice
@@ -126,6 +129,7 @@ def confirm_payment(case, cpa, by):
     Task.objects.create(title=f'File the return: {case.lead.name} ({case.file_no or case.case_id})', assignee=cpa, lead=case.lead,
                         due_at=timezone.now() + timedelta(days=3))
     Notification.objects.create(recipient=cpa, text=f'Payment confirmed. File the return for {case.lead.name} ({case.file_no or case.case_id})', lead=case.lead)
+    tell(f'Payment confirmed for {case.lead.name} · {cpa.full_name} will file', case.lead, roles=[Role.OWNER], skip=by)
     return case
 
 

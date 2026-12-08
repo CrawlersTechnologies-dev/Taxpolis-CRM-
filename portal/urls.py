@@ -10,6 +10,7 @@ urlpatterns = [
     path('admin/signups', signups_admin.SignupsView.as_view(), name='admin-signups'),
     path('admin/signups/assign', signups_admin.AssignView.as_view(), name='admin-signups-assign'),
     path('admin/signups/export', signups_admin.ExportView.as_view(), name='admin-signups-export'),
+    path('admin/signups/<str:lead_id>', signups_admin.DetailView.as_view(), name='admin-signup-detail'),
     path('admin/signups/<str:lead_id>/seen', signups_admin.SeenView.as_view(), name='admin-signup-seen'),
     path('portal/cases/<str:case_id>/documents', extras.AddDocumentView.as_view(), name='portal-add-document'),
     path('portal/inbox', extras.InboxView.as_view(), name='portal-inbox'),
