@@ -15,8 +15,11 @@ from audit import core as audit
 from securedata.scan import sensitive_kind
 
 from . import services
-from .models import CALL_OUTCOMES, Ticket, TicketCall, TicketMessage
+from filing.models import IrsDues
+
+from .models import CALL_OUTCOMES, RESOLVE_CHANNELS, Ticket, TicketCall, TicketMessage
 from .permissions import can_work
+from .views import raised_label, resolution_json
 
 # Where the client is (for "their time"): the US state's usual zone, Central by default.
 EAST = {'New York', 'Florida', 'Georgia', 'Massachusetts', 'Virginia', 'New Jersey', 'Pennsylvania', 'North Carolina', 'Ohio', 'Michigan', 'Maryland', 'Connecticut'}
@@ -39,15 +42,23 @@ def row(t, now):
     lead = t.lead
     calls = list(t.calls.all())
     first = next((m for m in t.messages.all() if m.kind == 'client'), None)
+    replied = any(m.kind == TicketMessage.Kind.AGENT for m in t.messages.all())
     return {'id': t.ticket_id, 'client': lead.name, 'lead_id': lead.lead_id, 'phone': phones.shown(lead.phone), 'alt_phone': phones.shown(lead.alt_phone), 'email': lead.email,
             'state': lead.state, 'local': local_time(lead.state), 'category': t.category, 'priority': t.priority, 'subject': t.subject, 'text': (first.text if first else t.subject)[:300],
             'owner': t.owner.full_name if t.owner else '', 'created_at': t.created_at, 'called': len(calls), 'contacted': t.contacted_at is not None,
             'last_call': {'outcome': calls[0].outcome, 'at': calls[0].at, 'by': calls[0].by.full_name if calls[0].by else '', 'notes': calls[0].notes} if calls else None,
-            'consent': lead.consent_call and lead.status != 'dnc'}
+            'consent': lead.consent_call and lead.status != 'dnc', 'status': t.status, 'owner_id': t.owner_id, 'raised_by': raised_label(t), 'source': t.source,
+            'replied': replied, 'fresh': t.status == Ticket.Status.OPEN and not t.contacted_at and not calls and not replied, 'resolution': resolution_json(t)}
+
+
+def rows_for(qs):
+    qs = qs.select_related('lead', 'owner', 'raised_by', 'resolved_by').prefetch_related('calls__by', 'messages')
+    now = timezone.now()
+    return [row(t, now) for t in qs]
 
 
 def queue():
-    qs = (Ticket.objects.filter(status=Ticket.Status.OPEN).select_related('lead', 'owner').prefetch_related('calls__by', 'messages'))
+    qs = (Ticket.objects.filter(status=Ticket.Status.OPEN).select_related('lead', 'owner', 'raised_by', 'resolved_by').prefetch_related('calls__by', 'messages'))
     now = timezone.now()
     rows = [row(t, now) for t in qs]
     rows.sort(key=lambda r: (r['contacted'], r['priority'] != 'Urgent', r['created_at']))
@@ -59,10 +70,26 @@ class DialerView(APIView):
         need_support(request.user)
         rows = queue()
         today = timezone.now() - timedelta(days=1)
-        return Response({'queue': rows, 'outcomes': CALL_OUTCOMES,
-                         'kpis': {'open': len(rows), 'not_contacted': sum(1 for r in rows if not r['contacted']),
+        return Response({'queue': rows, 'outcomes': CALL_OUTCOMES, 'channels': RESOLVE_CHANNELS, 'me': request.user.pk,
+                         'kpis': {'open': len(rows), 'not_contacted': sum(1 for r in rows if r['fresh']),
                                   'called_today': TicketCall.objects.filter(at__gte=today).values('ticket').distinct().count(),
                                   'closed_today': Ticket.objects.filter(closed_at__gte=today).count()}})
+
+
+CLOSED_SHOWN = 300  # the most recent closed tickets listed on Ticket leads; older ones stay on Tickets
+
+
+class LeadsView(APIView):
+    """Support's Ticket leads: every client with a ticket, open ones first, and the clients with IRS dues to help with."""
+
+    def get(self, request):
+        need_support(request.user)
+        open_rows = queue()
+        closed_qs = Ticket.objects.filter(status=Ticket.Status.CLOSED)
+        closed_rows = rows_for(closed_qs.order_by('-closed_at')[:CLOSED_SHOWN])
+        return Response({'rows': open_rows + closed_rows, 'outcomes': CALL_OUTCOMES, 'channels': RESOLVE_CHANNELS, 'me': request.user.pk,
+                         'kpis': {'total': len(open_rows) + closed_qs.count(), 'open': len(open_rows), 'not_contacted': sum(1 for r in open_rows if r['fresh']),
+                                  'closed': closed_qs.count(), 'dues': IrsDues.objects.exclude(status='cleared').count()}})
 
 
 class CallView(APIView):

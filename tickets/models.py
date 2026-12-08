@@ -43,6 +43,10 @@ class Ticket(models.Model):
     contacted_at = models.DateTimeField(null=True, blank=True)  # Support has phoned the client about it
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     closed_at = models.DateTimeField(null=True, blank=True)
+    # Resolve with a note: what Support did, which the client sees in their portal.
+    resolution = models.CharField(max_length=500, blank=True)
+    resolution_channel = models.CharField(max_length=20, blank=True)
+    resolved_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
 
     class Meta:
         ordering = ['-created_at']
@@ -78,6 +82,8 @@ class TicketMessage(models.Model):
     class Meta:
         ordering = ['at', 'id']
 
+
+RESOLVE_CHANNELS = ['Phone call', 'WhatsApp', 'Email', 'SMS']
 
 CALL_OUTCOMES = ['Connected · issue sorted', 'Connected · needs follow-up', 'Call back later', 'No answer', 'Left a voicemail', 'Wrong number']
 

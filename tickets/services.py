@@ -1,12 +1,14 @@
+from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from accounts.models import Profile, Role
 from audit import core as audit
+from cases.models import Case, CaseEvent
 from securedata.scan import sensitive_kind
-from work.models import Task
+from work.models import Notification, Task
 
-from .models import CATEGORIES, CHANNELS, PRIORITIES, Ticket, TicketMessage
+from .models import CATEGORIES, CHANNELS, PRIORITIES, RESOLVE_CHANNELS, Ticket, TicketMessage
 from .permissions import can_raise, can_work, source_for
 
 # Teams a ticket can be turned into a task for, and the role that picks the task up.
@@ -104,11 +106,43 @@ def close(request, ticket, by):
     audit.record(request, 'ticket.close', 'Closed a ticket', about(ticket))
 
 
+@transaction.atomic
+def resolve(request, ticket, by, channel, note):
+    """Close a ticket with a note the client sees: saved as a reply, kept on the ticket, written to the case history,
+    and the staff member who raised it is told."""
+    _require_work(by)
+    if ticket.status != Ticket.Status.OPEN:
+        raise ValidationError('This ticket is already closed.')
+    if channel not in RESOLVE_CHANNELS:
+        raise ValidationError('Choose how you reached the client.')
+    note = (note or '').strip()
+    if len(note) < 5:
+        raise ValidationError('Write what you did for the client.')
+    if len(note) > 500:
+        raise ValidationError('Keep the resolution under 500 characters.')
+    _check_text(note, 'The resolution')
+    now = timezone.now()
+    TicketMessage.objects.create(ticket=ticket, kind=TicketMessage.Kind.AGENT, by=by, text=note, at=now)
+    ticket.resolution, ticket.resolution_channel, ticket.resolved_by = note, channel, by
+    if not ticket.first_response_at:
+        ticket.first_response_at = now
+    ticket.save()
+    close(request, ticket, by)
+    case = Case.objects.filter(lead=ticket.lead).first()
+    if case:
+        CaseEvent.objects.create(case=case, kind='support', by=by, text=f'Ticket {ticket.ticket_id} resolved by {by.full_name} · {channel}: {note}')
+    if ticket.raised_by and ticket.raised_by != by and ticket.raised_by.role != Role.CLIENT:
+        Notification.objects.create(recipient=ticket.raised_by, lead=ticket.lead,
+                                    text=f'Your ticket {ticket.ticket_id} ({ticket.lead.name}) was resolved by {by.full_name}'[:300])
+    audit.record(request, 'ticket.resolve', f'Resolved a ticket with a note ({channel})', about(ticket))
+
+
 def reopen(request, ticket, by):
     _require_work(by)
     if ticket.status == Ticket.Status.OPEN:
         return
     ticket.status, ticket.closed_at = Ticket.Status.OPEN, None
+    ticket.resolution, ticket.resolution_channel, ticket.resolved_by = '', '', None
     ticket.save()
     TicketMessage.objects.create(ticket=ticket, kind=TicketMessage.Kind.SYSTEM, by=by, text=f'Reopened by {by.full_name}')
     audit.record(request, 'ticket.reopen', 'Reopened a ticket', about(ticket))

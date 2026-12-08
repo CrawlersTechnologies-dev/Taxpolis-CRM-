@@ -14,7 +14,7 @@ from cases.models import Case
 from securedata.permissions import lead_for
 
 from . import services
-from .models import CATEGORIES, CHANNELS, PRIORITIES, Ticket
+from .models import CATEGORIES, CHANNELS, PRIORITIES, RESOLVE_CHANNELS, Ticket
 from .permissions import can_raise, can_work, visible_tickets
 
 HOUR = timedelta(hours=1)
@@ -41,7 +41,14 @@ def summary(t, now):
         'raised_by': raised_label(t), 'created_at': t.created_at, 'first_response_at': t.first_response_at,
         'sla_due': t.sla_due, 'csat': t.csat, 'csat_sent': t.csat_sent,
         'is_new': t.status == 'open' and not t.first_response_at and now - t.created_at < 3 * HOUR,
+        'resolution': resolution_json(t),
     }
+
+
+def resolution_json(t):
+    if t.status != Ticket.Status.CLOSED or not t.resolution:
+        return None
+    return {'note': t.resolution, 'channel': t.resolution_channel, 'by': t.resolved_by.full_name if t.resolved_by else '', 'at': t.closed_at}
 
 
 def detail(t, user, now):
@@ -59,7 +66,7 @@ def detail(t, user, now):
 
 
 def get_ticket(request, ticket_id):
-    qs = visible_tickets(request.user, Ticket.objects.select_related('lead', 'owner', 'raised_by'))
+    qs = visible_tickets(request.user, Ticket.objects.select_related('lead', 'owner', 'raised_by', 'resolved_by'))
     ticket = qs.filter(ticket_id=ticket_id.upper()).first()
     if not ticket:
         raise Http404  # we don't say whether it exists
@@ -107,7 +114,7 @@ class TicketListView(APIView):
         from django.db.models import Avg, DurationField, ExpressionWrapper, F
         now = timezone.now()
         me = request.user
-        base = visible_tickets(me, Ticket.objects.select_related('lead', 'owner', 'raised_by')).annotate(due=due_expr())
+        base = visible_tickets(me, Ticket.objects.select_related('lead', 'owner', 'raised_by', 'resolved_by')).annotate(due=due_expr())
         q = request.query_params.get('q', '').strip()
         if q:
             base = base.filter(Q(ticket_id__icontains=q) | Q(subject__icontains=q) | Q(lead__name__icontains=q) | Q(lead__lead_id__icontains=q))
@@ -162,7 +169,7 @@ class TicketMetaView(APIView):
     def get(self, request):
         owners = Profile.objects.filter(role__in=services.OWNER_ROLES).exclude(status=Profile.Status.DEACTIVATED).order_by('full_name')
         return Response({
-            'channels': CHANNELS, 'categories': CATEGORIES, 'priorities': PRIORITIES, 'teams': list(services.TASK_TEAMS),
+            'channels': CHANNELS, 'resolve_channels': RESOLVE_CHANNELS, 'categories': CATEGORIES, 'priorities': PRIORITIES, 'teams': list(services.TASK_TEAMS),
             'owners': [person(p) for p in owners], 'can_raise': can_raise(request.user), 'can_work': can_work(request.user),
         })
 
@@ -205,6 +212,11 @@ class TicketReplyView(_Action):
 class TicketCloseView(_Action):
     def run(self, request, ticket, data):
         services.close(request, ticket, request.user)
+
+
+class TicketResolveView(_Action):
+    def run(self, request, ticket, data):
+        services.resolve(request, ticket, request.user, str(data.get('channel') or ''), str(data.get('note') or ''))
 
 
 class TicketReopenView(_Action):

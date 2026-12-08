@@ -164,7 +164,8 @@ def message_json(m):
 def ticket_json(t):
     msgs = [m for m in t.messages.select_related('by') if m.kind != TicketMessage.Kind.SYSTEM]
     return {'id': t.ticket_id, 'category': t.category, 'subject': t.subject, 'status': 'resolved' if t.status == Ticket.Status.CLOSED else (
-        'replied' if any(m.kind == TicketMessage.Kind.AGENT for m in msgs) else 'open'), 'created_at': t.created_at, 'messages': [message_json(m) for m in msgs]}
+        'replied' if any(m.kind == TicketMessage.Kind.AGENT for m in msgs) else 'open'), 'created_at': t.created_at, 'messages': [message_json(m) for m in msgs],
+            'resolution': {'note': t.resolution, 'at': t.closed_at} if t.status == Ticket.Status.CLOSED and t.resolution else None}
 
 
 def check_text(text, what):
