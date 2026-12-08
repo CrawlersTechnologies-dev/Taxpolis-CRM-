@@ -79,7 +79,8 @@ class SimulateSmsView(APIView):
 
 
 def _call_json(c):
-    return {'id': str(c.id), 'status': c.status, 'simulated': c.simulated, 'seconds': c.seconds, 'minutes': c.minutes, 'last4': c.last4}
+    return {'id': str(c.id), 'status': c.status, 'simulated': c.simulated, 'seconds': c.seconds, 'minutes': c.minutes, 'last4': c.last4,
+            'on_hold': bool(c.held_at), 'hold_seconds': c.hold_seconds}
 
 
 class CallStartSerializer(serializers.Serializer):
@@ -144,6 +145,62 @@ class CallEndView(APIView):
             return Response(_call_json(call))
         call.ended_at = timezone.now()
         call.status = TelCall.Status.ENDED if call.answered_at else TelCall.Status.NO_ANSWER
-        call.save(update_fields=['ended_at', 'status'])
+        _release_hold(call, call.ended_at)
+        call.save(update_fields=['ended_at', 'status', 'held_at', 'hold_seconds'])
         audit.record(request, 'call.end', f'Ended a browser-phone call ({call.get_status_display().lower()}, {call.seconds} s)', f'{call.lead.lead_id} \u00b7 {call.lead.name}')
         return Response(_call_json(call))
+
+
+def _release_hold(call, at):
+    if call.held_at:
+        call.hold_seconds += max(0, int((at - call.held_at).total_seconds()))
+        call.held_at = None
+
+
+def _live_call(request, call_id):
+    call = _own_call(request, call_id)
+    if call.status != TelCall.Status.CONNECTED or call.ended_at:
+        raise ValidationError('This works only while the call is connected.')
+    return call
+
+
+class CallHoldView(APIView):
+    """Put the client on hold, or bring them back ({'on': true|false}). The server keeps the time on hold."""
+
+    def post(self, request, call_id):
+        call = _live_call(request, call_id)
+        on = request.data.get('on') in (True, 'true', '1', 1)
+        if on == bool(call.held_at):
+            return Response(_call_json(call))
+        try:
+            provider.call_control(call, 'hold' if on else 'resume')
+        except provider.ProviderError as err:
+            raise ValidationError(str(err))
+        now = timezone.now()
+        if on:
+            call.held_at = now
+        else:
+            _release_hold(call, now)
+        call.save(update_fields=['held_at', 'hold_seconds'])
+        return Response(_call_json(call))
+
+
+KEYPAD = set('0123456789*#')
+
+
+class CallDigitsView(APIView):
+    """Keypad tones on a connected call (an IRS or bank phone menu, an extension). The digits are passed on and never saved or logged:
+    they can be an account number."""
+
+    def post(self, request, call_id):
+        call = _live_call(request, call_id)
+        digits = str(request.data.get('digits', ''))
+        if not 1 <= len(digits) <= 20 or not set(digits) <= KEYPAD:
+            raise ValidationError('Use the keypad: 0 to 9, * and #.')
+        if call.held_at:
+            raise ValidationError('Take the call off hold first.')
+        try:
+            provider.call_control(call, 'digits', digits)
+        except provider.ProviderError as err:
+            raise ValidationError(str(err))
+        return Response({'ok': True})
