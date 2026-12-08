@@ -138,3 +138,38 @@ class AllBoardsTests(BoardTests):
         self.assertEqual(self.get('boards/all?period=7').json()['period'], '7')
         for who in (self.anita, self.support, self.compliance):
             self.assertEqual(self.get('boards/all', who).status_code, 403)
+
+
+class PersonPopupTests(HrTestCase):
+    """Owner clicks a person on Team report, Employee health or Scorecards: numbers, attendance, tasks and recent work."""
+    get = BoardTests.get
+    paid_case = BoardTests.paid_case
+
+    def test_an_agents_numbers_attendance_tasks_and_recent_work(self):
+        from cases.models import CaseEvent
+        from work.models import Task
+        now = timezone.now()
+        case = self.paid_case()
+        CaseEvent.objects.create(case=case, kind='agent', by=self.anita, text='Sent the document link')
+        Attendance.objects.create(profile=self.anita, date=timezone.localdate(), clock_in=now - timedelta(hours=2), late_minutes=15)
+        Task.objects.create(title='Call back', assignee=self.anita, due_at=now - timedelta(hours=1))
+        Task.objects.create(title='Later', assignee=self.anita, due_at=now + timedelta(days=1))
+        d = self.get(f'owner/people/{self.anita.pk}').json()
+        self.assertEqual((d['name'], d['team']), ('Anita K.', 'Agents'))
+        nums = {n['key']: n['value'] for n in d['numbers']}
+        self.assertEqual((nums['links'], nums['rev']), (1, 100.0))
+        self.assertEqual((d['today']['state'], d['today']['late']), ('working', 15))
+        self.assertEqual((d['month']['days'], d['month']['late']), (1, 1))
+        self.assertEqual((d['open_tasks'], d['overdue']), (2, 1))
+        self.assertEqual(d['recent'][0], {'case': case.case_id, 'client': self.lead_a.name, 'text': 'Sent the document link', 'at': d['recent'][0]['at']})
+
+    def test_someone_not_clocked_in_and_without_a_team_board(self):
+        d = self.get(f'owner/people/{self.hr_person.pk}').json()
+        self.assertEqual((d['numbers'], d['today']['state'], d['recent']), ([], 'none', []))
+
+    def test_only_the_owner_and_never_a_client(self):
+        self.assertEqual(self.get(f'owner/people/{self.anita.pk}', self.anita).status_code, 403)
+        self.assertEqual(self.get(f'owner/people/{self.anita.pk}', self.support).status_code, 403)
+        self.assertEqual(self.get('owner/people/999999').status_code, 404)
+        client = self.person(Role.CLIENT, 'Kavita C.')
+        self.assertEqual(self.get(f'owner/people/{client.pk}').status_code, 404)

@@ -73,3 +73,15 @@ class HealthView(APIView):
     def get(self, request):
         owner_only(request.user)
         return Response({'rows': stats.health(timezone.now()), 'teams': [{'key': k, 'label': v[2]} for k, v in stats.TEAMS.items()]})
+
+
+class PersonView(APIView):
+    """The Owner clicks a person on Team report, Employee health or Scorecards: their numbers, attendance and recent work."""
+
+    def get(self, request, pk):
+        owner_only(request.user)
+        from accounts.models import Profile, Role
+        p = Profile.objects.filter(pk=pk).exclude(role=Role.CLIENT).first()
+        if not p:
+            raise NotFound('Person not found.')
+        return Response(stats.person(p, request.user, timezone.now()))
