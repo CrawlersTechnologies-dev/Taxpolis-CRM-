@@ -108,6 +108,8 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     extensionFiled = serializers.BooleanField(source='extension_filed', read_only=True)
     billDisposition = serializers.CharField(source='bill_disposition', read_only=True)
     billRemarks = serializers.JSONField(source='bill_remarks', read_only=True)
+    billLog = serializers.JSONField(source='bill_log', read_only=True)
+    billNextAt = serializers.DateTimeField(source='bill_next_at', read_only=True)
 
     class Meta:
         model = Case
@@ -115,7 +117,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'est', 'invoice', 'esign', 'filing', 'irs',
-            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'returnKind', 'extensionFiled', 'billDisposition', 'billRemarks', 'taxYear', 'family', 'friendOff'
+            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'returnKind', 'extensionFiled', 'billDisposition', 'billRemarks', 'billLog', 'billNextAt', 'taxYear', 'family', 'friendOff'
         ]
 
     def get_oldFileNos(self, obj):

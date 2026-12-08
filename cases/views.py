@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -11,6 +14,7 @@ from accounts.models import Profile, Role
 from accounts.roleperms import has
 from audit import core as audit
 from leads.models import Lead
+from securedata.scan import sensitive_kind
 
 from . import filetypes, listing, services
 from .models import BILL_DISPOSITIONS, Case, CaseEvent, CaseStatus, DocField
@@ -461,6 +465,8 @@ class CaseBillingNoteView(APIView):
             raise PermissionDenied('Only Billing can update this.')
         case = get_case(request, case_id)
         d = request.data
+        if d.get('response'):
+            return self.log_response(request, case, d)
         did = []
         if 'disposition' in d:
             v = (d.get('disposition') or '').strip()
@@ -481,6 +487,47 @@ class CaseBillingNoteView(APIView):
         case.save(update_fields=['bill_disposition', 'bill_remarks', 'updated_at'])
         audit.record(request, 'case.billing_note', 'Billing updated a file: ' + ', '.join(did), f'{case.case_id} · {case.lead.name}')
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+    @transaction.atomic
+    def log_response(self, request, case, d):
+        """Log response (as in the prototype): what the client said, a note and when to follow up. "Will pay on date" needs the date.
+        Sets the file's disposition, keeps the response on the file, writes the case history and gives Billing a follow-up task."""
+        from django.utils.dateparse import parse_datetime
+        from work.models import Task
+        u = request.user
+        if case.status not in (CaseStatus.BILLING, CaseStatus.INVOICED, CaseStatus.PAID):
+            raise ValidationError('Responses are logged while the file is with Billing, invoiced or paid.')
+        st = (d.get('disposition') or '').strip()
+        if st not in BILL_DISPOSITIONS:
+            raise ValidationError('Choose the client’s response.')
+        note = str(d.get('note') or '').strip()
+        if len(note) > 300:
+            raise ValidationError('Keep the note under 300 characters.')
+        if sensitive_kind(note):
+            raise ValidationError('The note seems to contain an SSN or account number. Remove it.')
+        raw = str(d.get('next_at') or '').strip()
+        nxt = parse_datetime(raw) if raw else None
+        if raw and (not nxt or timezone.is_naive(nxt)):
+            raise ValidationError('Pick a valid follow-up date and time.')
+        if st == 'willpay' and not nxt:
+            raise ValidationError('Pick the date they said they will pay.')
+        now = timezone.now()
+        if nxt and nxt < now - timedelta(minutes=5):
+            raise ValidationError('The follow-up date is in the past.')
+        label = BILL_DISPOSITIONS[st]
+        case.bill_disposition = st
+        case.bill_next_at = nxt
+        case.bill_log = ([{'st': st, 'label': label, 'note': note, 'next': nxt.isoformat() if nxt else None, 'by': u.full_name, 'at': now.isoformat()}] + list(case.bill_log or []))[:50]
+        if note:
+            case.bill_remarks = (list(case.bill_remarks or []) + [{'by': u.full_name, 'text': note, 'at': int(now.timestamp() * 1000)}])[-50:]
+        case.save(update_fields=['bill_disposition', 'bill_next_at', 'bill_log', 'bill_remarks', 'updated_at'])
+        when = timezone.localtime(nxt).strftime('%b %d, %I:%M %p') if nxt else ''
+        CaseEvent.objects.create(case=case, kind='payment', by=u, at=now,
+                                 text=f'Billing response: {label}' + (f' · {note}' if note else '') + (f' · follow up {when}' if nxt else ''))
+        if nxt:
+            Task.objects.create(title=f'Follow up {case.lead.name}: {label}'[:200], assignee=u, role=Role.BILLING, lead=case.lead, due_at=nxt)
+        audit.record(request, 'case.billing_response', f'Billing logged a response: {label}', f'{case.case_id} · {case.lead.name}')
+        return Response(CaseDetailSerializer(get_case(request, case.case_id)).data)
 
 
 class CaseCpaBackView(APIView):

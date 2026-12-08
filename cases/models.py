@@ -103,6 +103,8 @@ class Case(models.Model):
     extension_filed = models.BooleanField(default=False)  # the client's extension (Form 4868) has been filed
     bill_disposition = models.CharField(max_length=20, blank=True)  # what Billing last agreed with the client (see BILL_DISPOSITIONS); empty = not set
     bill_remarks = models.JSONField(default=list, blank=True)  # Billing's remarks on this file: [{by, text, at}], newest last
+    bill_log = models.JSONField(default=list, blank=True)  # Billing's logged responses: [{st, note, next, by, at}], newest first
+    bill_next_at = models.DateTimeField(null=True, blank=True)  # when Billing follows up next (from the last logged response)
     cpa_back = models.JSONField(null=True, blank=True)  # the CPA sent the file back to Process: who, why, remarks, documents, what they want done
     docs_in_at = models.DateTimeField(null=True, blank=True)  # the client submitted from the link and the agent has not yet sent it to Process
     docs_in_count = models.PositiveSmallIntegerField(default=0)
