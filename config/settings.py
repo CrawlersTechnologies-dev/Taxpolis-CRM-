@@ -254,7 +254,7 @@ REST_FRAMEWORK = {
         'accounts.permissions.ClientsOnlyWhereAllowed',
     ],
     # Only views that name a throttle scope are limited (the public upload page).
-    'DEFAULT_THROTTLE_RATES': {'upload_page': '300/hour', 'upload_file': '60/hour'},
+    'DEFAULT_THROTTLE_RATES': {'upload_page': '300/hour', 'upload_file': '60/hour', 'ref_open': '120/hour'},
 }
 
 

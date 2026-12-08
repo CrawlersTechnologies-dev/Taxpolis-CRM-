@@ -103,6 +103,17 @@ class ReferralAsk(models.Model):
         ordering = ['-at', '-id']
 
 
+class ReferralOpen(models.Model):
+    """Someone opened a client's referral link (the sign-up page with ?ref=CODE). Counted once per browser visit;
+    nothing about the visitor is kept. Gives the Referrals page its "Link opens" numbers."""
+
+    case = models.ForeignKey('cases.Case', on_delete=models.CASCADE, related_name='referral_opens')
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-at', '-id']
+
+
 class BillingCall(models.Model):
     """A call Billing made (or tried) to a client about the estimate, a payment or bank details. Logged by hand after the call."""
 

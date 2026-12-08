@@ -116,7 +116,43 @@ class DialerTests(LeadApiTestCase):
         d = self.get('agent-referrals').json()
         self.assertEqual([(x['name'], x['via']) for x in d['added']], [('Fred Friend', 'WhatsApp')])
         self.assertEqual(d['referred'][0]['agent'], 'Anita K.')
-        self.assertEqual(d['by_agent'], [{'name': 'Anita K.', 'friends': 1, 'won': 0}])
+        anita = next(a for a in d['by_agent'] if a['name'] == 'Anita K.')
+        self.assertEqual((anita['friends'], anita['won'], anita['asks'], anita['me']), (1, 0, 0, True))
+        self.assertEqual(d['by_agent'][0]['name'], 'Anita K.')  # most signups first
+        self.assertEqual(d['added'][0]['agent'], 'Anita K.')
+
+    def test_the_leaderboard_lists_every_agent_but_my_clients_stay_mine(self):
+        from cases import services as case_services
+        case = case_services.get_or_create_case(self.lead_a, self.anita, '1040')[0]
+        case.status, case.ref_code = 'in_progress', 'ANI11'
+        case.save()
+        self.as_(self.anita).post('/api/leads/agent-referrals/ask', {'case': case.case_id, 'channel': 'SMS'}, format='json')
+        d = self.get('agent-referrals', self.dev).json()
+        self.assertEqual(d['clients'], [])  # Anita's client is not Dev's
+        self.assertFalse(d['all'])
+        board = {a['name']: a for a in d['by_agent']}
+        self.assertEqual(board['Anita K.']['asks'], 1)
+        self.assertFalse(board['Anita K.']['me'])
+
+    def test_opening_a_referral_link_is_counted_on_the_page_without_signing_in(self):
+        from billing.models import ReferralOpen
+        from cases import services as case_services
+        case = case_services.get_or_create_case(self.lead_a, self.anita, '1040')[0]
+        case.status, case.ref_code = 'in_progress', 'ANI11'
+        case.save()
+        self.client.credentials()  # nobody signed in: the public sign-up page
+        self.assertEqual(self.client.post('/api/portal/ref-open', {'code': 'ani11'}, format='json').status_code, 204)
+        self.assertEqual(self.client.post('/api/portal/ref-open', {'code': 'NOPE'}, format='json').status_code, 204)  # same answer, nothing saved
+        self.assertEqual(ReferralOpen.objects.count(), 1)
+        d = self.get('agent-referrals').json()
+        self.assertEqual((d['kpis']['opens'], d['kpis']['asks']), (1, 0))
+        # opens after the last ask show beside it
+        self.as_(self.anita).post('/api/leads/agent-referrals/ask', {'case': case.case_id, 'channel': 'WhatsApp'}, format='json')
+        self.client.credentials()
+        self.client.post('/api/portal/ref-open', {'code': 'ANI11'}, format='json')
+        d = self.get('agent-referrals').json()
+        self.assertEqual((d['kpis']['opens'], d['kpis']['asks']), (2, 1))
+        self.assertEqual(d['clients'][0]['last_asked']['opens'], 1)
 
     def test_an_agent_records_asking_a_client_to_refer_and_the_screen_shows_when(self):
         from cases import services as case_services
