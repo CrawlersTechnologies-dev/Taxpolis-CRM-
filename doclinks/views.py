@@ -64,7 +64,9 @@ def page_json(link):
              'accept': sorted(cases_services.accepted_types(d.name))}
             for d in case.docs.all()]
     return {'client': case.lead.name.split()[0], 'tax_year': case.tax_year, 'return_type': case.return_type, 'can_upload': services.can_upload(case),
-            'docs': docs, 'needed': services.still_needed(case), 'questionnaire_complete': is_complete(case), 'expires_at': link.expires_at, 'max_mb': services.MAX_BYTES // (1024 * 1024)}
+            'docs': docs, 'needed': services.still_needed(case),
+            'questions': [{'id': q.pk, 'label': q.label, 'kind': q.kind, 'help': q.help, 'options': q.options, 'required': q.required, 'value': q.value} for q in case.questions.all()],
+            'questions_left': services.questions_left(case), 'questionnaire_complete': is_complete(case), 'expires_at': link.expires_at, 'max_mb': services.MAX_BYTES // (1024 * 1024)}
 
 
 class UploadPageView(PublicView):
@@ -115,6 +117,20 @@ class AddDocView(PublicView):
             return err
         doc = services.add_client_document(link.case, request.data.get('name'))
         audit.record(request, 'doclink.add_doc', 'Client added a document to send', f'{link.case.case_id} · {doc.name}', user=None, label=f'Client · {link.case.lead.name}')
+        return Response(page_json(services.resolve(token)))
+
+
+class AnswersView(PublicView):
+    """The client answers the questions on their link (Admin → Document fields). Saved as they go; Submit needs the required ones."""
+    throttle_scope = 'upload_file'
+
+    def post(self, request, token):
+        link, err = self.link_or_error(token)
+        if err:
+            return err
+        changed = services.save_answers(link.case, request.data.get('answers'))
+        if changed:
+            audit.record(request, 'doclink.answers', 'Client answered link questions', f'{link.case.case_id} · {", ".join(changed)[:150]}', user=None, label=f'Client · {link.case.lead.name}')
         return Response(page_json(services.resolve(token)))
 
 

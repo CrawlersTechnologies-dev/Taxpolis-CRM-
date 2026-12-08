@@ -63,7 +63,8 @@ class CaseQuestionnaireView(APIView):
             audit.record(request, 'questionnaire.reveal', 'Viewed full SSN numbers in the questionnaire', f'{case.case_id} · {case.lead.name}', result='alert')
         else:
             audit.record(request, 'questionnaire.view', 'Viewed the questionnaire', f'{case.case_id} · {case.lead.name}')
-        return Response({'questionnaire': view, 'can_reveal': request.user.role in REVEAL_ROLES})
+        link_questions = [{'label': q.label, 'kind': q.kind, 'required': q.required, 'value': q.value, 'answered_at': q.answered_at} for q in case.questions.all()]
+        return Response({'questionnaire': view, 'can_reveal': request.user.role in REVEAL_ROLES, 'link_questions': link_questions})
 
 
 # ---- the client's own portal sheet ----

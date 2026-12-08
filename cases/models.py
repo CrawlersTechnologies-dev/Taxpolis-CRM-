@@ -323,7 +323,11 @@ class DocField(models.Model):
     Existing cases keep the documents they were already given; changes here apply to new links.
     """
 
+    KINDS = [('file', 'Document upload'), ('text', 'Short text'), ('number', 'Number'), ('date', 'Date'), ('select', 'Dropdown')]
+
     name = models.CharField(max_length=60, unique=True)
+    kind = models.CharField(max_length=10, choices=KINDS, default='file')  # a document to upload, or a question the client answers
+    options = models.JSONField(default=list, blank=True)  # the choices of a dropdown question
     help = models.CharField(max_length=200, blank=True)  # may use {year} and {prev} for the tax year and the one before
     required = models.BooleanField(default=True)  # an optional document never holds up Submit
     auto = models.CharField(max_length=10, default='none')
@@ -337,3 +341,25 @@ class DocField(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class CaseQuestion(models.Model):
+    """A question from Admin → Document fields that this case's upload link asks, and the client's answer.
+    Copied when the link is made, so later changes to the field don't change what this client was asked."""
+
+    case = models.ForeignKey(Case, on_delete=models.CASCADE, related_name='questions')
+    field = models.ForeignKey(DocField, null=True, blank=True, on_delete=models.SET_NULL, related_name='asked')
+    label = models.CharField(max_length=60)
+    kind = models.CharField(max_length=10)
+    help = models.CharField(max_length=200, blank=True)
+    options = models.JSONField(default=list, blank=True)
+    required = models.BooleanField(default=True)
+    value = models.CharField(max_length=200, blank=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return f'{self.case_id}: {self.label}'

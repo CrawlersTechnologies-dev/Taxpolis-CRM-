@@ -25,13 +25,13 @@ DOC_LIBRARY = [
 
 def library_names():
     """The documents agents can pick from: the active document fields (or the built-in list if none have been set up)."""
-    names = list(DocField.objects.filter(active=True).values_list('name', flat=True))
+    names = list(DocField.objects.filter(active=True, kind='file').values_list('name', flat=True))
     return names or DOC_LIBRARY
 
 
 def docs_for_return(return_type: str):
     """Initial checklist of documents for a return type: every active field that is added to all links, or to this kind of return."""
-    fields = DocField.objects.filter(active=True)
+    fields = DocField.objects.filter(active=True, kind='file')
     if not fields.exists():  # nothing set up yet: the built-in rules
         docs = ['W-2', 'Passport / visa (I-797)']
         if 'FBAR' in return_type:
@@ -39,23 +39,40 @@ def docs_for_return(return_type: str):
         if 'Business' in return_type:
             docs.extend(['Business P&L', '1099-NEC'])
         return docs + ['Prior-year return']
-    return [f.name for f in fields if f.auto == 'all' or (f.auto == 'tags' and any(re.search(re.escape(t), return_type or '', re.I) for t in f.tags))]
+    return [f.name for f in fields if applies(f, return_type)]
+
+
+def applies(field, return_type):
+    """Is this field added to a new link for this return type by itself?"""
+    return field.auto == 'all' or (field.auto == 'tags' and any(re.search(re.escape(t), return_type or '', re.I) for t in field.tags))
+
+
+def add_link_questions(case):
+    """The questions from Admin → Document fields that apply to this case's return type, copied onto the case for the client to answer."""
+    from .models import CaseQuestion
+    for i, f in enumerate(f for f in DocField.objects.filter(active=True).exclude(kind='file') if applies(f, case.return_type)):
+        try:
+            help_text = f.help.format(year=case.tax_year, prev=case.tax_year - 1)
+        except (KeyError, IndexError, ValueError):  # a stray { in the help text: show it as written
+            help_text = f.help
+        CaseQuestion.objects.create(case=case, field=f, label=f.name, kind=f.kind, help=help_text,
+                                    options=list(f.options), required=f.required, order=i)
 
 
 def is_optional(name):
     """Whether a document of this name may stay missing: its field says so (or, with no field, the built-in list does)."""
-    field = DocField.objects.filter(name__iexact=name).first()
+    field = DocField.objects.filter(name__iexact=name, kind='file').first()
     return (not field.required) if field else name.lower() in OPTIONAL_DOCS
 
 
 def help_for(name, year):
-    field = DocField.objects.filter(name__iexact=name).first()
+    field = DocField.objects.filter(name__iexact=name, kind='file').first()
     return field.help.format(year=year, prev=year - 1) if field and field.help else None
 
 
 def accepted_types(name):
     """The file types allowed for a document (every type when it has no field of its own)."""
-    field = DocField.objects.filter(name__iexact=name).first()
+    field = DocField.objects.filter(name__iexact=name, kind='file').first()
     return set(field.accept) if field and field.accept else {'PDF', 'JPG', 'PNG'}
 
 
@@ -96,6 +113,7 @@ def get_or_create_case(lead, by, return_type='Federal + State', docs=None):
     # Initial checklist
     for name in (clean_doc_names(docs) or docs_for_return(return_type)):
         CaseDocument.objects.create(case=case, name=name, status=DocStatus.MISSING, optional=is_optional(name))
+    add_link_questions(case)
 
     CaseEvent.objects.create(
         case=case,

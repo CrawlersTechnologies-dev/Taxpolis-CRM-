@@ -113,3 +113,72 @@ class DocFieldTests(APITestCase):
         self.assertEqual(services.docs_for_return('1040 + FBAR'), ['W-2', 'Passport / visa (I-797)', 'India bank balances (FBAR)', 'Prior-year return'])
         self.assertIn('W-2', services.library_names())
         self.assertTrue(services.is_optional('Prior-year return'))
+
+
+@override_settings(PRIVATE_FILES_DIR=Path(tempfile.mkdtemp(prefix='tx-private-')))
+class LinkQuestionTests(DocFieldTests.__bases__[0]):
+    """Admin → Document fields can also hold questions (text, number, date, dropdown) that the upload link asks."""
+
+    setUp, call, lead = DocFieldTests.setUp, DocFieldTests.call, DocFieldTests.lead
+
+    def q(self, **kw):
+        body = {'name': 'Months in the US', 'kind': 'number', 'help': 'In {year}', 'auto': 'all', 'required': True, **kw}
+        return self.call(self.owner, 'post', '/api/admin/doc-fields', body)
+
+    def link(self, n, ret='1040'):
+        case, _ = services.get_or_create_case(self.lead(n), self.agent, ret)
+        token = re.search(r'upload=(\S+)', self.call(self.agent, 'post', f'/api/cases/{case.case_id}/doc-link').json()['url']).group(1)
+        return case, token
+
+    def test_owner_adds_questions_and_they_stay_out_of_the_document_lists(self):
+        self.assertEqual(self.q().status_code, 201)
+        r = self.q(name='Bought Marketplace insurance?', kind='select', options=['Yes', 'No', 'yes', ' '], auto='tags', tags=['FBAR'])
+        f = next(x for x in r.json()['fields'] if x['name'] == 'Bought Marketplace insurance?')
+        self.assertEqual((f['kind'], f['options'], f['accept'], f['auto_text']), ('select', ['Yes', 'No'], [], 'FBAR returns'))
+        self.assertNotIn('Months in the US', services.library_names())
+        self.assertNotIn('Months in the US', services.docs_for_return('1040'))
+        self.assertTrue(AuditEntry.objects.filter(event='Added a client question').exists())
+
+    def test_bad_questions_are_refused(self):
+        self.assertEqual(self.q(kind='select', options=['Only one']).status_code, 400)
+        self.assertEqual(self.q(auto='none').status_code, 400)  # a question is asked on every link or some return types
+        self.assertEqual(self.q(kind='photo').status_code, 400)
+        self.q()
+        self.assertEqual(self.q(name='months in the us').status_code, 400)
+
+    def test_new_links_ask_the_questions_that_apply_and_the_client_answers(self):
+        self.q()
+        self.q(name='Moved on', kind='date', required=False)
+        self.q(name='Marketplace?', kind='select', options=['Yes', 'No'], auto='tags', tags=['FBAR'])
+        case, token = self.link(1)
+        public = APIClient()
+        page = public.get('/api/upload/' + token).json()
+        self.assertEqual([x['label'] for x in page['questions']], ['Months in the US', 'Moved on'])  # no FBAR question on a 1040
+        self.assertEqual((page['questions'][0]['help'], page['questions_left']), (f'In {case.tax_year}', 1))
+        ids = {x['label']: x['id'] for x in page['questions']}
+        for bad in ({ids['Months in the US']: 'twelve'}, {ids['Moved on']: '2025-13-40'}, {'999999': '1'}):
+            self.assertEqual(public.post(f'/api/upload/{token}/answers', {'answers': bad}, format='json').status_code, 400)
+        r = public.post(f'/api/upload/{token}/answers', {'answers': {ids['Months in the US']: '8', ids['Moved on']: '2025-04-01'}}, format='json')
+        self.assertEqual((r.status_code, r.json()['questions_left']), (200, 0))
+        self.assertTrue(AuditEntry.objects.filter(action='doclink.answers').exists())
+        # the team sees them on the case
+        staff = self.call(self.owner, 'get', f'/api/cases/{case.case_id}/questionnaire').json()['link_questions']
+        self.assertEqual([(x['label'], x['value']) for x in staff], [('Months in the US', '8'), ('Moved on', '2025-04-01')])
+        # an FBAR return gets the FBAR question
+        _, token2 = self.link(2, '1040 + FBAR')
+        self.assertIn('Marketplace?', [x['label'] for x in public.get('/api/upload/' + token2).json()['questions']])
+
+    def test_submit_waits_for_required_answers(self):
+        self.q()
+        case, token = self.link(3)
+        r = APIClient().post(f'/api/upload/{token}/submit')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('answer every required question', str(r.json()))
+
+    def test_changing_a_question_does_not_change_what_was_already_asked(self):
+        fid = next(x['id'] for x in self.q().json()['fields'] if x['name'] == 'Months in the US')
+        case, _ = self.link(4)
+        self.call(self.owner, 'put', f'/api/admin/doc-fields/{fid}', {'name': 'Months abroad', 'kind': 'number', 'auto': 'all'})
+        self.assertEqual(case.questions.get().label, 'Months in the US')
+        r = self.call(self.owner, 'put', f'/api/admin/doc-fields/{fid}', {'name': 'Months abroad', 'kind': 'file', 'accept': ['PDF'], 'auto': 'all'})
+        self.assertEqual(r.status_code, 400)  # already asked on a link: can't turn into a document

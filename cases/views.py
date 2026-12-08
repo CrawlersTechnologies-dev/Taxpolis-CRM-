@@ -114,7 +114,7 @@ class CaseMetaView(APIView):
             'cpas': [{'id': c.id, 'name': c.full_name, 'next_file_no': services.next_file_no(services.firm_for(c))} for c in cpas],
             'doc_library': services.library_names(),
             'file_types': filetypes.all_types(),
-            'doc_fields': [{'name': f.name, 'auto': f.auto, 'tags': f.tags, 'required': f.required} for f in DocField.objects.filter(active=True)],
+            'doc_fields': [{'name': f.name, 'auto': f.auto, 'tags': f.tags, 'required': f.required} for f in DocField.objects.filter(active=True, kind='file')],
         })
 
 
