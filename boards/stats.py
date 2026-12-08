@@ -41,7 +41,10 @@ def agent(u, since):
     from cases.models import Case
     from filing.models import CaseFiling
     from leads.models import Lead, LeadCall
-    leads = Lead.objects.filter(Q(owner=u) | Q(second_agent=u), **_w(since, 'created_at')).count()
+    new_leads = Lead.objects.filter(Q(owner=u) | Q(second_agent=u), **_w(since, 'created_at'))
+    leads = new_leads.count()
+    # Conversion: of the new leads in the period, how many have become cases (got a file number). Like with like, so never over 100%.
+    won_new = new_leads.filter(case__file_no__isnull=False).distinct().count()
     notes = LeadCall.objects.filter(by=u, **_w(since, 'at'))
     cases = Case.objects.filter(agent=u, **_w(since, 'created_at'))
     pays = Payment.objects.filter(invoice__case__agent=u, **_w(since, 'at'))
@@ -49,7 +52,7 @@ def agent(u, since):
     return {'leads': leads, 'calls': notes.count(), 'reach': notes.values('lead').distinct().count(), 'links': cases.count(), 'conv': conv,
             'paid': pays.values('invoice__case').distinct().count(),
             'filed': CaseFiling.objects.filter(case__agent=u, **_w(since, 'filed_at')).count(),
-            'rev': _money(pays.aggregate(s=Sum('amount'))['s']), 'rate': round(conv / leads * 100, 1) if leads else None}
+            'rev': _money(pays.aggregate(s=Sum('amount'))['s']), 'won_new': won_new, 'rate': round(won_new / leads * 100, 1) if leads else None}
 
 
 def billing(u, since):
@@ -169,7 +172,7 @@ def kpis(team, rows, fee):
     t = lambda k: sum(r.get(k) or 0 for r in rows)
     if team == 'agents':
         leads, conv = t('leads'), t('conv')
-        return [{'l': 'Converted to cases', 'v': conv}, {'l': 'Conversion rate', 'v': f'{round(conv / leads * 100, 1)}%' if leads else '—', 'd': f'{leads} new leads'},
+        return [{'l': 'Converted to cases', 'v': conv}, {'l': 'Conversion rate', 'v': f'{round(t("won_new") / leads * 100, 1)}%' if leads else '—', 'd': f'{leads} new leads'},
                 {'l': 'Paying clients', 'v': t('paid'), 'd': f'${t("rev"):,.0f} collected' if fee else ''}, {'l': 'Calls made', 'v': t('calls'), 'd': f'{t("reach")} leads reached'}]
     if team == 'billing':
         return [{'l': 'Invoices sent', 'v': t('sent')}, {'l': 'Closings', 'v': t('close')}, {'l': 'Revenue collected', 'v': f'${t("rev"):,.0f}' if fee else '—'},

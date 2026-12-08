@@ -173,3 +173,22 @@ class PersonPopupTests(HrTestCase):
         self.assertEqual(self.get('owner/people/999999').status_code, 404)
         client = self.person(Role.CLIENT, 'Kavita C.')
         self.assertEqual(self.get(f'owner/people/{client.pk}').status_code, 404)
+
+
+class ConversionRateTests(HrTestCase):
+    """Conversion = of the new leads in the period, how many became cases. Old leads converting now count as converted, not in the rate."""
+
+    def test_old_leads_converting_now_cannot_push_the_rate_over_100(self):
+        from cases.models import Case
+        from leads.models import Lead
+        Lead.objects.filter(owner=self.anita).update(created_at=timezone.now() - timedelta(days=90))
+        old = Lead.objects.filter(owner=self.anita).first()
+        case = case_services.get_or_create_case(old, self.anita, '1040')[0]
+        Case.objects.filter(pk=case.pk).update(file_no='TP-9001')
+        new = Lead.objects.create(name='New Lead', phone='2145550199', email='new@example.com', source=old.source, owner=self.anita)
+        r = next(x for x in self.as_(self.owner).get('/api/boards/agents?period=30').json()['rows'] if x['id'] == self.anita.pk)
+        self.assertEqual((r['leads'], r['conv'], r['rate']), (1, 1, 0.0))  # before: 1 / 1 = 100%, and more old conversions went past 100
+        case2 = case_services.get_or_create_case(new, self.anita, '1040')[0]
+        Case.objects.filter(pk=case2.pk).update(file_no='TP-9002')
+        r = next(x for x in self.as_(self.owner).get('/api/boards/agents?period=30').json()['rows'] if x['id'] == self.anita.pk)
+        self.assertEqual((r['leads'], r['conv'], r['rate']), (1, 2, 100.0))
