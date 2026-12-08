@@ -90,6 +90,21 @@ class CaseListPagingTests(APITestCase):
         self.assertEqual((self.get(self.owner, '?returning=yes')['total'], self.get(self.owner, '?returning=no')['total']), (1, 2))
         self.assertEqual(self.get(self.owner, '?year=1999')['total'], 0)
 
+    def test_file_type_counts_and_the_business_group(self):
+        self.make('billing', file_types=['Standard'])
+        self.make('billing', file_types=['Standard', 'Business · LLC'])
+        self.make('billing', file_types=['Schedule C'])
+        self.make('billing', file_types=[])
+        self.make('link_shared', file_types=['Standard'])  # still waiting for documents: not on the tracker, so not counted
+        d = self.get(self.owner, '?exclude=link_shared&counts=1&type_counts=1')
+        c = d['file_type_counts']
+        self.assertEqual((c['Standard'], c['Business · LLC'], c['Schedule C'], c['__biz'], c['__none']), (2, 1, 1, 2, 1))
+        self.assertNotIn('file_type_counts', self.get(self.owner, '?counts=1'))  # only when asked
+        self.assertEqual(self.get(self.owner, '?exclude=link_shared&file_type=__biz')['total'], 2)
+        # an agent's numbers are about their own cases only
+        self.make('billing', agent=self.dev, file_types=['Standard'])
+        self.assertEqual(self.get(self.dev, '?counts=1&type_counts=1')['file_type_counts']['Standard'], 1)
+
     def test_the_number_of_database_queries_does_not_grow_with_the_number_of_cases(self):
         for _ in range(3):
             self.make('invoiced')

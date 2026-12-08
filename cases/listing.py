@@ -73,6 +73,42 @@ def chip_q(chip, user, now=None):
     return None
 
 
+BUSINESS = '__biz'  # the Business group in the file-type filter: any LLC / S-Corp / C-Corp file, or Schedule C
+
+
+def is_business(name):
+    return name.startswith('Business') or name == 'Schedule C'
+
+
+def business_types():
+    from .filetypes import all_types
+    return [t for t in all_types() if is_business(t)]
+
+
+def has_type(name):
+    """Cases whose file types include this name (on the `_ft` text of the list). A name with a character like "·" can be stored
+    as is or escaped (\u00b7), depending on the database, so both spellings are matched."""
+    import json
+    return Q(_ft__icontains=json.dumps(name, ensure_ascii=False)) | Q(_ft__icontains=json.dumps(name))
+
+
+def file_type_counts(qs, exclude=()):
+    """How many cases have each file type, the Business group, and no type yet: for the numbers in the File type filter."""
+    shown = qs.exclude(status__in=exclude) if exclude else qs
+    out = {}
+    biz = none = 0
+    for types in shown.values_list('file_types', flat=True):
+        types = types or []
+        if not types:
+            none += 1
+        for t in set(types):
+            out[t] = out.get(t, 0) + 1
+        if any(is_business(t) for t in types):
+            biz += 1
+    out[BUSINESS], out['__none'] = biz, none
+    return out
+
+
 def apply(qs, params, user):
     """Narrow the list by the query string: status, exclude, chip, file_type, returning, return_kind, extension, year, sort."""
     status = [s for s in (params.get('status') or '').split(',') if s]
@@ -89,7 +125,15 @@ def apply(qs, params, user):
     ft = (params.get('file_type') or '').strip()
     if ft:
         text = qs.annotate(_ft=Cast('file_types', TextField()))
-        qs = text.filter(_ft='[]') if ft == '__none' else text.filter(_ft__icontains='"' + ft.replace('"', '') + '"')
+        if ft == '__none':
+            qs = text.filter(_ft='[]')
+        elif ft == BUSINESS:
+            any_biz = Q(pk__in=[])
+            for name in business_types():
+                any_biz |= has_type(name)
+            qs = text.filter(any_biz)
+        else:
+            qs = text.filter(has_type(ft))
     ret = params.get('returning')
     if ret == 'yes':
         qs = qs.exclude(old_file_nos='')

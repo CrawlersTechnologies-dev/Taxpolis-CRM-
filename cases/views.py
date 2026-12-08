@@ -79,7 +79,10 @@ class CaseListView(APIView):
         if params.get('counts') == '1':
             from messaging.bulk import can_message_all
             out['can_message_all'] = can_message_all(request.user)
-            out['by_status'], out['chips'] = listing.counts(everything, request.user, [s for s in (params.get('exclude') or '').split(',') if s], filed=params.get('filed_counts') == '1')
+            excluded = [s for s in (params.get('exclude') or '').split(',') if s]
+            out['by_status'], out['chips'] = listing.counts(everything, request.user, excluded, filed=params.get('filed_counts') == '1')
+            if params.get('type_counts') == '1':
+                out['file_type_counts'] = listing.file_type_counts(everything, excluded)
         return Response(out)
 
 
