@@ -208,6 +208,31 @@ class AdminSignupsTests(SignupBase):
         self.assertEqual(self.call(self.owner, 'post', f'/api/admin/signups/{lid}/seen').status_code, 200)
         self.assertEqual(badge(), [2, 'red'])
 
+    def test_cards_count_every_sign_up_whatever_the_filters(self):
+        k = self.get(q='karthik', period='1').json()['kpis']
+        self.assertEqual((k['today'], k['week'], k['unassigned'], k['nocontact'], k['started'], k['started_pct'], k['referred'], k['unseen']), (3, 3, 3, 0, 0, 0, 0, 3))
+        r = self.get().json()['rows'][0]
+        self.assertTrue(r['verified'] and r['can_assign'])
+
+    def test_share_across_agents_gives_each_agent_a_fair_part(self):
+        ids = [r['lead_id'] for r in self.get().json()['rows']]
+        r = self.call(self.owner, 'post', '/api/admin/signups/assign', {'lead_ids': ids, 'agent': 'share'})
+        self.assertEqual(r.json()['assigned'], 3)
+        owners = sorted(Lead.objects.filter(lead_id__in=ids).values_list('owner__full_name', flat=True))
+        self.assertEqual(owners, ['Anita K.', 'Anita K.', 'Dev S.'])
+        self.assertFalse(any(x['can_assign'] for x in self.get().json()['rows']))
+        self.assertEqual(self.call(self.owner, 'post', '/api/admin/signups/assign', {'lead_ids': ids, 'agent': 'everyone'}).status_code, 400)
+
+    def test_the_detail_pop_up_shows_consent_and_activity_and_marks_it_seen(self):
+        lid = self.get().json()['rows'][0]['lead_id']
+        d = self.call(self.owner, 'get', f'/api/admin/signups/{lid}').json()
+        self.assertEqual((d['lead_id'], d['seen'], d['calls'], d['verified']), (lid, True, 0, True))
+        self.assertEqual(set(d['consent_by']), {'call', 'whatsapp', 'sms'})
+        self.assertIsInstance(d['activity'], list)
+        self.assertEqual(self.get().json()['kpis']['unseen'], 2)
+        self.assertEqual(self.call(self.owner, 'get', '/api/admin/signups/XX-0').status_code, 404)
+        self.assertEqual(self.call(self.agent, 'get', f'/api/admin/signups/{lid}').status_code, 403)
+
     def test_excel_export_is_logged_as_an_alert_and_formulas_stay_text(self):
         Lead.objects.filter(name='Client 0').update(name='=HYPERLINK("http://evil")')
         r = self.call(self.owner, 'get', '/api/admin/signups/export')
