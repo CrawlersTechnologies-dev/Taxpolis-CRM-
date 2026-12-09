@@ -150,8 +150,11 @@ class BreaksView(APIView):
         now = timezone.now()
         policy = BreakPolicy.get()
         rows = []
-        for e in Employee.objects.select_related('profile'):
-            b = calc.break_month(e, now=now, policy=policy)
+        people = list(Employee.objects.select_related('profile'))
+        calc.close_stale(now)
+        month_rows = calc.month_rows_bulk(people, calc.current_month(now))
+        for e in people:
+            b = calc.break_month(e, now=now, policy=policy, rows=month_rows[e.profile_id], stale_closed=True)
             rows.append({'id': e.emp_id, 'name': e.profile.full_name, **b})
         rows.sort(key=lambda r: -r['over'])
         return Response({'policy': policy_json(policy), 'rows': rows, 'month': calc.current_month(now)})
@@ -212,8 +215,10 @@ class LiveBoardView(APIView):
         for o in Ticket.objects.filter(status='open', owner__isnull=False).values_list('owner_id', flat=True):
             tickets[o] = tickets.get(o, 0) + 1
         on_leave = set(LeaveRequest.objects.filter(status='approved', from_date__lte=today, to_date__gte=today).values_list('profile_id', flat=True))
-        for e in Employee.objects.select_related('profile'):
-            status, row = calc.live_status(e, now)
+        people = list(Employee.objects.select_related('profile'))
+        live = calc.live_statuses(people, now)
+        for e in people:
+            status, row = live[e.pk]
             if not row and status in ('off', 'absent') and e.profile_id in on_leave:
                 status = 'leave'  # approved leave today, and not on the clock
             idle = bool(row and row.break_started and row.break_kind == attrules.IDLE_KIND)

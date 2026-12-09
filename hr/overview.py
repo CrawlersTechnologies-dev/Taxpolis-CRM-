@@ -46,8 +46,11 @@ class HrOverviewView(APIView):
         now = timezone.now()
         policy = BreakPolicy.get()
         employees = list(Employee.objects.select_related('profile'))
-        breaks = [(e, calc.break_month(e, now=now, policy=policy)) for e in employees]
-        statuses = [calc.live_status(e, now)[0] for e in employees]
+        calc.close_stale(now)  # once for everyone, not once per person
+        rows = calc.month_rows_bulk(employees, calc.current_month(now))
+        breaks = [(e, calc.break_month(e, now=now, policy=policy, rows=rows[e.profile_id], stale_closed=True)) for e in employees]
+        live = calc.live_statuses(employees, now)
+        statuses = [live[e.pk][0] for e in employees]
         items, unsent, month = todo_items(now, employees, policy, breaks)
         approved = [advances.row(a) for a in Advance.objects.filter(status='Approved').select_related('employee__profile', 'decided_by')]
         offers = Letter.objects.filter(kind='offer')

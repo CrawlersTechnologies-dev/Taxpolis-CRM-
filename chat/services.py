@@ -225,10 +225,10 @@ def notify_members(me, channel, message):
 
 
 def unread_total(me):
-    """How many chat messages are waiting for this person across all their chats (the sidebar counter)."""
+    """How many chat messages are waiting for this person across all their chats (the sidebar counter). One query."""
     if not can_chat(me):
         return 0
-    total = 0
-    for member in Member.objects.filter(profile=me):
-        total += member.channel.messages.filter(at__gte=member.last_read_at).exclude(by=me).exclude(by__isnull=True).count()
-    return total
+    from django.db.models import F, OuterRef, Subquery
+    last_read = Member.objects.filter(profile=me, channel=OuterRef('channel')).values('last_read_at')[:1]
+    return (Message.objects.filter(channel__members__profile=me).annotate(read_to=Subquery(last_read))
+            .filter(at__gte=F('read_to')).exclude(by=me).exclude(by__isnull=True).count())

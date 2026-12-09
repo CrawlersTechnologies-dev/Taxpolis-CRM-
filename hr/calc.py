@@ -87,13 +87,24 @@ def close_stale(now=None):
     return n
 
 
-def break_month(employee, month=None, now=None, policy=None):
-    """Extra-break use and any penalty for one person in one month."""
+def month_rows_bulk(employees, month):
+    """{profile id: that person's attendance rows for the month}, for many people in one query."""
+    year, mon = int(month[:4]), int(month[5:])
+    out = {e.profile_id: [] for e in employees}
+    for row in Attendance.objects.filter(profile_id__in=list(out), date__year=year, date__month=mon):
+        out[row.profile_id].append(row)
+    return out
+
+
+def break_month(employee, month=None, now=None, policy=None, rows=None, stale_closed=False):
+    """Extra-break use and any penalty for one person in one month.
+    For a list of people, pass `rows` (from month_rows_bulk) and `stale_closed=True` after one close_stale(), so it costs no extra queries."""
     now = now or timezone.now()
-    close_stale(now)
+    if not stale_closed:
+        close_stale(now)
     policy = policy or BreakPolicy.get()
     month = month or current_month(now)
-    rows = list(month_rows(employee.profile, month))
+    rows = list(month_rows(employee.profile, month)) if rows is None else rows
     per_day = [day_break(r, now) for r in rows]
     over = sum(max(0, b - policy.daily) for b in per_day)
     allow = employee.break_extra if employee.break_extra is not None else policy.extra
@@ -105,15 +116,31 @@ def break_month(employee, month=None, now=None, policy=None):
             'lop': lop, 'penalty': ded if beyond else 0, 'custom': employee.break_extra is not None}
 
 
-def live_status(employee, now):
-    """online, break, late, off (not clocked in or already out) or absent (shift has started and nobody clocked in)."""
+_ASK = object()
+
+
+def live_statuses(employees, now):
+    """{employee id: live_status} for many people with two queries instead of two or three each."""
+    ids = [e.profile_id for e in employees]
     today = ist(now).date()
-    open_row = Attendance.objects.filter(profile=employee.profile, clock_out__isnull=True).order_by('-clock_in').first()
+    open_rows = {}
+    for row in Attendance.objects.filter(profile_id__in=ids, clock_out__isnull=True).order_by('clock_in'):
+        open_rows[row.profile_id] = row  # the latest clock-in wins, as .order_by('-clock_in').first() did
+    came_today = set(Attendance.objects.filter(profile_id__in=ids, date=today).values_list('profile_id', flat=True))
+    return {e.pk: live_status(e, now, open_row=open_rows.get(e.profile_id), came_today=e.profile_id in came_today) for e in employees}
+
+
+def live_status(employee, now, open_row=_ASK, came_today=None):
+    """online, break, late, off (not clocked in or already out) or absent (shift has started and nobody clocked in).
+    `open_row` and `came_today` are passed in by live_statuses() for lists of people."""
+    today = ist(now).date()
+    if open_row is _ASK:
+        open_row = Attendance.objects.filter(profile=employee.profile, clock_out__isnull=True).order_by('-clock_in').first()
     if open_row:
         if open_row.break_started:
             return 'break', open_row
         return ('late' if open_row.late_minutes else 'online'), open_row
-    if Attendance.objects.filter(profile=employee.profile, date=today).exists():
+    if came_today if came_today is not None else Attendance.objects.filter(profile=employee.profile, date=today).exists():
         return 'off', None
     start = effective_start(employee)
     local = ist(now)

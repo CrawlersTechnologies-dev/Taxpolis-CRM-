@@ -28,10 +28,10 @@ def installment(a):
     return round(a.rupees / a.installments)
 
 
-def due(employee, month):
-    """What the payslip for this month takes back for advances."""
+def due(employee, month, approved=None):
+    """What the payslip for this month takes back for advances. `approved` = this person's approved advances, when already loaded."""
     total = 0
-    for a in Advance.objects.filter(employee=employee, status='Approved'):
+    for a in (Advance.objects.filter(employee=employee, status='Approved') if approved is None else approved):
         i = months_between(a.start_month, month)
         if 0 <= i < a.installments:
             total += installment(a)
