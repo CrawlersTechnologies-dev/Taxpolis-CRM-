@@ -98,7 +98,9 @@ def _hr_cards(me):
     from hr import calc
     from hr.models import Employee, LeaveRequest
     now = timezone.now()
-    states = [calc.live_status(e, now)[0] for e in Employee.objects.select_related('profile')]
+    people = list(Employee.objects.select_related('profile'))
+    live = calc.live_statuses(people, now)
+    states = [live[e.pk][0] for e in people]
     return [['Pending leave', LeaveRequest.objects.filter(status='pending').count()], ['Absent today', states.count('absent')],
             ['On break', states.count('break')], ['Online', states.count('online') + states.count('late')]]
 

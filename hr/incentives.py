@@ -46,8 +46,9 @@ def rates():
     return out
 
 
-def approved_total(employee, month):
-    return sum(i.amount for i in Incentive.objects.filter(employee=employee, month=month, status='approved'))
+def approved_total(employee, month, rows=None):
+    """`rows` = this person's approved incentives for the month, when already loaded."""
+    return sum(i.amount for i in (Incentive.objects.filter(employee=employee, month=month, status='approved') if rows is None else rows))
 
 
 def is_owner(user):

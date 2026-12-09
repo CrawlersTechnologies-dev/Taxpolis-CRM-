@@ -38,17 +38,23 @@ def _breaks_over_allowance():
     Cached a minute: it adds up every employee's month."""
     n = cache.get('badge-hrbreak-over')
     if n is None:
+        from django.utils import timezone
         from hr import calc
         from hr.models import BreakPolicy, Employee
         policy = BreakPolicy.get()
-        n = sum(1 for e in Employee.objects.select_related('profile') if calc.break_month(e, policy=policy)['beyond'] > 0)
+        people = list(Employee.objects.select_related('profile'))
+        now = timezone.now()
+        calc.close_stale(now)
+        rows = calc.month_rows_bulk(people, calc.current_month(now))
+        n = sum(1 for e in people if calc.break_month(e, now=now, policy=policy, rows=rows[e.profile_id], stale_closed=True)['beyond'] > 0)
         cache.set('badge-hrbreak-over', n, 60)
     return n
 
 
 def _referral_earned():
-    from billing.refmodel import by_referrer, priced
-    return sum(1 for refs in by_referrer().values() for p in priced(refs).values() if p['state'] == 'earned')
+    from billing.refmodel import by_referrer, priced, rule
+    current = rule()  # read once, not once per referrer
+    return sum(1 for refs in by_referrer().values() for p in priced(refs, current).values() if p['state'] == 'earned')
 
 
 def more_badges(me):

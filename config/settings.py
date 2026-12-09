@@ -183,8 +183,11 @@ WSGI_APPLICATION = 'config.wsgi.application'
 DATABASES = {
     'default': dj_database_url.parse(
         os.environ['DATABASE_URL'],
-        # Close the connection after every request, so a busy dev server never piles up connections.
-        conn_max_age=0,
+        # Keep a database connection for a minute and reuse it: opening a new one for every request costs 100 ms or more
+        # (much more when the database is on another machine). Only Django's own development server (runserver) closes it
+        # after every request, because it makes a new thread per request and would pile connections up.
+        # DB_CONN_MAX_AGE overrides this (seconds; 0 = close after every request).
+        conn_max_age=int(env('DB_CONN_MAX_AGE', '0' if 'runserver' in sys.argv else '60') or 0),
         conn_health_checks=True,
     )
 }

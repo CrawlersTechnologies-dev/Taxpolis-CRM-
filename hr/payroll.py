@@ -36,30 +36,44 @@ def month_label(month):
     return date(int(month[:4]), int(month[5:]), 1).strftime('%B %Y')
 
 
-def compute(employee, month, now, policy):
-    """Every figure on one slip, worked out from the live attendance."""
-    b = calc.break_month(employee, month=month, now=now, policy=policy)
+def compute(employee, month, now, policy, pre=None):
+    """Every figure on one slip, worked out from the live attendance.
+    `pre` (from preload()) holds everyone's attendance, advances and incentives already loaded, so a list of slips costs a few queries, not a few per person."""
+    pre = pre or {}
+    b = calc.break_month(employee, month=month, now=now, policy=policy, rows=pre['rows'][employee.profile_id] if pre else None, stale_closed=bool(pre))
     g = employee.gross_amount
     basic, hra = round(g * 0.5), round(g * 0.2)
     lop = b['lop']
     lop_amt = round(g / 30 * lop)
     brk_amt = round(b['beyond'] * g / (26 * 9 * 60)) if policy.mode == 'deduct' else 0
     pf, pt = min(1800, round(basic * 0.12)), (200 if g > 15000 else 0)
-    adv = advances.due(employee, month)
-    inc = incentives.approved_total(employee, month)
+    adv = advances.due(employee, month, pre['adv'].get(employee.pk, []) if pre else None)
+    inc = incentives.approved_total(employee, month, pre['inc'].get(employee.pk, []) if pre else None)
     return {'gross': g, 'basic': basic, 'hra': hra, 'special': g - basic - hra, 'lop': lop, 'lop_amt': lop_amt, 'brk_over': b['beyond'],
             'brk_amt': brk_amt, 'pf': pf, 'pt': pt, 'adv': adv, 'inc': inc, 'days': 30 - lop, 'net': g - lop_amt - brk_amt - pf - pt - adv + inc}
 
 
-def slip_for(employee, month, now, policy, saved=None):
+def preload(employees, month, now):
+    """Everything compute() reads for a list of people, in four queries."""
+    from .models import Advance, Incentive
+    calc.close_stale(now)
+    adv, inc = {}, {}
+    for a in Advance.objects.filter(status='Approved'):
+        adv.setdefault(a.employee_id, []).append(a)
+    for i in Incentive.objects.filter(month=month, status='approved'):
+        inc.setdefault(i.employee_id, []).append(i)
+    return {'rows': calc.month_rows_bulk(employees, month), 'adv': adv, 'inc': inc}
+
+
+def slip_for(employee, month, now, policy, saved=None, pre=None):
     """The frozen figures if the slip was sent, otherwise the live ones."""
     if saved is not None:
         return json.loads(saved.data), True
-    return compute(employee, month, now, policy), False
+    return compute(employee, month, now, policy, pre), False
 
 
-def row(employee, month, now, policy, saved):
-    data, frozen = slip_for(employee, month, now, policy, saved)
+def row(employee, month, now, policy, saved, pre=None):
+    data, frozen = slip_for(employee, month, now, policy, saved, pre)
     return {'id': employee.emp_id, 'name': employee.profile.full_name, **data, 'sent': bool(saved),
             'sent_at': saved.sent_at if saved else None, 'viewed_at': saved.viewed_at if saved else None}
 
@@ -79,7 +93,8 @@ class PayrollView(APIView):
         policy = BreakPolicy.get()
         saved = {(p.employee_id, p.month): p for p in Payslip.objects.all()}
         employees = [e for e in Employee.objects.select_related('profile') if e.gross_amount]  # people HR has not given a salary yet have no payslip
-        rows = [row(e, month, now, policy, saved.get((e.pk, month))) for e in employees if joined_by(e, month)]
+        pre = preload(employees, month, now)
+        rows = [row(e, month, now, policy, saved.get((e.pk, month)), pre) for e in employees if joined_by(e, month)]
         tracker = [{'id': e.emp_id, 'name': e.profile.full_name,
                     'months': [('na' if not joined_by(e, m) else 'sent' if (e.pk, m) in saved else 'none') for m in months[:6]]} for e in employees]
         return Response({
