@@ -95,7 +95,7 @@ class LeadExcelTests(LeadApiTestCase):
         r = self.as_(self.owner).get('/api/leads/import/sample?type=xlsx')
         self.assertEqual(r.status_code, 200)
         rows = xlsxio.read_rows(r.content)
-        self.assertEqual((rows[0][:2], len(rows)), (['full_name', 'mobile'], 5))
+        self.assertEqual((rows[0][:2], len(rows)), (['Lead ID', 'Name'], 6))
         self.assertEqual(self.as_(self.anita).get('/api/leads/import/sample?type=xlsx').status_code, 403)
 
     def test_the_audit_log_exports_to_excel_and_the_download_is_logged(self):

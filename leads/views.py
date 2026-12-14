@@ -311,6 +311,8 @@ class LeadImportSampleView(APIView):
 
     def get(self, request):
         require(request.user, 'add')
+        if request.query_params.get('type') == 'template':  # the demo Excel to fill in: example rows, dropdowns and a how-to sheet
+            return xlsxio.response(importer.build_template(), 'taxpolis_leads_template.xlsx')
         if request.query_params.get('type') == 'xlsx':
             return xlsxio.response(xlsxio.build(importer.SAMPLE_ROWS[0], importer.SAMPLE_ROWS[1:], 'Leads'), 'taxpolis_leads_sample.xlsx')
         response = HttpResponse(importer.SAMPLE_CSV, content_type='text/csv; charset=utf-8')
