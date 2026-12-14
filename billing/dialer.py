@@ -66,7 +66,7 @@ def queue(chosen):
         inv = getattr(c, 'invoice', None)
         quote = getattr(c, 'quote', None)
         ests = list(c.estimates.all())  # the latest version's tables, for the call card
-        rows.append({'case_id': c.case_id, 'file_no': c.file_no, 'name': c.lead.name, 'phone': phones.shown(c.lead.phone), 'alt_phone': phones.shown(c.lead.alt_phone), 'state': c.lead.state,
+        rows.append({'case_id': c.case_id, 'lead_id': c.lead.lead_id, 'file_no': c.file_no, 'name': c.lead.name, 'phone': phones.shown(c.lead.phone), 'alt_phone': phones.shown(c.lead.alt_phone), 'state': c.lead.state,
                      'status': c.status, 'status_label': c.get_status_display(), 'why': 'Collect refund bank details' if chosen == 'bank' or c.status == CaseStatus.PAID else why(c),
                      'bank_missing': bank, 'bank': _bank_line(c.lead), 'tables': ests[-1].tables if ests else [], 'lines': quote.lines if quote else [], 'fee': float(inv.total if inv else quote.total_amount) if (inv or quote) else 0.0,
                      'balance': float(inv.balance) if inv else None,

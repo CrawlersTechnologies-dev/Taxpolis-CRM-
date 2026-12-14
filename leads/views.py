@@ -209,6 +209,18 @@ class LeadStatusView(APIView):
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
 
 
+class LeadOutsideHoursView(APIView):
+    """The caller chose "Call anyway" outside 8 AM to 9 PM in the client's time zone: write it to the audit log (and the lead's history)."""
+
+    def post(self, request, lead_id):
+        lead = get_lead(request, lead_id)
+        local = re.sub(r'[^A-Za-z0-9: ]', '', str(request.data.get('local', '')))[:30]
+        audit.record(request, 'call.outside_hours', 'Call outside calling hours', f'{about(lead)} · client time {local}' if local else about(lead), result='alert')
+        LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.EDITED, by=request.user,
+                                 text=f'{request.user.full_name} called outside calling hours' + (f' (client time {local})' if local else ''))
+        return Response({'logged': True})
+
+
 class LeadNotesView(APIView):
     """The lead's Remarks text (what the agent knows about the client): anyone who may add remarks may edit it."""
 
