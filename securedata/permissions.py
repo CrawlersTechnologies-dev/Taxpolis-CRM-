@@ -12,7 +12,8 @@ def can_use_full_details(profile):
 
 
 def can_edit_details(profile):
-    """May enter, replace or remove SSN and bank details: the "Add or change" switch, separate from seeing them in full."""
+    """May enter, replace or remove SSN and bank details: the "Add or change" switch, separate from seeing them in full
+    (shipped on for Owner, Process, CPA and Billing; Billing still sees only the last 4 digits)."""
     return has(profile, 'data.ssnEdit')
 
 

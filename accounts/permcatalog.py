@@ -166,7 +166,7 @@ def defaults(role):
     p['dl.create'] = p['dl.edit'] = p['dl.delete'] = False
     p['chat.groups'] = role in ('support', 'process', 'billing')
     p['data.ssn'] = role in (Role.OWNER, Role.PROCESS, Role.CPA)
-    p['data.ssnEdit'] = role in (Role.OWNER, Role.PROCESS, Role.CPA)
+    p['data.ssnEdit'] = role in (Role.OWNER, Role.PROCESS, Role.CPA, Role.BILLING)  # Billing may enter them (the client agreed); seeing them in full stays off
     p['lead.refAdd'] = role in (Role.CALLER, Role.BILLING, Role.SUPPORT)
     p['lead.altEdit'] = role == Role.CALLER
     p['data.cdfxl'] = role in (Role.PROCESS, Role.CPA)
