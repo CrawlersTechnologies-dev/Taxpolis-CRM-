@@ -72,6 +72,8 @@ class ReportView(APIView):
     def get(self, request):
         p = request.query_params
         days = int(p['days']) if p.get('days', '').isdigit() and 0 < int(p['days']) <= 365 else 7
+        if (p.get('q') or '').strip():
+            days = 365  # searching for one client looks back a whole year, not only the chosen period
         qs = ClientActivity.objects.filter(at__gte=timezone.now() - timedelta(days=days)).select_related('lead', 'lead__owner', 'case', 'case__agent')
         counts = {e: 0 for e in EVENTS}
         for e, n in qs.values_list('event').annotate(n=models.Count('id')):
@@ -79,7 +81,9 @@ class ReportView(APIView):
         if p.get('event') in EVENTS:
             qs = qs.filter(event=p['event'])
         if p.get('q'):
-            qs = qs.filter(models.Q(lead__name__icontains=p['q']) | models.Q(lead__lead_id__icontains=p['q']))
+            q = p['q'].strip()
+            qs = qs.filter(models.Q(lead__name__icontains=q) | models.Q(lead__lead_id__icontains=q) | models.Q(lead__email__icontains=q)
+                           | models.Q(case__file_no__icontains=q) | models.Q(case__case_id__icontains=q))
         clients = ClientActivity.objects.filter(at__gte=timezone.now() - timedelta(days=days)).values('lead').distinct().count()
         return Response({'days': days, 'counts': counts, 'labels': {k: v[0] for k, v in EVENTS.items()}, 'clients': clients, 'total': sum(counts.values()),
                          'rows': [row_json(a) for a in qs[:200]]})
