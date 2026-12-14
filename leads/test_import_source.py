@@ -54,3 +54,7 @@ class ImportSourceTests(LeadApiTestCase):
         pr = self.as_(self.owner).post('/api/leads/import/preview', {'file': up}, format='multipart').json()
         self.assertEqual(pr['counts'], {'rows': 5, 'new': 5, 'duplicate': 0, 'invalid': 0})
         self.assertEqual(self.as_(self.anita).get('/api/leads/import/sample?type=template').status_code, 403)
+
+    def test_a_guard_quote_before_a_plus_number_is_not_kept(self):
+        r = self.as_(self.owner).post('/api/leads/import/preview', {'file': csv_file(HEAD + ",Ii,'+1 (512) 555-0299,i@x.com,H1B,Texas,\n")}, format='multipart').json()
+        self.assertEqual(r['rows'][0]['phone'], '+1 (512) 555-0299')

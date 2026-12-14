@@ -131,7 +131,8 @@ def parse(text, name):
 
     def cell(row, key):
         i = cols[key]
-        return row[i].strip() if 0 <= i < len(row) else ''
+        text = row[i].strip() if 0 <= i < len(row) else ''
+        return text[1:] if text[:2] in ("'+", "'=", "'-", "'@") else text  # the guard quote the sample file puts before a + number is not part of it
 
     return [{'row': n, 'name': cell(r, 'name'), 'phone': cell(r, 'phone'), 'email': cell(r, 'email'),
              'alt_phone': cell(r, 'alt_phone'), 'alt_email': cell(r, 'alt_email'),
