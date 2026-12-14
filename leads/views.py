@@ -27,6 +27,8 @@ from .serializers import (
 )
 
 LOST = [Status.NOT_INTERESTED, Status.WRONG, Status.DNC]
+# A lead whose case has gone past "document link shared" has moved on: it is a case now, worked from Cases (the prototype's "Moved to Cases").
+MOVED = Q(case__isnull=False) & ~Q(case__status='link_shared')
 PAGE_SIZES = [25, 50, 100]
 
 
@@ -59,7 +61,7 @@ class LeadListView(APIView):
         require(request.user, 'view')
         p = request.query_params
         latest = LeadEvent.objects.filter(lead=OuterRef('pk'), kind='remark').order_by('-at').values('text')[:1]
-        base = visible_leads(request.user, Lead.objects.select_related('owner', 'source').annotate(latest_remark=Subquery(latest)))
+        base = visible_leads(request.user, Lead.objects.select_related('owner', 'source').annotate(latest_remark=Subquery(latest))).exclude(MOVED)
 
         q = p.get('q', '').strip()
         tokens = [t for t in re.split(r'[\s,;]+', q.lower()) if t]
@@ -128,8 +130,7 @@ class LeadListView(APIView):
                 'all': by_status['active'],
                 'callback': by_status['callback'],
                 'interested': by_status['interested'],
-                # Becomes "moved to Cases" when cases arrive (Phase D).
-                'moved': visible_leads(request.user, Lead.objects.filter(status=Status.CLIENT)).count(),
+                'moved': visible_leads(request.user, Lead.objects.filter(MOVED)).count(),
             },
             'can': {**actions_for(request.user), 'ref_add': referred.allowed(request.user), 'message_all': message_all(request.user)},
         })

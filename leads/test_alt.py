@@ -107,7 +107,7 @@ class AltContactTests(LeadApiTestCase):
 
     def test_search_finds_leads_and_cases_by_alternate_contact(self):
         self.put(self.owner, self.lead_a, alt_phone='9845011223', alt_email='alt.imran@example.com')
-        Case.objects.create(case_id='TX-9902', lead=self.lead_a, agent=self.anita, ref_code='alt3', status='submitted')
+        Case.objects.create(case_id='TX-9902', lead=self.lead_a, agent=self.anita, ref_code='alt3', status='link_shared')  # still a lead (once sent to Process it leaves the Leads list)
         found = lambda who, q: [r['lead_id'] for r in self.as_(who).get('/api/leads?q=' + q).json()['results']]
         self.assertIn(self.lead_a.lead_id, found(self.owner, 'alt.imran'))
         self.assertIn(self.lead_a.lead_id, found(self.owner, '9845011223'))

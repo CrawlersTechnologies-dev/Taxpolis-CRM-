@@ -37,7 +37,8 @@ def need_call(user):
 
 
 def _base(user):
-    return visible_leads(user, Lead.objects.filter(consent_call=True).exclude(status='dnc').exclude(owner__isnull=True))
+    # A lead that already has a case is worked from Cases, not called from here (as in the prototype).
+    return visible_leads(user, Lead.objects.filter(consent_call=True, case__isnull=True).exclude(status='dnc').exclude(owner__isnull=True))
 
 
 def chosen_sets(value):
