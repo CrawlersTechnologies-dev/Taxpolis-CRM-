@@ -6,7 +6,7 @@ from accounts.models import Role, RolePermissions
 from audit.models import AuditEntry
 from leads.test_api import LeadApiTestCase
 from securedata.scan import sensitive_kind
-from work.models import Task
+from work.models import Notification, Task
 
 from .models import Ticket, TicketMessage
 
@@ -166,6 +166,18 @@ class WorkingATicketTests(TicketTestCase):
         self.assertIn(t['id'], task.title)
         self.assertEqual(r.json()['messages'][-1]['kind'], 'sys')
         self.assertEqual(self.as_(self.support).post(f"/api/tickets/{t['id']}/convert", {'team': 'HR'}, format='json').status_code, 400)
+
+    def test_converting_to_a_task_tells_the_team_and_the_task_shows_on_their_my_work(self):
+        self.billing = self.person(Role.BILLING, 'Bill B.')
+        t = self.make()
+        self.as_(self.support).post(f"/api/tickets/{t['id']}/convert", {'team': 'Billing'}, format='json')
+        mine = Notification.objects.filter(recipient=self.billing)
+        self.assertEqual(mine.count(), 1)
+        self.assertIn(t['id'], mine.get().text)
+        home = self.as_(self.billing).get('/api/work/home').json()
+        self.assertIn(t['id'], ' '.join(x['title'] for x in home['tasks']))
+        self.assertEqual(self.as_(self.billing).get('/api/work/badges').json()['home'][0], 1)
+        self.assertFalse(Notification.objects.filter(recipient=self.support).exists())  # not the person who converted it
 
     def test_detail_shows_case_and_repeat_issues(self):
         for n in range(3):

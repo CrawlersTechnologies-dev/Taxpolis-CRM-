@@ -153,5 +153,11 @@ def convert_to_task(request, ticket, by, team):
     if team not in TASK_TEAMS:
         raise ValidationError('Choose CPA, Process or Billing.')
     Task.objects.create(title=f'{ticket.ticket_id}: {ticket.subject}', role=TASK_TEAMS[team], lead=ticket.lead)
+    # Tell everyone in that team (the bell and the badge), so the task is not missed on My work. It opens the client's case when there is one.
+    case = Case.objects.filter(lead=ticket.lead).first()
+    target = f'case/{case.case_id}' if case else ''
+    for person in Profile.objects.filter(role=TASK_TEAMS[team], status=Profile.Status.ACTIVE).exclude(pk=by.pk):
+        Notification.objects.create(recipient=person, lead=ticket.lead, target=target,
+                                    text=f'New task from {by.full_name}: {ticket.ticket_id} {ticket.subject} ({ticket.lead.name})'[:300])
     TicketMessage.objects.create(ticket=ticket, kind=TicketMessage.Kind.SYSTEM, by=by, text=f'Converted to {team} action item by {by.full_name}')
     audit.record(request, 'ticket.task', 'Turned a ticket into a task', f'{about(ticket)} → {team}')
