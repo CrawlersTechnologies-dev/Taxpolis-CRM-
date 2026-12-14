@@ -1,12 +1,17 @@
 from django.urls import path
 
-from . import activity, data, extras, signups_admin, views
+from . import existing, activity, data, extras, signups_admin, views
 
 urlpatterns = [
     path('portal/auth/request', views.RequestCodeView.as_view(), name='portal-request'),
     path('portal/auth/verify', views.VerifyView.as_view(), name='portal-verify'),
     path('portal/signup/request', views.SignupRequestView.as_view(), name='portal-signup-request'),
     path('portal/signup/verify', views.SignupVerifyView.as_view(), name='portal-signup-verify'),
+    path('admin/existing-clients/preview', existing.ExistingPreviewView.as_view(), name='existing-preview'),
+    path('admin/existing-clients/sample', existing.ExistingSampleView.as_view(), name='existing-sample'),
+    path('admin/existing-clients/import', existing.ExistingRunView.as_view(), name='existing-import'),
+    path('admin/client-logins', existing.ClientLoginsView.as_view(), name='client-logins'),
+    path('admin/client-logins/invite', existing.InviteView.as_view(), name='client-invite'),
     path('admin/signups', signups_admin.SignupsView.as_view(), name='admin-signups'),
     path('admin/signups/assign', signups_admin.AssignView.as_view(), name='admin-signups-assign'),
     path('admin/signups/export', signups_admin.ExportView.as_view(), name='admin-signups-export'),

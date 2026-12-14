@@ -33,7 +33,7 @@ TEAMS = {
     ]),
     'admin': ('Admin', 'gear', [
         'users', 'signups', 'roles', 'doclinks', 'docfields', 'leadids', 'cpafirms', 'sheetimp',
-        'qlinks', 'farchive', 'cpamove', 'caserules', 'pcontrol', 'phvis', 'refrules', 'feevis', 'ccvis', 'loginalerts', 'irsacc', 'reflds',
+        'qlinks', 'farchive', 'cpamove', 'caserules', 'clogins', 'pcontrol', 'phvis', 'refrules', 'feevis', 'ccvis', 'loginalerts', 'irsacc', 'reflds',
     ]),
     'owner': ('Owner', 'chart', ['owner', 'daily', 'teamrep', 'health', 'scorecards', 'allboard', 'cact']),
     'portal': ('Client portal', 'user', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs']),
@@ -115,6 +115,7 @@ SCREENS = {
     'qlinks': ('admin', 'Quick links', 'Quick links', 'Tax tools and forms shown to clients in the portal (Tax tools) and to staff in the Knowledge base.'),
     'farchive': ('admin', 'Filed archive', 'Filed archive', 'Every closed file is saved here with its full record: client, filing, estimate, invoice, IRS status, documents and history. Download one or export all.'),
     'cpamove': ('admin', 'Reassign CPA files', 'Reassign CPA files', 'Move open files from one CPA to another, e.g. when someone is on leave or leaves the firm. Every move is logged on the file.'),
+    'clogins': ('admin', 'Client logins', 'Client logins', 'Bring today’s clients in from a sheet (matched by file number, email and mobile), then email them their portal login.'),
     'caserules': ('admin', 'Case rules', 'Case rules', 'Choose how cases move. For now: whether a new client’s case has to wait for the completed questionnaire before Process, the CPA and Billing can act on it.'),
     'pcontrol': ('admin', 'Client portal', 'Client portal', 'Choose what clients see on their dashboard, which pages are in their sidebar, and post banner notices.'),
     'phvis': ('admin', 'Mobile numbers', 'Mobile numbers', 'Choose which teams see clients’ full mobile numbers on cases, lists and the dialer. Hidden numbers can still be called from the CRM.'),
