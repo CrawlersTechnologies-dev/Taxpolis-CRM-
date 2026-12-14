@@ -10,7 +10,8 @@ from .models import Case, CaseStatus, FileTypeOption
 
 BASE_TYPES = ['Standard', 'Itemized', '1040-NR', 'Schedule E', 'Schedule C', 'Business · LLC', 'Business · S-Corp', 'Business · C-Corp',
               'ITIN (W-7)', 'Tax planning']
-OLD_NO_RE = re.compile(r'^[A-Z0-9][A-Z0-9\-/]{2,23}$')
+OLD_NO_RE = re.compile(r'^[A-Z0-9][A-Z0-9\-/]{2,23}$')  # the current file number: strict
+OLD_ANY_RE = re.compile(r'^[A-Z0-9][A-Z0-9\-/._ ]{1,29}$')  # an old file number: a few older files used other formats, so it is looser
 
 
 def all_types():
@@ -54,8 +55,9 @@ def clean_old_nos(values, own_file_no=None):
         no = str(raw or '').strip().upper()
         if not no:
             continue
-        if not OLD_NO_RE.match(no):
-            raise ValueError(f'"{no}" is not a valid file number.')
+        no = re.sub(r'\s+', ' ', no)
+        if not OLD_ANY_RE.match(no):
+            raise ValueError(f'"{no}" is not a valid old file number (letters, digits, - / . _ and spaces, up to 30 characters; use commas only between numbers).')
         if no != (own_file_no or '') and no not in out:
             out.append(no)
     return out

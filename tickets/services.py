@@ -12,7 +12,7 @@ from .models import CATEGORIES, CHANNELS, PRIORITIES, RESOLVE_CHANNELS, Ticket, 
 from .permissions import can_raise, can_work, source_for
 
 # Teams a ticket can be turned into a task for, and the role that picks the task up.
-TASK_TEAMS = {'CPA': Role.CPA, 'Process': Role.PROCESS, 'Billing': Role.BILLING}
+TASK_TEAMS = {'CPA': Role.CPA, 'Process': Role.PROCESS, 'Billing': Role.BILLING, 'Support': Role.SUPPORT, 'Agent': Role.CALLER}
 OWNER_ROLES = (Role.OWNER, Role.SUPPORT, Role.BILLING, Role.PROCESS)
 
 
@@ -151,13 +151,20 @@ def reopen(request, ticket, by):
 def convert_to_task(request, ticket, by, team):
     _require_work(by)
     if team not in TASK_TEAMS:
-        raise ValidationError('Choose CPA, Process or Billing.')
-    Task.objects.create(title=f'{ticket.ticket_id}: {ticket.subject}', role=TASK_TEAMS[team], lead=ticket.lead)
-    # Tell everyone in that team (the bell and the badge), so the task is not missed on My work. It opens the client's case when there is one.
+        raise ValidationError('Choose ' + ', '.join(TASK_TEAMS) + '.')
+    role = TASK_TEAMS[team]
     case = Case.objects.filter(lead=ticket.lead).first()
-    target = f'case/{case.case_id}' if case else ''
-    for person in Profile.objects.filter(role=TASK_TEAMS[team], status=Profile.Status.ACTIVE).exclude(pk=by.pk):
-        Notification.objects.create(recipient=person, lead=ticket.lead, target=target,
-                                    text=f'New task from {by.full_name}: {ticket.ticket_id} {ticket.subject} ({ticket.lead.name})'[:300])
+    # An Agent task goes to the client's own agent (the case's, else the lead's); any other team gets it as a team task.
+    owner = None
+    if role == Role.CALLER:
+        owner = (case.agent if case and case.agent_id else None) or ticket.lead.owner
+    Task.objects.create(title=f'{ticket.ticket_id}: {ticket.subject}', role=role, assignee=owner, lead=ticket.lead)
     TicketMessage.objects.create(ticket=ticket, kind=TicketMessage.Kind.SYSTEM, by=by, text=f'Converted to {team} action item by {by.full_name}')
+    # Tell the person (or everyone in that team) in the bell, so the task is not missed on My work. It opens the client's case when there is one.
+    target = f'case/{case.case_id}' if case else ''
+    people = [owner] if owner else Profile.objects.filter(role=role, status=Profile.Status.ACTIVE)
+    for person in people:
+        if person.pk != by.pk:
+            Notification.objects.create(recipient=person, lead=ticket.lead, target=target,
+                                        text=f'New task from {by.full_name}: {ticket.ticket_id} {ticket.subject} ({ticket.lead.name})'[:300])
     audit.record(request, 'ticket.task', 'Turned a ticket into a task', f'{about(ticket)} → {team}')

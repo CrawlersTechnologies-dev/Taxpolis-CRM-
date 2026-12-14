@@ -64,3 +64,12 @@ class QuestionnaireSwitchTests(CaseApiTestCase):
         owner_nav = self.as_(self.owner).get('/api/me').json()
         self.assertIn('caserules', str(owner_nav))
         self.assertNotIn('caserules', str(self.as_(self.anita).get('/api/me').json()))
+
+
+class OldFileNumberFormatTests(CaseApiTestCase):
+    def test_old_file_numbers_in_other_formats_are_accepted(self):
+        from .filetypes import clean_old_nos
+        self.assertEqual(clean_old_nos(['tp-0310', 'TX 2023 0117', 'ABC/2022/9.1', 'old_77']), ['TP-0310', 'TX 2023 0117', 'ABC/2022/9.1', 'OLD_77'])
+        for bad in ('#', 'a', '--', 'TP-0310;DROP', 'x' * 40):
+            with self.assertRaises(ValueError, msg=bad):
+                clean_old_nos([bad])

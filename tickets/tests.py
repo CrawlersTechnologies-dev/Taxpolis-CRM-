@@ -179,6 +179,20 @@ class WorkingATicketTests(TicketTestCase):
         self.assertEqual(self.as_(self.billing).get('/api/work/badges').json()['home'][0], 1)
         self.assertFalse(Notification.objects.filter(recipient=self.support).exists())  # not the person who converted it
 
+    def test_a_ticket_can_become_a_task_for_support_or_for_the_clients_own_agent(self):
+        t = self.make()
+        other_agent = self.person(Role.CALLER, 'Other Agent')
+        self.assertIn(self.as_(self.process).post(f"/api/tickets/{t['id']}/convert", {'team': 'Agent'}, format='json').status_code, (403, 404))  # only people who work tickets
+        r = self.as_(self.support).post(f"/api/tickets/{t['id']}/convert", {'team': 'Agent'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        task = Task.objects.get(title__startswith=t['id'])
+        self.assertEqual(task.assignee_id, self.lead_a.owner_id)  # the client's own agent, not every agent
+        self.assertFalse(Notification.objects.filter(recipient=other_agent).exists())
+        self.assertEqual(Notification.objects.filter(recipient_id=self.lead_a.owner_id).count(), 1)
+        self.assertEqual(self.as_(self.support).post(f"/api/tickets/{t['id']}/convert", {'team': 'Support'}, format='json').status_code, 200)
+        self.assertTrue(Task.objects.filter(role=Role.SUPPORT, assignee__isnull=True).exists())
+        self.assertIn('Support', self.as_(self.support).get('/api/tickets/meta').json()['teams'])
+
     def test_detail_shows_case_and_repeat_issues(self):
         for n in range(3):
             t = self.make(f'Question {n}')
