@@ -223,13 +223,15 @@ def reset_client_copy(case, by):
     return quote
 
 
-def ask_for_numbers(case):
-    """After payment: if the family's SSN / ITIN numbers or the US address are still missing, Billing is asked to collect them."""
+def ask_for_numbers(case, role=Role.BILLING):
+    """The family's SSN / ITIN numbers and the US address are collected by the agent first. If they are still missing after payment, Billing is asked;
+    if they are still missing when the file reaches Support (signing), Support is asked."""
     from questionnaire import services as q
     st = q.family_for(case)
-    if st['complete'] or Task.objects.filter(lead=case.lead, done=False, title__startswith=q.COLLECT_TASK).exists():
+    if st['complete'] or Task.objects.filter(lead=case.lead, done=False, role=role, title__startswith=q.COLLECT_TASK).exists():
         return
-    Task.objects.create(title=f'{q.COLLECT_TASK}{case.lead.name} ({st["have"]} of {st["need"]} numbers)', role=Role.BILLING, lead=case.lead, due_at=timezone.now() + timedelta(days=2))
+    Task.objects.create(title=f'{q.COLLECT_TASK}{case.lead.name} ({st["have"]} of {st["need"]} numbers{"" if st["us_address"] else ", US address missing"})', role=role,
+                        lead=case.lead, due_at=timezone.now() + timedelta(days=2))
 
 
 def _friend_discount(case, payable):

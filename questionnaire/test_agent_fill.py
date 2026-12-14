@@ -102,11 +102,17 @@ class AgentFillTests(LeadApiTestCase):
         self.assertEqual(self.as_(self.anita).get(url).status_code, 404)
         self.assertEqual(self.put({'first_name': 'X'}, url=url).status_code, 404)
 
-    def test_roles_that_cannot_make_document_links_cannot_fill_it(self):
-        for who in (self.support, self.compliance):
+    def test_roles_with_no_part_in_taking_details_cannot_fill_it(self):
+        for who in (self.compliance,):
             self.assertEqual(self.get(who).status_code, 403, who.role)
             self.assertEqual(self.put({'first_name': 'X'}, who=who).status_code, 403, who.role)
         self.assertFalse(Questionnaire.objects.filter(case=self.case).exists())
+
+    def test_billing_and_support_take_the_details_the_agent_missed(self):
+        billing = self.person(Role.BILLING, 'Bina B.')
+        for who in (self.support, billing):
+            self.assertEqual(self.get(who).status_code, 200, who.role)
+            self.assertEqual(self.put({'first_name': 'Asha'}, who=who).status_code, 200, who.role)
 
     def test_nobody_signed_out_can_use_it(self):
         self.assertIn(APIClient().get(self.url).status_code, (401, 403))

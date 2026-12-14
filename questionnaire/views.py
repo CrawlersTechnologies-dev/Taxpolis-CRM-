@@ -13,7 +13,8 @@ from doclinks.views import PublicView, services as link_services
 from . import services
 from .models import Questionnaire
 
-READ_ROLES = (Role.OWNER, Role.PROCESS, Role.CPA, Role.CALLER, Role.SUPPORT)
+READ_ROLES = (Role.OWNER, Role.PROCESS, Role.CPA, Role.CALLER, Role.SUPPORT, Role.BILLING)
+FILL_ROLES = (Role.BILLING, Role.SUPPORT)  # the agent takes the details first; Billing, then Support, take what is still missing
 REVEAL_ROLES = (Role.OWNER, Role.PROCESS, Role.CPA)  # who may see the full SSN / ITIN numbers
 
 
@@ -198,7 +199,7 @@ class AgentFillView(APIView):
             case = get_object_or_404(visible.filter(lead__owner=request.user), case_id=case_id.upper())
         else:
             case = get_case(request, case_id)
-        if not can(request.user, 'link', case.lead):
+        if request.user.role not in FILL_ROLES and not can(request.user, 'link', case.lead):
             raise PermissionDenied('Your role cannot fill in the questionnaire for a client.')
         return case
 

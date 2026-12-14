@@ -53,6 +53,8 @@ def start(request, case, by, summary, instructions):
     Task.objects.filter(lead=case.lead, assignee=by, done=False).update(done=True, done_at=timezone.now())
     Task.objects.create(title=f'Get signature: {case.lead.name} ({case.file_no or case.case_id})', role=Role.SUPPORT, lead=case.lead,
                         due_at=timezone.now() + timedelta(days=2))
+    from billing.services import ask_for_numbers
+    ask_for_numbers(case, Role.SUPPORT)  # still missing family numbers or the US address: Support collects them
     tell(f'E-signature needed from {case.lead.name}: {instructions}', case.lead, roles=[Role.SUPPORT, Role.OWNER], skip=by)
     audit.record(request, 'esign.start', 'Finished filing work; sent for signature', case.case_id)
 

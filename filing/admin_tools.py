@@ -9,12 +9,14 @@ from django.db import transaction
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status as http
+from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 import xlsxio
 
 from accounts.models import Profile, Role
+from accounts.roleperms import has
 from audit import core as audit
 from cases.models import Case, CaseEvent, CaseStatus, CpaFirm, RefundStatus
 from signin.staff import IsOwner
@@ -40,10 +42,19 @@ def open_files(cpa):
     return [c for c in cases if current_cpa(c) and current_cpa(c).pk == cpa.pk]
 
 
+class CanChangeCpa(BasePermission):
+    """The Owner, and any role the Owner switched on under Roles & permissions → Change a file's CPA."""
+    message = 'Your role can’t change a file’s CPA.'
+
+    def has_permission(self, request, view):
+        u = request.user
+        return getattr(u, 'role', None) == Role.OWNER or bool(getattr(u, 'role', None) and has(u, 'case.cpaChange'))
+
+
 class CpaFilesView(APIView):
     """Each CPA with how many open files they hold, and (for the chosen CPA) the files themselves."""
 
-    permission_classes = APIView.permission_classes + [IsOwner]
+    permission_classes = APIView.permission_classes + [CanChangeCpa]
 
     def get(self, request):
         people = list(cpas())
@@ -61,7 +72,7 @@ class CpaFilesView(APIView):
 class MoveCpaFilesView(APIView):
     """Move chosen open files from one CPA to another. The history of each file, both CPAs and the audit log are told."""
 
-    permission_classes = APIView.permission_classes + [IsOwner]
+    permission_classes = APIView.permission_classes + [CanChangeCpa]
 
     @transaction.atomic
     def post(self, request):

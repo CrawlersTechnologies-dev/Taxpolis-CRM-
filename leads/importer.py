@@ -124,9 +124,6 @@ def parse(text, name):
     cols = {'name': find('name'), 'phone': find('phone', 'mobile', alt=False), 'email': find('email', alt=False),
             'alt_phone': find('phone', 'mobile', alt=True), 'alt_email': find('email', alt=True),
             'visa': find('visa'), 'state': find('state'), 'lead_id': id_col,
-            'file_no': next((i for i, h in enumerate(header) if re.sub(r'[^a-z]', '', h) in ('fileno', 'filenumber', 'file', 'currentfileno', 'currentfilenumber')), -1),
-            'old_no': next((i for i, h in enumerate(header) if 'old' in h and 'file' in h), -1),
-            'year': next((i for i, h in enumerate(header) if 'year' in h), -1),
             'source': next((i for i, h in enumerate(header) if re.sub(r'[^a-z]', '', h) in ('source', 'leadsource', 'category', 'leadcategory', 'leadidcategory', 'channel')), -1)}
     if cols['name'] < 0 or cols['phone'] < 0:
         raise CsvProblem(f'We couldn’t find a name and phone column in “{name}”. '
@@ -139,8 +136,7 @@ def parse(text, name):
 
     return [{'row': n, 'name': cell(r, 'name'), 'phone': cell(r, 'phone'), 'email': cell(r, 'email'),
              'alt_phone': cell(r, 'alt_phone'), 'alt_email': cell(r, 'alt_email'),
-             'visa_raw': cell(r, 'visa'), 'state_raw': cell(r, 'state'), 'lead_id': cell(r, 'lead_id').upper(), 'source_raw': cell(r, 'source'),
-             'file_no': cell(r, 'file_no').upper(), 'old_nos_raw': cell(r, 'old_no'), 'year_raw': cell(r, 'year')}
+             'visa_raw': cell(r, 'visa'), 'state_raw': cell(r, 'state'), 'lead_id': cell(r, 'lead_id').upper(), 'source_raw': cell(r, 'source')}
             for n, r in enumerate(rows[1:], start=2)]
 
 

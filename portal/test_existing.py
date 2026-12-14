@@ -39,7 +39,6 @@ class ExistingClientsTests(APITestCase):
         rows = self.preview(
             'Kavya M,5125550187,KAVYA@ex.test,,,TP-0999,,2024\n'          # email matches Kavya: update, name differs
             'Rahul Gupta,4085550162,rahul@ex.test,,,TP-0400,,2024\n'  # new
-            'Mixed Person,5125550187,rahul@ex.test,,,,,\n'       # mobile is Kavya's, email is... checked below
             'Old Number,2145550000,,,,,OLD-1,\n'                 # matched by an old file number
             'Bad,12,,,,,,\n')
         self.assertEqual(rows['Kavya M']['result'], 'update')
@@ -122,6 +121,76 @@ class ExistingClientsTests(APITestCase):
         self.assertEqual(r.status_code, 200)
         up = SimpleUploadedFile('s.xlsx', r.content, content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         rows = self.go(self.owner, 'admin/existing-clients/preview', {'file': up}).json()['rows']
-        self.assertEqual([x['name'] for x in rows], ['Kavya Menon', 'Rahul Gupta'])
-        self.assertEqual(rows[0]['result'], 'update')  # Kavya is already in this test's data; Rahul is new
-        self.assertEqual(rows[1]['result'], 'new')
+        self.assertEqual([x['name'] for x in rows], ['Niroj Nayak', 'Chandrakanth Reddy'])
+        self.assertEqual([x['result'] for x in rows], ['new', 'new'])
+        self.assertEqual((rows[0]['file_no'], rows[0]['old_nos']), ('TP-0987', ['TP-0732', 'TP-0986']))
+
+
+WORKBOOK = {
+    'files': [['lead id', 'OLD FILE NO ', 'FILE NO', 'STAFF', 'DATE', 'NAME', 'contact', 'mail', 'staff remarmks'],
+              ['REF-257', '(TP-0732)', '(TP-0986)', 'VIVEK', '14-07-2026', 'Niroj Nayak', '', '', ''],
+              ['REF-257', '(TP-0986)', '(TP-0987)', 'VIVEK', '15-07-2026', 'Niroj Nayak', '', '', ''],
+              ['EX- 089 ', '(TP-0703)', '(TP-0985)', 'NITHISH', '07-10-2026', ' CHANDRAKANTH REDDY PAI ', '', '', '']],
+    'billing': [['FILING TYPE', 'LEAD ID', 'OLD FILE NO ', 'NEW FILE NO ', 'STAFF', 'NAME', 'Referd by', 'CONTACT', 'MAIL', 'RESPONSE'],
+                ['AMD-2024', 'REF-257', '(TP-0987)', '(TP-0988)', 'VIVEK', 'NIROJ NAYAK', '', '', '', 'sent est 700$'],
+                ['AMD-2024', 'AM-4386', '(TP-0616)', '(TP-0963)', 'NAINIKA', 'BHAGEERATH NAGARAJU', '', '', '', '']],
+    'Lists': [['Colour'], ['blue']],
+}
+
+
+def workbook(sheets=WORKBOOK, name='process.xlsx'):
+    import io
+    from openpyxl import Workbook
+    wb = Workbook()
+    wb.remove(wb.active)
+    for title, rows in sheets.items():
+        ws = wb.create_sheet(title)
+        for r in rows:
+            ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return SimpleUploadedFile(name, buf.getvalue(), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+class ClientWorkbookTests(ExistingClientsTests):
+    """The client's own working sheet: several tabs, one client on many rows, bracketed file numbers, no mobile or email yet."""
+    locals().update({name: None for name in dir(ExistingClientsTests) if name.startswith('test_')})
+
+    def setUp(self):
+        super().setUp()
+        LeadSource.objects.get_or_create(prefix='REF', defaults={'name': 'Referral'})
+        LeadSource.objects.get_or_create(prefix='EX', defaults={'name': 'Existing client'})
+
+    def preview_book(self, sheets=WORKBOOK):
+        r = self.go(self.owner, 'admin/existing-clients/preview', {'file': workbook(sheets)})
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()
+
+    def test_rows_across_tabs_become_one_client_with_a_chain_of_file_numbers(self):
+        d = self.preview_book()
+        by = {x['name']: x for x in d['rows']}
+        niroj = by['Niroj Nayak']
+        self.assertEqual((niroj['lead_id'], niroj['file_no'], niroj['old_nos'], niroj['tax_year']), ('REF-257', 'TP-0988', ['TP-0732', 'TP-0986', 'TP-0987'], 2024))
+        self.assertEqual(niroj['result'], 'new')
+        self.assertIn('3 rows are the same client', niroj['notes'][0])
+        c = by['Chandrakanth Reddy Pai']  # shouting capitals are tidied, the stray spaces in "EX- 089 " are removed
+        self.assertEqual((c['lead_id'], c['file_no'], c['result']), ('EX-089', 'TP-0985', 'new'))
+        self.assertEqual(by['Bhageerath Nagaraju']['result'], 'invalid')  # the AM prefix is not a lead source here
+        self.assertIn('not a lead source', by['Bhageerath Nagaraju']['detail'])
+        self.assertEqual(d['counts']['rows'], 3)  # the Lists tab is ignored
+
+    def test_importing_the_workbook_makes_clients_without_email_or_mobile(self):
+        out = self.go(self.owner, 'admin/existing-clients/import', {'file': workbook()}).json()
+        self.assertEqual((out['new'], out['skipped']), (2, 1))
+        niroj = Case.objects.get(lead__lead_id='REF-257')
+        self.assertEqual((niroj.file_no, niroj.old_file_nos, niroj.tax_year, niroj.return_kind, niroj.status), ('TP-0988', 'TP-0732,TP-0986,TP-0987', 2024, 'AMD', 'closed'))
+        self.assertEqual(Case.objects.get(lead__lead_id='EX-089').lead.name, 'Chandrakanth Reddy Pai')
+        # once they have an email (filled in later), a second upload fills it and the client can sign in
+        book = {k: [list(r) for r in v] for k, v in WORKBOOK.items()}
+        book['files'][1][7] = 'niroj@ex.test'
+        book['files'][1][6] = '4085550162'
+        again = self.go(self.owner, 'admin/existing-clients/import', {'file': workbook(book)}).json()
+        self.assertEqual((again['new'], again['updated']), (0, 2))  # both are known now; only Niroj gets new details
+        from . import auth
+        self.assertIsNotNone(auth.client_profile('niroj@ex.test'))
+        self.assertEqual(Case.objects.filter(lead__lead_id='REF-257').count(), 1)  # no second file
