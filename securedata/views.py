@@ -26,7 +26,6 @@ class SaveSerializer(serializers.Serializer):
 class RevealSerializer(serializers.Serializer):
     field = serializers.CharField(max_length=20)
     reason = serializers.CharField(allow_blank=True, max_length=200)
-    member = serializers.IntegerField(required=False, allow_null=True)
 
 
 def get_lead(request, lead_id):
@@ -60,7 +59,7 @@ class RevealView(APIView):
         services.require_full_access(request.user, can_use_full_details(request.user))
         s = RevealSerializer(data=request.data)
         s.is_valid(raise_exception=True)
-        value = services.reveal(lead, s.validated_data['field'], request.user, request, s.validated_data['reason'], s.validated_data.get('member'))
+        value = services.reveal(lead, s.validated_data['field'], request.user, request, s.validated_data['reason'])
         response = Response({'value': value})
         response['Cache-Control'] = 'no-store'
         return response
@@ -96,23 +95,3 @@ class ChequeView(APIView):
             CaseEvent.objects.create(case=case, kind='payment', by=request.user, at=timezone.now(), text='Refund switched back to direct deposit · bank details needed' if not services.has_refund_destination(getattr(lead, 'protected', None)) else 'Refund switched back to direct deposit')
         return Response(services.summary(lead, request.user, can_use_full_details(request.user), can_edit_details(request.user)))
 
-
-class FamilyView(APIView):
-    """POST: add the spouse or a dependent. PUT / DELETE on /family/<id>: change or remove one. Needs the "Add or change" switch."""
-
-    def _summary(self, request, lead):
-        return Response(services.summary(lead, request.user, can_use_full_details(request.user), can_edit_details(request.user)))
-
-    def post(self, request, lead_id, member_id=None):
-        lead = get_lead(request, lead_id)
-        services.require_full_access(request.user, can_edit_details(request.user), 'add or change family details')
-        services.save_member(lead, request.user, request, request.data, member_id)
-        return self._summary(request, lead)
-
-    put = post
-
-    def delete(self, request, lead_id, member_id):
-        lead = get_lead(request, lead_id)
-        services.require_full_access(request.user, can_edit_details(request.user), 'remove family details')
-        services.delete_member(lead, request.user, request, member_id)
-        return self._summary(request, lead)

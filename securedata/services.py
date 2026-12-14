@@ -12,15 +12,14 @@ from audit import core as audit
 from audit.models import AuditEntry
 
 from .masking import format_ssn, last4, mask_number, mask_ssn
-from .models import FamilyMember, ProtectedDetails
+from .models import ProtectedDetails
 from .validators import clean_account, clean_routing, clean_ssn
 
 REVEALS_PER_HOUR = 30
 FIELDS = {'ssn': 'full SSN / ITIN', 'bank_routing': 'bank routing number', 'bank_account': 'bank account number',
-          'pay_routing': 'tax payment routing number', 'pay_account': 'tax payment account number', 'family_ssn': 'family member SSN / ITIN'}
+          'pay_routing': 'tax payment routing number', 'pay_account': 'tax payment account number'}
 ACCOUNT_TYPES = ('checking', 'savings')
 PAY_METHODS = {'direct_pay': 'IRS Direct Pay', 'auto_withdrawal': 'Auto withdrawal'}
-MAX_FAMILY = 12
 
 
 def summary(lead, profile, can_full, can_change=None):
@@ -37,7 +36,6 @@ def summary(lead, profile, can_full, can_change=None):
         'cheque': cheque_summary(d, profile),
         'bank_account_type': d.bank_account_type if d else '',
         'pay': pay_summary(d),
-        'family': family_summary(lead, can_full or bool(can_change)),
     }
 
 
@@ -48,11 +46,6 @@ def pay_summary(d):
     return {'method': d.pay_method, 'method_label': PAY_METHODS.get(d.pay_method, ''), 'amount': str(d.pay_amount) if d.pay_amount is not None else None,
             'date': d.pay_date, 'same_account': d.pay_same_account, 'bank_name': d.pay_bank_name, 'masked': mask_number(d.pay_last4),
             'on_file': bool(d.pay_last4), 'routing_on_file': d.pay_routing is not None, 'account_type': d.pay_account_type}
-
-
-def family_summary(lead, may_see_dob):
-    return [{'id': m.pk, 'kind': m.kind, 'name': m.name, 'relation': m.relation, 'dob': m.dob if may_see_dob else None, 'dob_on_file': bool(m.dob),
-             'ssn': {'on_file': bool(m.ssn_last4), 'masked': mask_ssn(m.ssn_last4)}} for m in FamilyMember.objects.filter(lead=lead)]
 
 
 def _account_type(v):
@@ -157,10 +150,10 @@ def _save_pay(d, data):
 
 
 @sensitive_variables()
-def reveal(lead, field, by, request, reason, member=None):
+def reveal(lead, field, by, request, reason):
     """One full value, in plain text, after writing to the audit log. Needs a written reason."""
     if field not in FIELDS:
-        raise ValidationError({'field': 'Choose ssn, bank_routing, bank_account, pay_routing, pay_account or family_ssn.'})
+        raise ValidationError({'field': 'Choose ssn, bank_routing, bank_account, pay_routing or pay_account.'})
     reason = (reason or '').strip()
     if len(reason) < 5:
         raise ValidationError({'reason': 'Say why you need to see it (a few words). This is saved in the audit log.'})
@@ -168,18 +161,13 @@ def reveal(lead, field, by, request, reason, member=None):
     if recent >= REVEALS_PER_HOUR:
         audit.record(request, 'ssn.limit', 'Too many full-detail views in an hour', lead.lead_id, 'blocked')
         raise Throttled(detail='You have viewed too many full details this hour. Try again later or ask the Owner.')
-    who = ''
-    if field == 'family_ssn':
-        m = FamilyMember.objects.filter(lead=lead, pk=member).first() if member else None
-        value, who = (m.ssn if m else None), (f' · {m.get_kind_display().lower()} #{m.pk}' if m else '')
-    else:
-        d = ProtectedDetails.objects.filter(lead=lead).first()
-        value = getattr(d, field) if d else None
+    d = ProtectedDetails.objects.filter(lead=lead).first()
+    value = getattr(d, field) if d else None
     if not value:
         raise ValidationError({'field': 'That detail is not on file.'})
     # Log first: if the log cannot be written, nothing is shown.
-    audit.record(request, 'ssn.reveal', f'Viewed {FIELDS[field]}', f'{lead.lead_id}{who} · {reason[:120]}')
-    return format_ssn(value) if field in ('ssn', 'family_ssn') else value
+    audit.record(request, 'ssn.reveal', f'Viewed {FIELDS[field]}', f'{lead.lead_id} · {reason[:120]}')
+    return format_ssn(value) if field == 'ssn' else value
 
 
 def require_full_access(profile, allowed, what='see more than the last 4 digits'):
@@ -260,61 +248,3 @@ def clear_cheque(lead, by, request):
     audit.record(request, 'data.cheque', 'Switched the refund back to direct deposit', lead.lead_id)
     return d
 
-
-# ---- spouse and dependents
-def _member_fields(data, instance=None):
-    out = {}
-    if 'name' in data or instance is None:
-        name = re.sub(r'\s+', ' ', str(data.get('name') or '')).strip()
-        if len(name) < 2:
-            raise ValidationError({'detail': 'Enter the full name.'})
-        out['name'] = name[:150]
-    if 'relation' in data:
-        out['relation'] = re.sub(r'\s+', ' ', str(data.get('relation') or '')).strip()[:40]
-    if 'dob' in data:
-        raw = data['dob']
-        try:
-            dob = date.fromisoformat(raw) if raw else None
-        except (ValueError, TypeError):
-            raise ValidationError({'detail': 'Enter the date of birth as a real date.'})
-        if dob and not (date(1900, 1, 1) <= dob <= timezone.localdate()):
-            raise ValidationError({'detail': 'The date of birth looks wrong.'})
-        out['dob'] = dob
-    return out
-
-
-@sensitive_variables()
-@transaction.atomic
-def save_member(lead, by, request, data, member_id=None):
-    """Add (or change) the spouse or a dependent. An SSN / ITIN is only changed when one is sent; an empty one clears it."""
-    existing = FamilyMember.objects.filter(lead=lead, pk=member_id).first() if member_id else None
-    if member_id and not existing:
-        raise ValidationError({'detail': 'That family member was not found.'})
-    kind = existing.kind if existing else data.get('kind')
-    if kind not in FamilyMember.Kind.values:
-        raise ValidationError({'detail': 'Choose spouse or dependent.'})
-    if not existing:
-        if FamilyMember.objects.filter(lead=lead).count() >= MAX_FAMILY:
-            raise ValidationError({'detail': f'Up to {MAX_FAMILY} family members.'})
-        if kind == 'spouse' and FamilyMember.objects.filter(lead=lead, kind='spouse').exists():
-            raise ValidationError({'detail': 'A spouse is already added. Change that one.'})
-    fields = _member_fields(data, existing)
-    m = existing or FamilyMember(lead=lead, kind=kind)
-    for k, v in fields.items():
-        setattr(m, k, v)
-    if 'ssn' in data:
-        v = (data['ssn'] or '').strip()
-        m.ssn, m.ssn_last4 = (clean_ssn(v), last4(v)) if v else (None, '')
-    m.updated_by = by
-    m.save()
-    audit.record(request, 'data.family', 'Changed a family member' if existing else 'Added a family member', f'{lead.lead_id} · {kind} #{m.pk}')  # never the name or number
-    return m
-
-
-@transaction.atomic
-def delete_member(lead, by, request, member_id):
-    m = FamilyMember.objects.filter(lead=lead, pk=member_id).first()
-    if not m:
-        raise ValidationError({'detail': 'That family member was not found.'})
-    audit.record(request, 'data.family', 'Removed a family member', f'{lead.lead_id} · {m.kind} #{m.pk}')
-    m.delete()
