@@ -22,6 +22,11 @@ def person(profile):
     return {'id': profile.id, 'name': profile.full_name} if profile else None
 
 
+def untouched(lead, now=None):
+    """The prototype's red "untouched 24h" tag: assigned, still New, no activity for a day."""
+    return (lead.status == Status.NEW and lead.owner_id is not None
+            and (now or timezone.now()) - lead.last_touch_at > timedelta(hours=24))
+
 class LeadListSerializer(serializers.ModelSerializer):
     status_label = serializers.CharField(source='get_status_display')
     phone = serializers.SerializerMethodField()
@@ -54,9 +59,7 @@ class LeadListSerializer(serializers.ModelSerializer):
         return (text or '')[:160]
 
     def get_untouched(self, lead):
-        # The prototype's red "untouched 24h" tag: assigned, still New, no activity for a day.
-        return (lead.status == Status.NEW and lead.owner_id is not None
-                and timezone.now() - lead.last_touch_at > timedelta(hours=24))
+        return untouched(lead)
 
 
 class LeadEventSerializer(serializers.ModelSerializer):

@@ -161,11 +161,12 @@ def approve_all_uploaded(case):
 
 
 def _require_questionnaire_complete(case, action='Case not advanced'):
-    from django.conf import settings
     from questionnaire.services import is_complete, load, missing, prefill
 
-    # Returning clients (the case has old file numbers) carry on without it: the client's decision.
-    if settings.STAFF_NEEDS_QUESTIONNAIRE and not (case.old_file_nos or '').strip() and not is_complete(case):
+    from .caserules import questionnaire_required
+
+    # Returning clients (the case has old file numbers) carry on without it: the client's decision. The Owner can turn the rule off (Admin → Case rules).
+    if questionnaire_required() and not (case.old_file_nos or '').strip() and not is_complete(case):
         answers = {**prefill(case), **load(case)}
         count = len(missing(answers))
         remaining = f'{count} required answer{"s" if count != 1 else ""} remain'

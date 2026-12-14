@@ -24,6 +24,29 @@ class DialerTests(LeadApiTestCase):
         self.assertEqual([r['name'] for r in d['queue']], ['Imran Das'])
         self.assertEqual(d['counts']['all'], 1)
 
+    def test_the_agent_picks_which_lists_to_dial_and_can_mix_them(self):
+        Lead.objects.filter(pk=self.lead_a.pk).update(status='new')
+        Lead.objects.create(name='Ring Back', phone='3105550111', source=self.mt, owner=self.anita, status='callback', callback_at=timezone.now() + timedelta(days=1))
+        Lead.objects.create(name='Keen', phone='3105550112', source=self.mt, owner=self.anita, status='interested')
+        d = self.get('dialer?set=new,callback').json()
+        self.assertEqual(sorted(r['name'] for r in d['queue']), ['Imran Das', 'Ring Back'])
+        self.assertEqual((d['queue_total'], d['chosen']), (2, ['new', 'callback']))
+        self.assertEqual(self.get('dialer?set=interested').json()['queue_total'], 1)
+        for odd in ('', 'nonsense', 'all'):  # nothing or anything unknown means every list
+            self.assertEqual(self.get('dialer?set=' + odd).json()['queue_total'], 3)
+
+    def test_each_queue_row_has_consent_the_last_three_calls_and_what_i_may_do(self):
+        Lead.objects.filter(pk=self.lead_a.pk).update(status='new', consent_whatsapp=False, last_touch_at=timezone.now() - timedelta(days=2))
+        for outcome in ('no_answer', 'no_answer', 'no_answer', 'callback'):
+            LeadCall.objects.create(lead=self.lead_a, by=self.anita, outcome=outcome, minutes=1)
+        row = self.get('dialer').json()['queue'][0]
+        self.assertFalse(row['consent_wa'])
+        self.assertTrue(row['untouched'])
+        self.assertEqual(len(row['last_calls']), 3)
+        self.assertEqual(row['case_id'], None)
+        self.assertEqual(set(row['can']), {'link', 'reshare', 'to_process', 'message'})
+        self.assertTrue(row['can']['link'] and row['can']['to_process'])
+
     def test_a_due_callback_comes_first(self):
         a = Lead.objects.create(name='Later', phone='3105550104', source=self.mt, owner=self.anita, status='callback', callback_at=timezone.now() + timedelta(days=1))
         b = Lead.objects.create(name='Due', phone='3105550105', source=self.mt, owner=self.anita, status='callback', callback_at=timezone.now() - timedelta(hours=1))

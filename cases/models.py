@@ -365,3 +365,13 @@ class CaseQuestion(models.Model):
 
     def __str__(self):
         return f'{self.case_id}: {self.label}'
+
+
+class CaseRules(models.Model):
+    """Admin → Case rules (one row, id 1). The Owner's choices on how cases move; what is not set follows the server's .env."""
+
+    # True: a new client's case waits for the completed questionnaire before the staff steps (Process review, estimate, and so on).
+    # False: never wait. None: not chosen yet, so STAFF_NEEDS_QUESTIONNAIRE in the .env decides.
+    questionnaire_required = models.BooleanField(null=True, blank=True)
+    changed_by = models.ForeignKey('accounts.Profile', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    changed_at = models.DateTimeField(null=True, blank=True)

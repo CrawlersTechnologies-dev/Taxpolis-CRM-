@@ -43,6 +43,7 @@ class PhoneVisibilityTests(LeadApiTestCase):
         self.assertEqual(self.case_phone(self.process), '+1 (703) 555-0101')
 
     def test_the_lead_list_and_page_mask_too(self):
+        Case.objects.filter(pk=self.case.pk).update(status='link_shared')  # still being worked as a lead (a lead moved to Process leaves the list)
         self.set_mode('caller', 'last4')
         rows = self.as_(self.anita).get('/api/leads').json()['results']
         mine = next(r for r in rows if r['lead_id'] == self.lead_a.lead_id)
@@ -51,6 +52,7 @@ class PhoneVisibilityTests(LeadApiTestCase):
         self.assertNotIn('703', json.dumps(self.as_(self.anita).get('/api/leads').json()))
 
     def test_masked_people_cannot_find_a_lead_by_typing_its_number(self):
+        Case.objects.filter(pk=self.case.pk).update(status='link_shared')  # still being worked as a lead (a lead moved to Process leaves the list)
         found = lambda who, q: [r['lead_id'] for r in self.as_(who).get('/api/leads?q=' + q).json()['results']]
         self.assertIn(self.lead_a.lead_id, found(self.anita, '5550101'))  # agents see full numbers by default
         self.set_mode('caller', 'last4')

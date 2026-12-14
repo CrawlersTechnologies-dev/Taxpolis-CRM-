@@ -21,6 +21,7 @@ from audit import core as audit
 from . import services
 from .models import Lead, LeadCall
 from .permissions import ALL, can, scope, visible_leads
+from .serializers import untouched
 
 OUTCOMES = [('interested', 'Interested'), ('callback', 'Call back'), ('no_answer', 'No answer'), ('not_interested', 'Not interested'), ('wrong', 'Wrong number'), ('dnc', 'Do not call')]
 OUTCOME_KEYS = [k for k, _ in OUTCOMES]
@@ -36,7 +37,14 @@ def need_call(user):
 
 
 def _base(user):
-    return visible_leads(user, Lead.objects.filter(consent_call=True).exclude(status='dnc').exclude(owner__isnull=True))
+    # A lead that already has a case is worked from Cases, not called from here (as in the prototype).
+    return visible_leads(user, Lead.objects.filter(consent_call=True, case__isnull=True).exclude(status='dnc').exclude(owner__isnull=True))
+
+
+def chosen_sets(value):
+    """The lists the agent dials, e.g. "new,callback" (the prototype's "Dial only these leads"). Anything unknown, or nothing, means all four."""
+    picked = [k for k in str(value or '').split(',') if k in SET_KEYS]
+    return picked or list(SET_KEYS)
 
 
 def queue(user, chosen, now):
@@ -44,9 +52,12 @@ def queue(user, chosen, now):
     those leads' calls are loaded, so a long list doesn't make this slow."""
     rank = Case(When(status='callback', callback_at__lte=now, then=Value(0)), When(status='new', then=Value(1)), When(status='callback', then=Value(2)),
                 When(status='no_answer', then=Value(3)), default=Value(4), output_field=IntegerField())
-    qs = (_base(user).filter(status__in=SET_KEYS if chosen == 'all' else [chosen]).annotate(_rank=rank)
+    qs = (_base(user).filter(status__in=chosen).annotate(_rank=rank)
           .order_by('_rank', F('callback_at').asc(nulls_first=True), 'created_at', 'id')
-          .select_related('source').prefetch_related(Prefetch('calls', queryset=LeadCall.objects.select_related('by').order_by('-at', '-id'))))[:QUEUE_LIMIT]
+          .select_related('source', 'case').prefetch_related(Prefetch('calls', queryset=LeadCall.objects.select_related('by').order_by('-at', '-id'))))[:QUEUE_LIMIT]
+    # What the agent may do from the Dialer's lead panel. The queue only holds leads this person may see, that are assigned and not on
+    # do-not-call, so the answer is the same for every row (worked out once, not per lead).
+    may = {a: can(user, a) for a in ('link', 'reshare', 'to_process', 'message')}
     rows = []
     for l in qs:
         calls = list(l.calls.all())
@@ -54,7 +65,9 @@ def queue(user, chosen, now):
         due = l.status == 'callback' and l.callback_at and l.callback_at <= now
         rows.append({'lead_id': l.lead_id, 'name': l.name, 'phone': phones.shown(l.phone), 'alt_phone': phones.shown(l.alt_phone), 'state': l.state, 'visa': l.visa,
                      'status': l.status, 'status_label': l.get_status_display(), 'callback_at': l.callback_at, 'due': bool(due), 'notes': l.notes[:300],
-                     'created_at': l.created_at, 'calls': len(calls),
+                     'created_at': l.created_at, 'calls': len(calls), 'consent_wa': l.consent_whatsapp, 'untouched': untouched(l, now),
+                     'case_id': getattr(getattr(l, 'case', None), 'id', None), 'can': may,
+                     'last_calls': [{'outcome': c.get_outcome_display(), 'minutes': c.minutes, 'at': c.at} for c in calls[:3]],
                      'last_call': {'outcome': last.get_outcome_display(), 'notes': last.notes, 'at': last.at, 'by': last.by.full_name if last.by else ''} if last else None})
     return rows
 
@@ -62,14 +75,13 @@ def queue(user, chosen, now):
 class DialerView(APIView):
     def get(self, request):
         need_call(request.user)
-        chosen = request.query_params.get('set', 'all')
-        chosen = chosen if chosen in SET_KEYS else 'all'
+        chosen = chosen_sets(request.query_params.get('set'))
         now = timezone.now()
         counts = Counter(_base(request.user).filter(status__in=SET_KEYS).values_list('status', flat=True))
         counts['all'] = sum(counts.values())
         start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
         today = LeadCall.objects.filter(by=request.user, at__gte=start)
-        return Response({'queue': queue(request.user, chosen, now), 'queue_total': counts.get(chosen, 0), 'counts': dict(counts), 'sets': [{'key': k, 'label': l} for k, l in QUEUE_SETS],
+        return Response({'queue': queue(request.user, chosen, now), 'queue_total': sum(counts.get(k, 0) for k in chosen), 'chosen': chosen, 'counts': dict(counts), 'sets': [{'key': k, 'label': l} for k, l in QUEUE_SETS],
                          'outcomes': [{'key': k, 'label': l} for k, l in OUTCOMES], 'today': today.count(),
                          'recent': [{'name': c.lead.name, 'lead_id': c.lead.lead_id, 'outcome': c.get_outcome_display(), 'minutes': c.minutes, 'at': c.at}
                                     for c in LeadCall.objects.filter(by=request.user).select_related('lead').order_by('-at', '-id')[:8]],
