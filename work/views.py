@@ -197,9 +197,8 @@ class BadgesView(APIView):
                 badges['review'] = [submitted, 'red']
         elif me.role == Role.CALLER:
             mine = Lead.objects.filter(owner=me)
-            stale = timezone.now() - timedelta(hours=24)
-            badges['leads'] = [mine.filter(Q(status=Status.INTERESTED) |
-                                           Q(status=Status.NEW, last_touch_at__lt=stale)).count(), 'red']
+            # Every lead still New (just assigned, not called yet) and every Interested lead, so a new assignment shows at once.
+            badges['leads'] = [mine.filter(status__in=(Status.INTERESTED, Status.NEW)).count(), 'red']
             badges['dialer'] = [mine.filter(status=Status.CALLBACK,
                                             callback_at__lt=timezone.now() + timedelta(hours=1)).count(), 'red']
             returned_cases = Case.objects.filter(agent=me, status=CaseStatus.RETURNED).count()
