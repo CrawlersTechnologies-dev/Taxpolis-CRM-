@@ -108,6 +108,18 @@ class RefusalTests(SimpleTestCase):
         err = self.send(refusal(502, 'SOMETHING_NEW', 'Meta said no'))
         self.assertEqual((err.code, err.message), ('SOMETHING_NEW', 'Meta said no'))
 
+    def test_a_reason_in_any_shape_is_shown_and_never_thrown_away(self):
+        def raw(status, body):
+            return urllib.error.HTTPError('https://invytra.test', status, 'err', {}, io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode()))
+        for body, shown in [({'error': 'Template not found on that number'}, 'Template not found on that number'),   # error as plain text
+                            ({'message': 'Number is not connected'}, 'Number is not connected'),                      # message at the top
+                            ({'error': {'message': 'Meta said no'}}, 'Meta said no'),                                  # no code
+                            (b'Bad gateway from proxy', 'Bad gateway from proxy'),                                      # not JSON at all
+                            ({}, 'error 500')]:                                                                         # nothing: still says something real
+            err = self.send(raw(500, body))
+            self.assertIn(shown, err.message, body)
+            self.assertNotEqual(err.message, 'WhatsApp could not send this message.')
+
     def test_no_network_is_a_clear_message_without_the_key(self):
         err = self.send(urllib.error.URLError('down'))
         self.assertEqual(err.code, 'UNREACHABLE')
