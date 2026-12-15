@@ -120,3 +120,15 @@ class ActivityTests(APITestCase):
         record('details', self.lead, self.case)
         row = ClientActivity.objects.get()
         self.assertEqual((row.detail, row.event), ('', 'details'))
+
+    def test_the_owner_finds_a_client_by_file_no_case_id_or_email_and_a_search_looks_back_a_year(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        record('signup', self.lead, case=self.case)
+        ClientActivity.objects.update(at=timezone.now() - timedelta(days=40))
+        url = '/api/owner/client-activity?days=7&q='
+        self.assertEqual(self.staff(self.owner, '/api/owner/client-activity?days=7').json()['rows'], [])  # nothing in the last 7 days
+        for q in ('TP-0990', 'tx-9900', 'ravi@example', 'Ravi', self.lead.lead_id):
+            rows = self.staff(self.owner, url + q).json()['rows']
+            self.assertEqual(len(rows), 1, q)
+        self.assertEqual(self.staff(self.owner, url + 'nobody').json()['rows'], [])

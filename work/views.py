@@ -20,6 +20,7 @@ def my_tasks(profile):
     return Task.objects.filter(Q(assignee=profile) | Q(assignee__isnull=True, role=profile.role))
 
 
+CASE_FIRST = (Role.PROCESS, Role.BILLING, Role.SUPPORT)
 NO_LEAD_PAGES = (Role.CPA, Role.HR)  # these roles cannot open a lead page: their tasks and updates open the client's case instead
 
 
@@ -30,6 +31,10 @@ def link_of(obj, profile=None):
     if profile is not None and profile.role in NO_LEAD_PAGES:
         case = Case.objects.filter(lead_id=obj.lead_id).values_list('case_id', flat=True).first()
         return f'case/{case}' if case else None
+    if profile is not None and profile.role in CASE_FIRST:  # these teams work the client's case once there is one
+        case = Case.objects.filter(lead_id=obj.lead_id).values_list('case_id', flat=True).first()
+        if case:
+            return f'case/{case}'
     return f'lead/{obj.lead.lead_id}'
 
 
@@ -192,9 +197,8 @@ class BadgesView(APIView):
                 badges['review'] = [submitted, 'red']
         elif me.role == Role.CALLER:
             mine = Lead.objects.filter(owner=me)
-            stale = timezone.now() - timedelta(hours=24)
-            badges['leads'] = [mine.filter(Q(status=Status.INTERESTED) |
-                                           Q(status=Status.NEW, last_touch_at__lt=stale)).count(), 'red']
+            # Every lead still New (just assigned, not called yet) and every Interested lead, so a new assignment shows at once.
+            badges['leads'] = [mine.filter(status__in=(Status.INTERESTED, Status.NEW)).count(), 'red']
             badges['dialer'] = [mine.filter(status=Status.CALLBACK,
                                             callback_at__lt=timezone.now() + timedelta(hours=1)).count(), 'red']
             returned_cases = Case.objects.filter(agent=me, status=CaseStatus.RETURNED).count()

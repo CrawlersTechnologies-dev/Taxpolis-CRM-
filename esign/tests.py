@@ -61,13 +61,18 @@ class EsignTestCase(TestCase):
 
 
 class StartTests(EsignTestCase):
+    def test_support_is_asked_to_collect_family_numbers_and_the_address_still_missing(self):
+        self.started()
+        t = Task.objects.get(role=Role.SUPPORT, title__startswith='Collect SSN / ITIN')
+        self.assertIn('US address missing', t.title)
+
     def test_cpa_finishes_filing_work_and_support_gets_a_task(self):
         r = self.started()
         self.assertEqual(r.json()['status'], 'esign')
         self.assertEqual(r.json()['esign']['status'], 'sent')
         self.assertEqual(r.json()['supportNote'], START['instructions'])
         self.assertEqual(self.status(), CaseStatus.ESIGN)
-        task = Task.objects.get(role=Role.SUPPORT)
+        task = Task.objects.get(role=Role.SUPPORT, title__startswith='Get signature')
         self.assertIn('Get signature', task.title)
         self.assertEqual(task.lead_id, self.lead_a.pk)
         self.assertIn('esign', [h['kind'] for h in r.json()['history']])
@@ -140,7 +145,7 @@ class SupportStepsTests(EsignTestCase):
         self.assertTrue(r.json()['esign']['verified'])
         n = Notification.objects.get(recipient=self.cpa)
         self.assertIn('Ready to file', n.text)
-        self.assertTrue(Task.objects.get(role=Role.SUPPORT).done)
+        self.assertTrue(Task.objects.get(role=Role.SUPPORT, title__startswith='Get signature').done)
         self.assertEqual(self.post(self.support, 'verify').status_code, 400)  # no longer waiting for a signature
 
     def test_only_support_and_owner_do_the_support_steps(self):

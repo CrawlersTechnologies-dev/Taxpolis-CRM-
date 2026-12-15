@@ -86,3 +86,7 @@ class BadgeTests(LeadApiTestCase):
         self.assertNotIn('leads', badges, 'nothing interested or untouched yet')
         Lead.objects.filter(pk=self.lead_a.pk).update(status='interested')
         self.assertEqual(self.as_(self.anita).get('/api/work/badges').json()['leads'], [1, 'red'])
+
+    def test_a_freshly_assigned_lead_shows_on_the_agents_leads_dot_at_once(self):
+        Lead.objects.filter(pk=self.lead_a.pk).update(status='new')
+        self.assertEqual(self.as_(self.anita).get('/api/work/badges').json()['leads'], [1, 'red'])

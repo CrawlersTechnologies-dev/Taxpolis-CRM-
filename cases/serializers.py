@@ -103,6 +103,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     taxYear = serializers.IntegerField(source='tax_year', read_only=True)
     family = serializers.SerializerMethodField()
     friendOff = serializers.SerializerMethodField()
+    canChangeCpa = serializers.SerializerMethodField()
     cpaBack = serializers.JSONField(source='cpa_back', read_only=True)
     returnKind = serializers.CharField(source='return_kind', read_only=True)
     extensionFiled = serializers.BooleanField(source='extension_filed', read_only=True)
@@ -117,7 +118,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'est', 'invoice', 'esign', 'filing', 'irs',
-            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'returnKind', 'extensionFiled', 'billDisposition', 'billRemarks', 'billLog', 'billNextAt', 'taxYear', 'family', 'friendOff'
+            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'returnKind', 'extensionFiled', 'billDisposition', 'billRemarks', 'billLog', 'billNextAt', 'taxYear', 'family', 'friendOff', 'canChangeCpa'
         ]
 
     def get_oldFileNos(self, obj):
@@ -209,6 +210,12 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             return 0
         from billing.refmodel import friend_off_for
         return float(friend_off_for(obj.lead, cached=True))
+
+    def get_canChangeCpa(self, obj):
+        """May the person looking hand this file to another CPA? The Owner, or a role the Owner switched on."""
+        from accounts.roleperms import has
+        who = phones.viewer()
+        return bool(who is not None and (who.role == 'owner' or has(who, 'case.cpaChange')))
 
     def get_family(self, obj):
         who = phones.viewer()

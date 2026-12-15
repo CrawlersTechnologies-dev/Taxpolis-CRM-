@@ -29,6 +29,17 @@ class ProtectedDetails(models.Model):
     cheque_note = models.CharField(max_length=200, blank=True)
     cheque_at = models.DateTimeField(null=True, blank=True)
     cheque_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    bank_account_type = models.CharField(max_length=10, blank=True)  # checking or savings (the refund account)
+    # Tax due: how the client pays the IRS (Direct Pay, or Auto Withdrawal on the return on a chosen date), the amount due, and the account to debit.
+    pay_method = models.CharField(max_length=20, blank=True)  # '', direct_pay or auto_withdrawal
+    pay_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    pay_date = models.DateField(null=True, blank=True)  # the debit date for auto withdrawal
+    pay_same_account = models.BooleanField(default=True)  # debit the refund account
+    pay_bank_name = models.CharField(max_length=80, blank=True)
+    pay_routing = EncryptedTextField(null=True, blank=True)
+    pay_account = EncryptedTextField(null=True, blank=True)
+    pay_last4 = models.CharField(max_length=4, blank=True)
+    pay_account_type = models.CharField(max_length=10, blank=True)
     updated_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -38,3 +49,4 @@ class ProtectedDetails(models.Model):
     def __str__(self):
         # Never include a value here: this text can end up in logs and error pages.
         return f'Protected details for {self.lead_id}'
+

@@ -92,3 +92,15 @@ class InboxSeen(models.Model):
 
     profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name='+')
     at = models.DateTimeField()
+
+
+class ClientInvite(models.Model):
+    """A portal login invite the Owner sent to a client's email (the client signs in with an emailed code, no password)."""
+
+    lead = models.ForeignKey('leads.Lead', on_delete=models.CASCADE, related_name='portal_invites')
+    email = models.EmailField()
+    sent_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    sent_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-sent_at']

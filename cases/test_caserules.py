@@ -64,3 +64,35 @@ class QuestionnaireSwitchTests(CaseApiTestCase):
         owner_nav = self.as_(self.owner).get('/api/me').json()
         self.assertIn('caserules', str(owner_nav))
         self.assertNotIn('caserules', str(self.as_(self.anita).get('/api/me').json()))
+
+
+class OldFileNumberFormatTests(CaseApiTestCase):
+    def test_old_file_numbers_in_other_formats_are_accepted(self):
+        from .filetypes import clean_old_nos
+        self.assertEqual(clean_old_nos(['tp-0310', 'TX 2023 0117', 'ABC/2022/9.1', 'old_77']), ['TP-0310', 'TX 2023 0117', 'ABC/2022/9.1', 'OLD_77'])
+        for bad in ('#', 'a', '--', 'TP-0310;DROP', 'x' * 40):
+            with self.assertRaises(ValueError, msg=bad):
+                clean_old_nos([bad])
+
+
+class ChangeCpaSwitchTests(CaseApiTestCase):
+    """Only the Owner can change a file's CPA until the Owner switches it on for a role."""
+
+    def move(self, who, to):
+        return self.as_(who).post('/api/admin/cpa-files/move', {'from': self.cpa.pk, 'to': to.pk, 'cases': [self.case_a.case_id], 'reason': 'On leave'}, format='json')
+
+    def test_switch_gives_a_role_the_right_and_shows_the_button(self):
+        from accounts.models import Role
+        from .models import Case
+        other = self.person(Role.CPA, 'Second CPA')
+        billing = self.person(Role.BILLING, 'Bina B.')
+        Case.objects.filter(pk=self.case_a.pk).update(status='cpa_review', review_cpa=self.cpa)
+        self.assertFalse(self.as_(billing).get(f'/api/cases/{self.case_a.case_id}').json().get('canChangeCpa', False))
+        self.assertEqual(self.as_(billing).get('/api/admin/cpa-files').status_code, 403)
+        self.assertEqual(self.move(billing, other).status_code, 403)
+        self.assertEqual(self.as_(self.owner).put('/api/admin/roles/billing', {'changes': {'case.cpaChange': True}}, format='json').status_code, 200)
+        self.assertEqual(self.as_(billing).get('/api/admin/cpa-files').status_code, 200)
+        self.assertEqual(self.move(billing, other).status_code, 200)
+        self.case_a.refresh_from_db()
+        self.assertEqual(self.case_a.review_cpa_id, other.pk)
+        self.assertTrue(self.as_(self.owner).get(f'/api/cases/{self.case_a.case_id}').json()['canChangeCpa'])

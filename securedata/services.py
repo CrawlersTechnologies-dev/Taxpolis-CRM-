@@ -1,6 +1,7 @@
 import json
 import re
-from datetime import timedelta
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
 from django.utils import timezone
@@ -15,7 +16,10 @@ from .models import ProtectedDetails
 from .validators import clean_account, clean_routing, clean_ssn
 
 REVEALS_PER_HOUR = 30
-FIELDS = {'ssn': 'full SSN / ITIN', 'bank_routing': 'bank routing number', 'bank_account': 'bank account number'}
+FIELDS = {'ssn': 'full SSN / ITIN', 'bank_routing': 'bank routing number', 'bank_account': 'bank account number',
+          'pay_routing': 'tax payment routing number', 'pay_account': 'tax payment account number'}
+ACCOUNT_TYPES = ('checking', 'savings')
+PAY_METHODS = {'direct_pay': 'IRS Direct Pay', 'auto_withdrawal': 'Auto withdrawal'}
 
 
 def summary(lead, profile, can_full, can_change=None):
@@ -30,7 +34,25 @@ def summary(lead, profile, can_full, can_change=None):
         'updated_at': d.updated_at if d else None,
         'can_edit': can_full if can_change is None else can_change, 'can_reveal': can_full,
         'cheque': cheque_summary(d, profile),
+        'bank_account_type': d.bank_account_type if d else '',
+        'pay': pay_summary(d),
     }
+
+
+def pay_summary(d):
+    if not d or not d.pay_method:
+        return {'method': '', 'method_label': '', 'amount': None, 'date': None, 'same_account': True, 'bank_name': '', 'masked': '', 'on_file': False,
+                'routing_on_file': False, 'account_type': ''}
+    return {'method': d.pay_method, 'method_label': PAY_METHODS.get(d.pay_method, ''), 'amount': str(d.pay_amount) if d.pay_amount is not None else None,
+            'date': d.pay_date, 'same_account': d.pay_same_account, 'bank_name': d.pay_bank_name, 'masked': mask_number(d.pay_last4),
+            'on_file': bool(d.pay_last4), 'routing_on_file': d.pay_routing is not None, 'account_type': d.pay_account_type}
+
+
+def _account_type(v):
+    v = (v or '').strip().lower()
+    if v and v not in ACCOUNT_TYPES:
+        raise ValidationError({'detail': 'Account type is checking or savings.'})
+    return v
 
 
 @sensitive_variables()  # keep values out of error pages if something breaks in development
@@ -54,6 +76,10 @@ def save(lead, by, request, data):
     if 'bank_name' in data:
         d.bank_name = (data['bank_name'] or '').strip()[:80]
         changed.append('bank name')
+    if 'bank_account_type' in data:
+        d.bank_account_type = _account_type(data['bank_account_type'])
+        changed.append('account type')
+    changed += _save_pay(d, data)
     if not changed:
         raise ValidationError({'detail': 'Nothing to save.'})
     d.updated_by = by
@@ -63,11 +89,71 @@ def save(lead, by, request, data):
     return d
 
 
+def _save_pay(d, data):
+    """The tax-payment fields, if any were sent. Returns the names of what changed (never values)."""
+    changed = []
+    if 'pay_method' in data:
+        m = (data['pay_method'] or '').strip()
+        if m and m not in PAY_METHODS:
+            raise ValidationError({'detail': 'Choose Direct Pay or Auto withdrawal.'})
+        d.pay_method = m
+        if not m:  # no tax to pay: clear the whole record
+            d.pay_amount = d.pay_date = d.pay_routing = d.pay_account = None
+            d.pay_last4 = d.pay_bank_name = d.pay_account_type = ''
+            d.pay_same_account = True
+        changed.append('tax payment method')
+    if d.pay_method:
+        if 'pay_amount' in data:
+            raw = str(data['pay_amount'] if data['pay_amount'] is not None else '').replace(',', '').replace('$', '').strip()
+            try:
+                amount = Decimal(raw) if raw else None
+            except InvalidOperation:
+                raise ValidationError({'detail': 'Enter the IRS amount due as a number, like 1250.50.'})
+            if amount is not None and not (Decimal('0') <= amount <= Decimal('9999999.99')):
+                raise ValidationError({'detail': 'The IRS amount due looks wrong. Check it.'})
+            d.pay_amount = amount.quantize(Decimal('0.01')) if amount is not None else None
+            changed.append('tax payment amount')
+        if 'pay_date' in data:
+            raw = (data['pay_date'] or '').strip() if isinstance(data['pay_date'], str) else data['pay_date']
+            try:
+                d.pay_date = date.fromisoformat(raw) if raw else None
+            except (ValueError, TypeError):
+                raise ValidationError({'detail': 'Enter the debit date as a real date.'})
+            changed.append('debit date')
+        if 'pay_same_account' in data:
+            d.pay_same_account = bool(data['pay_same_account'])
+            changed.append('tax payment account choice')
+        if 'pay_bank_name' in data:
+            d.pay_bank_name = (data['pay_bank_name'] or '').strip()[:80]
+            changed.append('tax payment bank name')
+        if 'pay_account_type' in data:
+            d.pay_account_type = _account_type(data['pay_account_type'])
+            changed.append('tax payment account type')
+        if 'pay_routing' in data:
+            v = (data['pay_routing'] or '').strip()
+            d.pay_routing = clean_routing(v) if v else None
+            changed.append('tax payment routing')
+        if 'pay_account' in data:
+            v = (data['pay_account'] or '').strip()
+            d.pay_account, d.pay_last4 = (clean_account(v), last4(v)) if v else (None, '')
+            changed.append('tax payment account')
+        if d.pay_method == 'auto_withdrawal':
+            if not d.pay_date:
+                raise ValidationError({'detail': 'Auto withdrawal needs the debit date.'})
+            if d.pay_date < timezone.localdate() and 'pay_date' in data:
+                raise ValidationError({'detail': 'The debit date can’t be in the past.'})
+            if not d.pay_same_account and not d.pay_account:
+                raise ValidationError({'detail': 'Add the account to debit, or choose the refund account.'})
+            if d.pay_same_account and not d.bank_account and 'pay_method' in data:
+                raise ValidationError({'detail': 'Add the refund bank account first, or give a different account to debit.'})
+    return changed
+
+
 @sensitive_variables()
 def reveal(lead, field, by, request, reason):
     """One full value, in plain text, after writing to the audit log. Needs a written reason."""
     if field not in FIELDS:
-        raise ValidationError({'field': 'Choose ssn, bank_routing or bank_account.'})
+        raise ValidationError({'field': 'Choose ssn, bank_routing, bank_account, pay_routing or pay_account.'})
     reason = (reason or '').strip()
     if len(reason) < 5:
         raise ValidationError({'reason': 'Say why you need to see it (a few words). This is saved in the audit log.'})
@@ -161,3 +247,4 @@ def clear_cheque(lead, by, request):
     d.save()
     audit.record(request, 'data.cheque', 'Switched the refund back to direct deposit', lead.lead_id)
     return d
+

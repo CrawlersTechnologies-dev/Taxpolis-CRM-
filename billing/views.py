@@ -117,6 +117,22 @@ class StripeWebhookView(APIView):
         return Response(status=http.HTTP_200_OK)
 
 
+class FeeChangeView(APIView):
+    """Billing (or the Owner) changes the estimation fee, inside the CPA's range, with a reason."""
+
+    def post(self, request, case_id):
+        if request.user.role not in (Role.BILLING, Role.OWNER):
+            raise PermissionDenied('Only Billing can change the fee.')
+        case = get_case(request, case_id)
+        old = getattr(getattr(case, 'quote', None), 'total_amount', None)
+        try:
+            services.change_fee(case, request.data.get('fee'), request.data.get('reason'), request.user)
+        except ValueError as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        audit.record(request, 'billing.fee_change', 'Changed the estimation fee', f'{case.case_id} · ${old} to ${request.data.get("fee")}')
+        return Response(CaseDetailSerializer(get_case(request, case_id)).data)
+
+
 class ClientCopyView(APIView):
     """Billing words the fee lines the client sees. POST saves, DELETE goes back to the CPA's version."""
 

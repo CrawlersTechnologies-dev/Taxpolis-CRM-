@@ -45,8 +45,7 @@ def _text(v):
     return str(v).strip()
 
 
-def read_rows(raw, name='the file', max_rows=5000, max_bytes=MAX_BYTES):
-    """The first sheet as a list of rows of text. Empty rows are dropped."""
+def _open(raw, name, max_bytes):
     if len(raw) > max_bytes:
         raise XlsxProblem(f'“{name}” is larger than {max_bytes // (1024 * 1024)} MB. Split it into smaller files.')
     if not looks_like_xlsx(raw):
@@ -57,23 +56,40 @@ def read_rows(raw, name='the file', max_rows=5000, max_bytes=MAX_BYTES):
                 raise XlsxProblem(f'“{name}” is too large once opened.')
             if '[Content_Types].xml' not in z.namelist():
                 raise XlsxProblem(f'“{name}” is not an Excel (.xlsx) file.')
-        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        return load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     except XlsxProblem:
         raise
     except (zipfile.BadZipFile, InvalidFileException, KeyError, ValueError, OSError):
         raise XlsxProblem(f'“{name}” could not be opened. Save it again as an Excel Workbook (.xlsx).')
+
+
+def _sheet_rows(sheet, name, max_rows):
+    rows = []
+    for r in sheet.iter_rows(values_only=True, max_col=MAX_COLS):
+        cells = [_text(c) for c in r]
+        while cells and not cells[-1]:
+            cells.pop()  # the sheet is read 60 columns wide; drop the empty tail
+        if any(cells):
+            rows.append(cells)
+        if len(rows) > max_rows + 1:
+            raise XlsxProblem(f'“{name}” has more than {max_rows:,} rows. Upload at most {max_rows:,} at a time.')
+    return rows
+
+
+def read_rows(raw, name='the file', max_rows=5000, max_bytes=MAX_BYTES):
+    """The first sheet as a list of rows of text. Empty rows are dropped."""
+    wb = _open(raw, name, max_bytes)
     try:
-        sheet = wb.worksheets[0]
-        rows = []
-        for r in sheet.iter_rows(values_only=True, max_col=MAX_COLS):
-            cells = [_text(c) for c in r]
-            while cells and not cells[-1]:
-                cells.pop()  # the sheet is read 60 columns wide; drop the empty tail
-            if any(cells):
-                rows.append(cells)
-            if len(rows) > max_rows + 1:
-                raise XlsxProblem(f'“{name}” has more than {max_rows:,} rows. Upload at most {max_rows:,} at a time.')
-        return rows
+        return _sheet_rows(wb.worksheets[0], name, max_rows)
+    finally:
+        wb.close()
+
+
+def read_sheets(raw, name='the file', max_rows=5000, max_bytes=MAX_BYTES):
+    """Every visible sheet as (sheet name, rows of text), for workbooks that keep one client list on several tabs."""
+    wb = _open(raw, name, max_bytes)
+    try:
+        return [(ws.title, _sheet_rows(ws, name, max_rows)) for ws in wb.worksheets if ws.sheet_state == 'visible']
     finally:
         wb.close()
 

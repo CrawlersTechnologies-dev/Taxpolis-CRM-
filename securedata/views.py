@@ -12,6 +12,15 @@ class SaveSerializer(serializers.Serializer):
     bank_routing = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=20)
     bank_account = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=30)
     bank_name = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=80)
+    bank_account_type = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=10)
+    pay_method = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=20)
+    pay_amount = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=20)
+    pay_date = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=10)
+    pay_same_account = serializers.BooleanField(required=False)
+    pay_bank_name = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=80)
+    pay_account_type = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=10)
+    pay_routing = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=20)
+    pay_account = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=30)
 
 
 class RevealSerializer(serializers.Serializer):
@@ -85,3 +94,4 @@ class ChequeView(APIView):
         if case:
             CaseEvent.objects.create(case=case, kind='payment', by=request.user, at=timezone.now(), text='Refund switched back to direct deposit · bank details needed' if not services.has_refund_destination(getattr(lead, 'protected', None)) else 'Refund switched back to direct deposit')
         return Response(services.summary(lead, request.user, can_use_full_details(request.user), can_edit_details(request.user)))
+

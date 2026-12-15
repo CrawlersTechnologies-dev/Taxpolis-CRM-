@@ -100,7 +100,7 @@ class LeadDetailSerializer(LeadListSerializer):
         if not case:
             return None
         docs = list(case.docs.values_list('status', flat=True))
-        return {'id': case.case_id, 'status': case.status, 'collecting': case.status in ('link_shared', 'resubmission'),
+        return {'id': case.case_id, 'file_no': case.file_no or '', 'old_file_nos': [x.strip() for x in (case.old_file_nos or '').split(',') if x.strip()], 'status': case.status, 'collecting': case.status in ('link_shared', 'resubmission'),
                 'docs_total': len(docs), 'docs_uploaded': sum(1 for s in docs if s != 'missing')}
 
     def get_previous_agents(self, lead):

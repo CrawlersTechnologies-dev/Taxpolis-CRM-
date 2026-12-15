@@ -227,7 +227,7 @@ class GenerateLinkFlowTests(LeadApiTestCase):
         case_id = self.api.post(f'/api/cases/from-lead/{self.lead_a.lead_id}', {'docs': ['W-2', 'Passport']}, format='json').json()['id']
         CaseDocument.objects.filter(case__case_id=case_id, name='W-2').update(status='uploaded')
         c = self.api.get(f'/api/leads/{self.lead_a.lead_id}').json()['case']
-        self.assertEqual(c, {'id': case_id, 'status': 'link_shared', 'collecting': True, 'docs_total': 2, 'docs_uploaded': 1})
+        self.assertEqual(c, {'id': case_id, 'file_no': '', 'old_file_nos': [], 'status': 'link_shared', 'collecting': True, 'docs_total': 2, 'docs_uploaded': 1})
 
 
 @override_settings(PRIVATE_FILES_DIR=Path(tempfile.mkdtemp(prefix='tx-private-')))

@@ -90,3 +90,33 @@ class PhoneVisibilityTests(LeadApiTestCase):
         e = AuditEntry.objects.get(action='admin.phone_visibility')
         self.assertIn('CPA team', e.event)
         self.assertIn('Hidden', e.event)
+
+
+class PhoneCopyTests(LeadApiTestCase):
+    """Nobody but the Owner may copy numbers and emails until the Owner allows a team."""
+
+    def me(self, who):
+        return self.as_(who).get('/api/me').json()['phone_copy']
+
+    def test_defaults_and_the_owners_switch(self):
+        self.assertEqual([self.me(w) for w in (self.owner, self.anita, self.support, self.process, self.cpa)], [True, False, False, False, False])
+        d = self.as_(self.owner).get('/api/admin/phone-visibility').json()
+        self.assertEqual({t['role']: t['copy'] for t in d['teams']}['caller'], False)
+        r = self.as_(self.owner).put('/api/admin/phone-visibility', {'role': 'support', 'copy': True}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(self.me(self.support))
+        self.assertEqual(next(t for t in r.json()['teams'] if t['role'] == 'support')['mode'], 'full')  # the number view is untouched
+        self.as_(self.owner).put('/api/admin/phone-visibility', {'role': 'caller', 'copy': True}, format='json')
+        self.assertTrue(self.me(self.anita))
+        self.assertEqual(AuditEntry.objects.filter(action='admin.phone_copy').count(), 2)
+
+    def test_changing_the_view_keeps_the_copy_choice_and_the_other_way_round(self):
+        self.as_(self.owner).put('/api/admin/phone-visibility', {'role': 'process', 'copy': True}, format='json')
+        self.as_(self.owner).put('/api/admin/phone-visibility', {'role': 'process', 'mode': 'last4'}, format='json')
+        self.assertTrue(self.me(self.process))
+        self.assertEqual(PhoneVisibility.objects.get(role='process').mode, 'last4')
+
+    def test_only_the_owner_and_only_real_choices(self):
+        self.assertEqual(self.as_(self.anita).put('/api/admin/phone-visibility', {'role': 'caller', 'copy': True}, format='json').status_code, 403)
+        for body in ({'role': 'caller'}, {'role': 'nobody', 'copy': True}, {'role': 'caller', 'copy': 'yes'}, {'role': 'caller', 'mode': 'all'}):
+            self.assertEqual(self.as_(self.owner).put('/api/admin/phone-visibility', body, format='json').status_code, 400, body)

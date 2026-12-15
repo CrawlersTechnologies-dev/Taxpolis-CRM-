@@ -90,7 +90,7 @@ class CsvImportTests(LeadApiTestCase):
     def test_sample_file_downloads(self):
         r = self.as_(self.owner).get('/api/leads/import/sample')
         self.assertEqual(r['Content-Type'], 'text/csv; charset=utf-8')
-        self.assertIn(b'full_name,mobile,email,visa,state', r.content)
+        self.assertIn(b'Lead ID,Name,Mobile,Email,Alternate mobile,Alternate email,Visa,State,Source', r.content)
         self.assertEqual(self.as_(self.anita).get('/api/leads/import/sample').status_code, 403)
 
 

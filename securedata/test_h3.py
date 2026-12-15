@@ -21,9 +21,9 @@ class BankVisibilityTests(LeadApiTestCase):
         return self.as_(who).get(self.url).json()
 
     def test_by_default_billing_and_agents_see_only_the_last_four(self):
-        for who in (self.billing, self.anita):
+        for who, may_add in ((self.billing, True), (self.anita, False)):  # Billing may add details (the client agreed), the agent may not
             i = self.info(who)
-            self.assertEqual((i['ssn']['masked'], i['bank']['masked'], i['can_reveal'], i['can_edit']), ('•••-••-6789', '••••6789', False, False), who.role)
+            self.assertEqual((i['ssn']['masked'], i['bank']['masked'], i['can_reveal'], i['can_edit']), ('•••-••-6789', '••••6789', False, may_add), who.role)
         self.assertEqual(self.as_(self.billing).post(self.url + '/reveal', {'field': 'ssn', 'reason': 'x'}, format='json').status_code, 403)
 
     def test_turning_the_switch_on_shows_full_details_to_billing_at_once(self):
@@ -31,13 +31,17 @@ class BankVisibilityTests(LeadApiTestCase):
         self.assertTrue(self.info(self.billing)['can_reveal'])
         r = self.as_(self.billing).post(self.url + '/reveal', {'field': 'bank_account', 'reason': 'confirming with the client'}, format='json')
         self.assertEqual((r.status_code, r.json()['value']), (200, ACCOUNT))
-        self.assertEqual(self.info(self.billing)['can_edit'], False)  # seeing is not editing
+        self.assertEqual(self.info(self.billing)['can_edit'], True)  # Billing may enter details by default; seeing in full is its own switch
         self.roles('billing', {'data.ssn': False})
         self.assertFalse(self.info(self.billing)['can_reveal'])
         self.assertEqual(self.as_(self.billing).post(self.url + '/reveal', {'field': 'ssn', 'reason': 'x'}, format='json').status_code, 403)
 
     def test_editing_is_its_own_switch(self):
         body = {'bank_name': 'Wells'}
+        i = self.info(self.billing)  # shipped: Billing may add details but sees only the last 4 digits
+        self.assertEqual((i['can_edit'], i['can_reveal']), (True, False))
+        self.assertEqual(self.as_(self.billing).put(self.url, body, format='json').status_code, 200)
+        self.roles('billing', {'data.ssnEdit': False})
         self.assertEqual(self.as_(self.billing).put(self.url, body, format='json').status_code, 403)
         self.roles('billing', {'data.ssnEdit': True})
         self.assertEqual(self.as_(self.billing).put(self.url, body, format='json').status_code, 200)

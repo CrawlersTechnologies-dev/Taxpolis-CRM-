@@ -46,15 +46,42 @@ STATE_ABBR = {
 }
 STATE_BY_NAME = {s.lower(): s for s in US_STATES}
 
-SAMPLE_CSV = """full_name,mobile,email,visa,state,utm_source
-Kavya Menon,+1 (512) 555-0187,kavya.m@example.com,H1B,Texas,webinar
-Rahul Gupta,+1 (408) 555-0162,rahul.g@example.com,Green card,California,facebook
-Vivek Iyer,+1 (617) 555-0135,vivek.i@example.com,OPT / F-1,Other,linkedin
-Tara Singh,+1 (469) 555-0119,tara.s@example.com,H1B,TX,google
+SAMPLE_CSV = """Lead ID,Name,Mobile,Email,Alternate mobile,Alternate email,Visa,State,Source
+,Kavya Menon,+1 (512) 555-0187,kavya.m@example.com,,,H1B,Texas,Meta Ads (Facebook / Instagram)
+,Rahul Gupta,+1 (408) 555-0162,rahul.g@example.com,+1 (408) 555-0163,,Green card,California,Referral
+,Vivek Iyer,+1 (617) 555-0135,vivek.i@example.com,,vivek.work@example.com,OPT / F-1,Other,LinkedIn
+,Tara Singh,+1 (469) 555-0119,tara.s@example.com,,,H1B,TX,Google Ads
+WB-2001,Neha Rao,+1 (206) 555-0144,neha.r@example.com,,,H4 EAD,Washington,
 """
 
 
 SAMPLE_ROWS = [line.split(',') for line in SAMPLE_CSV.strip().splitlines()]
+
+
+def sources_by_key():
+    """Every lead source found by its name or its prefix (lower case), for the Source column."""
+    out = {}
+    for src in LeadSource.objects.all():
+        out[src.name.lower()] = src
+        out[src.prefix.lower()] = src
+    return out
+
+
+def match_source(raw, lead_id, known):
+    """(source, problem): the source named in the Source column, else the one a given Lead ID's prefix belongs to, else None
+    (the file's rows then go under "CSV import"). A name may be written in part: "meta", "google", "walk-in"."""
+    raw = (raw or '').strip().lower()
+    found = known.get(raw) if raw else None
+    if raw and not found and len(raw) >= 3:
+        part = {src.pk: src for key, src in known.items() if raw in key}
+        found = next(iter(part.values())) if len(part) == 1 else None
+    if raw and not found:
+        names = ', '.join(sorted({s.name for s in known.values()}))
+        return None, f'Unknown source “{raw}”. Use one of: {names}'
+    by_id = known.get(lead_id.split('-')[0].lower()) if lead_id and '-' in lead_id else None
+    if found and by_id and found.pk != by_id.pk:
+        return None, f'Lead ID {lead_id} belongs to {by_id.name}, not {found.name}'
+    return found or by_id, None
 
 
 class CsvProblem(Exception):
@@ -96,18 +123,20 @@ def parse(text, name):
     id_col = next((i for i, h in enumerate(header) if re.sub(r'[^a-z]', '', h) in ('leadid', 'id', 'leadno', 'leadnumber', 'leadcode')), -1)
     cols = {'name': find('name'), 'phone': find('phone', 'mobile', alt=False), 'email': find('email', alt=False),
             'alt_phone': find('phone', 'mobile', alt=True), 'alt_email': find('email', alt=True),
-            'visa': find('visa'), 'state': find('state'), 'lead_id': id_col}
+            'visa': find('visa'), 'state': find('state'), 'lead_id': id_col,
+            'source': next((i for i, h in enumerate(header) if re.sub(r'[^a-z]', '', h) in ('source', 'leadsource', 'category', 'leadcategory', 'leadidcategory', 'channel')), -1)}
     if cols['name'] < 0 or cols['phone'] < 0:
         raise CsvProblem(f'We couldn’t find a name and phone column in “{name}”. '
                            'Rename the headers to “name” and “mobile”.')
 
     def cell(row, key):
         i = cols[key]
-        return row[i].strip() if 0 <= i < len(row) else ''
+        text = row[i].strip() if 0 <= i < len(row) else ''
+        return text[1:] if text[:2] in ("'+", "'=", "'-", "'@") else text  # the guard quote the sample file puts before a + number is not part of it
 
     return [{'row': n, 'name': cell(r, 'name'), 'phone': cell(r, 'phone'), 'email': cell(r, 'email'),
              'alt_phone': cell(r, 'alt_phone'), 'alt_email': cell(r, 'alt_email'),
-             'visa_raw': cell(r, 'visa'), 'state_raw': cell(r, 'state'), 'lead_id': cell(r, 'lead_id').upper()}
+             'visa_raw': cell(r, 'visa'), 'state_raw': cell(r, 'state'), 'lead_id': cell(r, 'lead_id').upper(), 'source_raw': cell(r, 'source')}
             for n, r in enumerate(rows[1:], start=2)]
 
 
@@ -138,9 +167,13 @@ def check(rows):
     asked = {r['lead_id'] for r in rows if r.get('lead_id')}
     id_owner = dict(Lead.objects.filter(lead_id__in=asked).values_list('lead_id', 'name')) if asked else {}
     seen, seen_ids = {}, {}
+    known = sources_by_key()
     for r in rows:
         r['visa'] = match_visa(r['visa_raw'])
         r['state'] = match_state(r['state_raw'])
+        src, src_problem = match_source(r.get('source_raw'), r.get('lead_id') or '', known)
+        r['source'] = (src or known.get('imp')).name if (src or known.get('imp')) else ''
+        r['prefix'] = (src or known.get('imp')).prefix if (src or known.get('imp')) else ''
         key, email = phone_key(r['phone']), r['email'].lower()
         alt_key, alt_email = phone_key(r['alt_phone']), r['alt_email'].lower()
         problem = (
@@ -151,7 +184,8 @@ def check(rows):
             'Alternate email doesn’t look right' if alt_email and not EMAIL_RE.match(alt_email) else
             'Alternate mobile is the same as the main one' if alt_key and alt_key == key else
             'Alternate email is the same as the main one' if alt_email and alt_email == email else
-            f'Unknown visa “{r["visa_raw"]}”' if r['visa'] is None else None
+            f'Unknown visa “{r["visa_raw"]}”' if r['visa'] is None else
+            src_problem
         )
         mine = [('p', k) for k in (key, alt_key) if k] + [('e', e) for e in (email, alt_email) if e]
         dup = next((existing[m] for m in mine if m in existing), None)
@@ -199,25 +233,30 @@ def run_import(upload, by, assign_to=None, split_between=None):
     of agents to take turns. Duplicates and invalid rows are skipped."""
     checked = check(parse(read_file(upload), upload.name))
     rows = [r for r in checked if r['result'] == 'new']
-    source = LeadSource.objects.get(prefix='IMP')
+    sources = {src.prefix: src for src in LeadSource.objects.all()}
+    # Each row goes under its source (from the Source column or its Lead ID's prefix, else CSV import). Rows with their own ID keep it; the rest get
+    # the next free number of their source (skipping any number the file itself uses).
     given = {r['lead_id'] for r in rows if r.get('lead_id')}
-    # Rows with their own ID keep it; the rest get the next free IMP- numbers (skipping any number the file itself uses).
-    auto = sum(1 for r in rows if not r.get('lead_id'))
-    clash = sum(1 for g in given if g.startswith('IMP-'))  # numbers we might hand out that the file already uses
-    spare = iter([i for i in LeadSource.allocate_ids(source.pk, auto + clash) if i not in given][:auto]) if auto else iter(())
-    ids = [r['lead_id'] if r.get('lead_id') else next(spare) for r in rows]
+    ids = {}
+    for prefix in {r['prefix'] for r in rows}:
+        need = [r for r in rows if r['prefix'] == prefix and not r.get('lead_id')]
+        clash = sum(1 for g in given if g.startswith(prefix + '-'))
+        spare = iter([i for i in LeadSource.allocate_ids(sources[prefix].pk, len(need) + clash) if i not in given][:len(need)]) if need else iter(())
+        for r in need:
+            ids[r['row']] = next(spare)
+    ids = [r['lead_id'] if r.get('lead_id') else ids[r['row']] for r in rows]
     now = timezone.now()
     leads = Lead.objects.bulk_create([
         Lead(lead_id=lead_id, name=r['name'], phone=r['phone'], phone_key=phone_key(r['phone']),
              email=r['email'], email_key=r['email'].lower(), visa=r['visa'], state=r['state'],
              alt_phone=r['alt_phone'], alt_phone_key=phone_key(r['alt_phone']), alt_email=r['alt_email'], alt_email_key=r['alt_email'].lower(),
-             source=source, created_by=by, created_at=now, last_touch_at=now)
+             source=sources[r['prefix']], created_by=by, created_at=now, last_touch_at=now)
         for lead_id, r in zip(ids, rows)
     ])
-    leads = list(Lead.objects.filter(lead_id__in=ids).order_by('id'))
+    leads = list(Lead.objects.filter(lead_id__in=ids).select_related('source').order_by('id'))
     LeadEvent.objects.bulk_create([
         LeadEvent(lead=lead, kind=LeadEvent.Kind.CREATED, by=by,
-                  text=f'Imported from {upload.name} by {by.full_name} · source: {source.name}')
+                  text=f'Imported from {upload.name} by {by.full_name} · source: {lead.source.name}')
         for lead in leads
     ])
     if assign_to:
@@ -226,3 +265,60 @@ def run_import(upload, by, assign_to=None, split_between=None):
         for i, lead in enumerate(leads):
             services.assign([lead], split_between[i % len(split_between)], by)
     return {'imported': len(leads), 'skipped': len(checked) - len(leads), 'lead_ids': [l.lead_id for l in leads]}
+
+
+def build_template():
+    """The demo Excel to download: a Leads sheet with example rows and dropdowns (Source, Visa, State) to overwrite, and a How-to-fill sheet."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    sources = list(LeadSource.objects.all())
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Leads'
+    ws.append(SAMPLE_ROWS[0])
+    for row in SAMPLE_ROWS[1:]:
+        ws.append(row)
+    fill = PatternFill('solid', fgColor='DCE9FF')
+    for c in ws[1]:
+        c.font, c.fill = Font(bold=True), fill
+    for i, width in enumerate([12, 22, 22, 30, 22, 30, 14, 18, 34], start=1):
+        ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = width
+    ws.freeze_panes = 'A2'
+
+    lists = wb.create_sheet('Lists')  # the values the dropdowns offer
+    for r, v in enumerate([x.name for x in sources], start=1):
+        lists.cell(row=r, column=1, value=v)
+    for r, v in enumerate([v.value for v in Visa], start=1):
+        lists.cell(row=r, column=2, value=v)
+    for r, v in enumerate(US_STATES + ['Other'], start=1):
+        lists.cell(row=r, column=3, value=v)
+    lists.sheet_state = 'hidden'
+    for col, letter, n in (('I', 'A', len(sources)), ('G', 'B', len(Visa.values)), ('H', 'C', len(US_STATES) + 1)):
+        dv = DataValidation(type='list', formula1=f'=Lists!${letter}$1:${letter}${n}', allow_blank=True, showErrorMessage=False)
+        ws.add_data_validation(dv)
+        dv.add(f'{col}2:{col}1000')
+
+    how = wb.create_sheet('How to fill', 1)
+    lines = [
+        ('How to fill this sheet', True),
+        ('1. Open the "Leads" sheet. Delete the example rows and type your own leads, one per row. Keep the first row (the column names).', False),
+        ('2. Name and Mobile are required. Mobile needs at least 10 digits (+1 and spaces are fine).', False),
+        ('3. Source (dropdown) decides the lead\'s category and its ID: Meta Ads gives MT-1000, MT-1001…, Referral gives REF-…, and so on. Leave it empty and the lead goes under CSV import (IMP-…).', False),
+        ('4. Lead ID is optional. Leave it empty and the CRM makes one from the Source. If you type one (like WB-2001), its letters choose the Source for you.', False),
+        ('5. Visa and State are dropdowns. An empty Visa becomes H1B and an empty State becomes Other.', False),
+        ('6. Duplicates (same mobile or email as an existing lead) are skipped, and every skipped row is shown with a reason before anything is saved.', False),
+        ('7. Save the file (.xlsx), then in the CRM open Lead management → Upload leads and drop it in. You see a preview first and choose the agent to assign.', False),
+        ('', False),
+        ('Sources and their ID letters', True),
+    ] + [(f'{x.name}  →  {x.prefix}-{x.next_number}', False) for x in sources]
+    for r, (text, bold) in enumerate(lines, start=1):
+        c = how.cell(row=r, column=1, value=text)
+        c.font = Font(bold=bold, size=13 if bold else 11)
+        c.alignment = Alignment(wrap_text=True, vertical='top')
+    how.column_dimensions['A'].width = 110
+    wb.active = 0  # open on the Leads sheet
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()

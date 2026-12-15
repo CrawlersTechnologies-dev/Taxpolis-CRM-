@@ -124,6 +124,7 @@ CATALOG = [
     ]),
     ('Case hand-backs', 'Sending a file back to the previous team', [
         ('case.cpaBack', 'CPA: send a file back to Process', 'With remarks, e.g. a document is missing, wrong or for the wrong year', None, False),
+        ('case.cpaChange', 'Change a file’s CPA', 'Hand an open file to another CPA from the case page (both CPAs are told and it is logged). The Owner can always do this.', None, False),
     ]),
 ]
 
@@ -166,11 +167,12 @@ def defaults(role):
     p['dl.create'] = p['dl.edit'] = p['dl.delete'] = False
     p['chat.groups'] = role in ('support', 'process', 'billing')
     p['data.ssn'] = role in (Role.OWNER, Role.PROCESS, Role.CPA)
-    p['data.ssnEdit'] = role in (Role.OWNER, Role.PROCESS, Role.CPA)
+    p['data.ssnEdit'] = role in (Role.OWNER, Role.PROCESS, Role.CPA, Role.BILLING)  # Billing may enter them (the client agreed); seeing them in full stays off
     p['lead.refAdd'] = role in (Role.CALLER, Role.BILLING, Role.SUPPORT)
     p['lead.altEdit'] = role == Role.CALLER
     p['data.cdfxl'] = role in (Role.PROCESS, Role.CPA)
     p['case.cpaBack'] = role == Role.CPA
+    p['case.cpaChange'] = False  # only the Owner until the Owner switches it on for a role
     return p
 
 
