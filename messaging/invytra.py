@@ -146,6 +146,11 @@ def contact_state(phone):
     return _request('GET', f'/whatsapp/contacts/{digits(phone)}')
 
 
+def numbers():
+    """The workspace's WhatsApp business numbers: [{id, phone, displayPhone, name, status, quality, messagingTier}, ...]."""
+    return _request('GET', '/whatsapp/numbers') or []
+
+
 def templates(status='approved'):
     """The workspace's templates, so our approval flag can follow Meta's."""
     return _request('GET', '/whatsapp/templates', query={'status': status})

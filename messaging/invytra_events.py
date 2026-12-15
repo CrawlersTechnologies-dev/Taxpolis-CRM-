@@ -71,13 +71,20 @@ def opt_out(request, phone, why):
     return True
 
 
+def _business_number(data):
+    """The business WhatsApp number a message came in on (digits): Invytra's `number` object, else the `to` of an incoming message."""
+    n = data.get('number')
+    raw = n.get('phone') if isinstance(n, dict) else n or data.get('to')
+    return digits(raw)[:20]
+
+
 def _received(request, data):
     phone = _phone(data)
     if not phone:
         return 'ignored'
     body = _body(dict(data, direction='in'))
     name = (data.get('contact') or {}).get('name', '') if isinstance(data.get('contact'), dict) else ''
-    result = whatsapp.receive(phone, body, str(name), _message_id(data), _when(data))
+    result = whatsapp.receive(phone, body, str(name), _message_id(data), _when(data), number=_business_number(data))
     if result != 'duplicate' and body.strip().lower() in STOP_WORDS:
         opt_out(request, phone, 'replied by WhatsApp')
     return result
@@ -95,7 +102,7 @@ def _sent(request, data):
     extra = {'at': _when(data)} if _when(data) else {}
     ClientMessage.objects.create(lead=lead, channel='whatsapp', direction='out', body=_body(dict(data, direction='out')),
                                  template_name=str(data.get('template') or '')[:120], delivery='sent', seen=True,
-                                 external_id=external_id, **extra)
+                                 external_id=external_id, number=_business_number(dict(data, to='')), **extra)
     return 'saved'
 
 
