@@ -12,6 +12,8 @@ from .models import PhoneVisibility, Profile, Role
 MODES = [('full', 'Full number'), ('last4', 'Last 4 digits only'), ('hidden', 'Hidden')]
 # What each team sees until the Owner changes it.
 DEFAULTS = {Role.CALLER: 'full', Role.PROCESS: 'last4', Role.CPA: 'last4', Role.BILLING: 'full', Role.SUPPORT: 'full', Role.COMPLIANCE: 'full', Role.HR: 'hidden'}
+# Who may copy a number out of the CRM (select it, copy it, drag it) until the Owner changes it. Agents call from their own phones, so they may.
+COPY_DEFAULTS = {Role.CALLER: True}
 TEAMS = [(Role.CALLER, 'Agents'), (Role.PROCESS, 'Process team'), (Role.CPA, 'CPA team'), (Role.BILLING, 'Billing team'), (Role.SUPPORT, 'Support team'),
          (Role.COMPLIANCE, 'Compliance'), (Role.HR, 'HR')]
 
@@ -30,6 +32,20 @@ def mode_for(profile):
         return 'full'
     row = PhoneVisibility.objects.filter(role=profile.role).first()
     return row.mode if row else DEFAULTS.get(profile.role, 'full')
+
+
+def copies():
+    """Whether each team may copy numbers: the Owner's choice, or the shipped default."""
+    saved = dict(PhoneVisibility.objects.exclude(copy_ok=None).values_list('role', 'copy_ok'))
+    return {role: saved.get(role, COPY_DEFAULTS.get(role, False)) for role, _ in TEAMS}
+
+
+def may_copy(profile):
+    """May this person copy phone numbers out of the CRM? The Owner always; clients see only their own details."""
+    if profile is None or profile.role in (Role.OWNER, Role.CLIENT):
+        return True
+    row = PhoneVisibility.objects.filter(role=profile.role).exclude(copy_ok=None).first()
+    return row.copy_ok if row else COPY_DEFAULTS.get(profile.role, False)
 
 
 def set_viewer(profile):
