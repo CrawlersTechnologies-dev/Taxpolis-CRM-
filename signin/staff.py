@@ -10,6 +10,7 @@ from accounts.models import CustomRole, Profile, Role
 from audit import core as audit
 from work.models import Notification
 
+from . import handover
 from .log import log_event
 from .models import AuthEvent
 
@@ -20,7 +21,7 @@ STAFF_ROLES = [r for r in Role if r not in (Role.OWNER, Role.CLIENT)]
 
 def role_choices():
     """Every role the Owner can give: the built-in staff roles, then the custom roles made on Roles & permissions."""
-    return [{'key': r.value, 'label': r.label} for r in STAFF_ROLES] +         [{'key': c.key, 'label': c.label, 'custom': True, 'base_label': Role(c.base).label} for c in CustomRole.objects.all()]
+    return [{'key': r.value, 'label': r.label, 'base': r.value} for r in STAFF_ROLES] +         [{'key': c.key, 'label': c.label, 'custom': True, 'base': c.base, 'base_label': Role(c.base).label} for c in CustomRole.objects.all()]
 
 
 def parse_role(key):
@@ -145,6 +146,22 @@ def _holding(p):
             'tasks': Task.objects.filter(assignee=p, done=False).count()}
 
 
+def _holding_info(p):
+    return {'holding': handover.holding(p), 'targets': [{'id': t.id, 'name': t.full_name} for t in handover.targets(p)]}
+
+
+class StaffHoldingView(APIView):
+    """What this person still holds and who could take it over (the Edit and Deactivate windows ask before saving)."""
+
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def get(self, request, profile_id):
+        person = _target(profile_id)
+        if not person:
+            return Response({'detail': 'Person not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(_holding_info(person))
+
+
 class EditStaffSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=150, trim_whitespace=True, required=False)
     role = serializers.CharField(max_length=20, required=False)
@@ -170,6 +187,13 @@ class StaffDetailView(APIView):
         if not d:
             return Response({'detail': 'Nothing to change.'}, status=status.HTTP_400_BAD_REQUEST)
         changes = []
+        choice = None
+        if 'role' in d:
+            base_new, _c = parse_role(d['role'])
+            if base_new != person.role and handover.total(person):  # leaving their team: their open work needs a new home first
+                choice, why = handover.check(person, request.data.get('handover'))
+                if why:
+                    return Response({'detail': why, 'code': 'handover_required', **_holding_info(person)}, status=status.HTTP_400_BAD_REQUEST)
         if 'full_name' in d and d['full_name'] != person.full_name:
             changes.append(f'name {person.full_name} → {d["full_name"]}')
             person.full_name = d['full_name']
@@ -182,12 +206,14 @@ class StaffDetailView(APIView):
                     person.team_lead = False  # a team lead's extra access belongs to Agent, Support and Billing only (not custom roles)
                 changes.append(f'role {old} → {role_label(person)}')
         if changes:
+            moved = handover.hand_over(person, choice, request.user, request) if choice else None  # before the role changes, while their team is still known
             person.save()
             audit.record(request, 'staff.edit', 'Changed a team account: ' + '; '.join(changes), person.email)
             if 'role' in d and any(c.startswith('role') for c in changes):
                 Notification.objects.create(recipient=person, text=f'Your role is now {role_label(person)}.')
         body = staff_json(person)
         body['holding'] = _holding(person) if any(c.startswith('role') for c in changes) else None
+        body['handed_over_to'] = moved
         return Response(body)
 
 
@@ -203,11 +229,18 @@ class DeactivateStaffView(APIView):
         if person.status == Profile.Status.DEACTIVATED:
             return Response({'detail': 'This account is already deactivated.'}, status=status.HTTP_400_BAD_REQUEST)
         reason = str(request.data.get('reason') or '').strip()[:200]
+        moved = None
+        if handover.total(person):  # nobody is switched off while still holding open leads, cases or tasks
+            choice, why = handover.check(person, request.data.get('handover'))
+            if why:
+                return Response({'detail': why, 'code': 'handover_required', **_holding_info(person)}, status=status.HTTP_400_BAD_REQUEST)
+            moved = handover.hand_over(person, choice, request.user, request)
         person.status, person.team_lead = Profile.Status.DEACTIVATED, False
         person.save(update_fields=['status', 'team_lead', 'updated_at'])
         audit.record(request, 'staff.deactivate', 'Deactivated a team account' + (f': {reason}' if reason else ''), person.email, result='alert')
         body = staff_json(person)
         body['holding'] = _holding(person)
+        body['handed_over_to'] = moved
         return Response(body)
 
 
