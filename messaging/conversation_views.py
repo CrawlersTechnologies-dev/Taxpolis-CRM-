@@ -82,6 +82,10 @@ class ConversationView(APIView):
             case = {'case_id': lead.case.case_id, 'status': lead.case.status}
         except Exception:
             case = None
+        from django.core.cache import cache
+        from . import invytra_pull
+        if cache.add(f'wa-delivery:{lead.pk}', 1, 30):  # what really happened to this client's recent WhatsApp messages (at most every 30 s)
+            invytra_pull.refresh_delivery(lead.messages.filter(channel='whatsapp', direction='out', delivery='sent').order_by('-at')[:5])
         sendable = can(user, 'message', lead)
         channels = {c: {'reason': conversations.channel_block(user, lead, c, status)} for c in CHANNELS}
         templates = [template_json(t, status) for t in services.visible_templates(user, MessageTemplate.objects.all())

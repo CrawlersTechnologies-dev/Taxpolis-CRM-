@@ -38,6 +38,11 @@ class Command(BaseCommand):
             except invytra.InvytraError as error:
                 self.stdout.write(f'Could not ask WhatsApp: {error.message}')
 
+        from messaging import invytra_pull
+        bad = invytra_pull.refresh_delivery()
+        if bad:
+            self.stdout.write(f'WhatsApp: {bad} message(s) found not delivered.')
+
         from messaging import template_sync
         n = template_sync.refresh_waiting(force=True)
         if n:

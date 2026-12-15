@@ -181,3 +181,46 @@ class RequestShapeTests(LeadApiTestCase):
         for part in ('since=2026-12-01T00%3A00%3A00%2B00%3A00', 'direction=in', 'before=c1', 'limit=100'):
             self.assertIn(part, url)
         self.assertEqual(out, {'data': [], 'nextBefore': None})
+
+
+class DeliveryTests(PullTestCase):
+    """'Sent' is only Meta accepting the message: the CRM asks Invytra what really happened and shows failures."""
+
+    def sent(self, wamid='wamid.OUT1', template='greeting', age=timedelta(minutes=5)):
+        return ClientMessage.objects.create(lead=self.lead_a, channel='whatsapp', direction='out', body='Hi', template_name=template, delivery='sent',
+                                            external_id=wamid, at=timezone.now() - age)
+
+    def status(self, **fields):
+        return mock.patch.object(invytra, 'message', return_value=fields).start()
+
+    def test_a_message_meta_refused_is_marked_not_delivered_with_the_reason(self):
+        m = self.sent()
+        self.status(status='failed', error={'code': 131042, 'message': 'Payment problem on the WhatsApp account'})
+        self.assertEqual(invytra_pull.refresh_delivery(), 1)
+        m.refresh_from_db()
+        self.assertEqual((m.delivery, m.error), ('failed', 'Payment problem on the WhatsApp account'))
+        self.assertTrue(AuditEntry.objects.filter(action='whatsapp.delivery').exists())
+
+    def test_delivered_and_read_messages_are_left_alone(self):
+        for st in ('sent', 'delivered', 'read'):
+            m = self.sent(wamid='wamid.' + st)
+            self.status(status=st)
+            self.assertEqual(invytra_pull.refresh_delivery(), 0)
+            m.refresh_from_db()
+            self.assertEqual(m.delivery, 'sent')
+
+    def test_old_messages_and_an_invytra_failure_are_skipped_quietly(self):
+        self.sent(age=timedelta(days=5))
+        ask = self.status(status='failed', error='x')
+        self.assertEqual(invytra_pull.refresh_delivery(), 0)
+        self.assertFalse(ask.called)  # older than 48 hours: not asked
+        self.sent(wamid='wamid.NEW')
+        ask.side_effect = invytra.InvytraError('down', 'UNREACHABLE')
+        self.assertEqual(invytra_pull.refresh_delivery(), 0)
+
+    def test_opening_the_conversation_shows_the_failure(self):
+        mock.patch('messaging.services.channel_status', return_value={c: {'connected': True, 'name': c, 'account': ''} for c in ('email', 'whatsapp', 'sms')}).start()
+        self.sent()
+        self.status(status='failed', error={'message': 'Payment problem on the WhatsApp account'})
+        shown = self.as_(self.owner).get(f'/api/conversations/{self.lead_a.lead_id}').json()['messages']
+        self.assertEqual((shown[0]['delivery'], shown[0]['error']), ('failed', 'Payment problem on the WhatsApp account'))

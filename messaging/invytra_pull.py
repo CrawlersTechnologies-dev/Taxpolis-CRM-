@@ -60,3 +60,30 @@ def pull(request=None, force=False):
     if result['new']:
         audit.record(request, 'whatsapp.pull', 'Fetched new WhatsApp messages from Invytra', f"{result['new']} new · {result['unknown']} from unknown numbers")
     return result
+
+
+def refresh_delivery(messages=None, limit=30):
+    """Sent is only Meta accepting the message: ask Invytra what really happened to recent outgoing WhatsApp messages and mark the ones that failed.
+
+    A safety net for when the status webhook isn't set up or missed one. Returns how many were found failed. Never raises."""
+    if not invytra.configured():
+        return 0
+    if messages is None:
+        messages = ClientMessage.objects.filter(channel='whatsapp', direction='out', delivery='sent', at__gte=timezone.now() - timedelta(hours=48)) \
+            .exclude(external_id__isnull=True).exclude(external_id='').order_by('-at')[:limit]
+    failed = 0
+    for m in messages:
+        if m.delivery != 'sent' or not m.external_id or ',' in m.external_id:
+            continue
+        try:
+            r = invytra.message(m.external_id) or {}
+        except invytra.InvytraError:
+            continue
+        if str(r.get('status') or '').lower() == 'failed':
+            error = r.get('error')
+            reason = error.get('message') if isinstance(error, dict) else error
+            ClientMessage.objects.filter(pk=m.pk).update(delivery='failed', error=str(reason or 'WhatsApp could not deliver this message.')[:300])
+            failed += 1
+    if failed:
+        audit.record(None, 'whatsapp.delivery', 'WhatsApp messages found not delivered', f'{failed} message(s)', result='alert', label='System')
+    return failed
