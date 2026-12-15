@@ -12,8 +12,8 @@ from .models import PhoneVisibility, Profile, Role
 MODES = [('full', 'Full number'), ('last4', 'Last 4 digits only'), ('hidden', 'Hidden')]
 # What each team sees until the Owner changes it.
 DEFAULTS = {Role.CALLER: 'full', Role.PROCESS: 'last4', Role.CPA: 'last4', Role.BILLING: 'full', Role.SUPPORT: 'full', Role.COMPLIANCE: 'full', Role.HR: 'hidden'}
-# Who may copy a number out of the CRM (select it, copy it, drag it) until the Owner changes it. Agents call from their own phones, so they may.
-COPY_DEFAULTS = {Role.CALLER: True}
+# Who may copy a number or email out of the CRM (select it, copy it, drag it) until the Owner allows a team. Nobody but the Owner by default.
+COPY_DEFAULTS = {}
 TEAMS = [(Role.CALLER, 'Agents'), (Role.PROCESS, 'Process team'), (Role.CPA, 'CPA team'), (Role.BILLING, 'Billing team'), (Role.SUPPORT, 'Support team'),
          (Role.COMPLIANCE, 'Compliance'), (Role.HR, 'HR')]
 
