@@ -38,6 +38,11 @@ class Command(BaseCommand):
             except invytra.InvytraError as error:
                 self.stdout.write(f'Could not ask WhatsApp: {error.message}')
 
+        from messaging import template_sync
+        n = template_sync.refresh_waiting(force=True)
+        if n:
+            self.stdout.write(f'WhatsApp templates: {n} approval(s) updated.')
+
         if daily:
             self.send_daily(now)
 

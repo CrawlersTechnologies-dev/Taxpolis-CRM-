@@ -82,3 +82,36 @@ def sync(request, by):
     audit.record(request, 'template.sync', 'Fetched WhatsApp templates from Invytra',
                  f"{result['created']} new · {result['updated']} updated · {result['unchanged']} unchanged · {len(result['skipped'])} skipped")
     return result
+
+
+def refresh_waiting(force=False):
+    """Templates still shown as 'waiting for approval' follow Invytra/Meta by themselves: nobody has to press Fetch.
+
+    Only the approval flag of templates we already have is updated (nothing is created, no words change). Asks Invytra at most once
+    a minute, and only when something is waiting. Returns how many changed; never raises (the Templates screen must always open).
+    """
+    waiting = MessageTemplate.objects.filter(channel='whatsapp', approval=MessageTemplate.Approval.PENDING)
+    if not invytra.configured() or not waiting.exists():
+        return 0
+    if not force and not cache.add('invytra:waiting-refresh', 1, 60):
+        return 0
+    try:
+        found = invytra.templates(status=None) or []
+    except invytra.InvytraError:
+        return 0
+    by_key = {key_of(t): t for t in found if t.get('name')}
+    by_name = {str(t['name']).lower(): t for t in found if t.get('name')}
+    changed = 0
+    for mine in waiting:
+        t = by_key.get(mine.provider_key) or (by_name.get(mine.name.lower()) if not mine.provider_key else None)
+        if not t:
+            continue
+        approval = approval_of(t.get('status'))
+        if approval != mine.approval or mine.provider_key != key_of(t):
+            mine.approval, mine.provider_key, mine.updated_at = approval, key_of(t), timezone.now()
+            mine.save()
+            changed += 1
+    if changed:
+        cache.delete(whatsapp_send.CACHE_KEY)
+        audit.record(None, 'template.sync.auto', 'WhatsApp template approval updated from Invytra', f'{changed} template(s)', label='System')
+    return changed

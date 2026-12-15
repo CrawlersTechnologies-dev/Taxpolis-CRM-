@@ -72,6 +72,36 @@ class SyncTests(LeadApiTestCase):
         self.assertEqual(MessageTemplate.objects.get().approval, 'approved')
         self.assertEqual(MessageTemplate.objects.count(), 1)
 
+    def test_a_waiting_template_turns_approved_by_itself_when_the_list_is_opened(self):
+        self.sync()  # created as awaiting approval
+        self.found = [invytra_template(status='approved')]  # Meta approved it meanwhile; nobody presses Fetch
+        cache.clear()
+        with mock.patch('messaging.services.channel_status', return_value=ALL_ON):
+            row = self.as_(self.owner).get('/api/templates').json()['templates'][0]
+        self.assertEqual(row['state'], 'active')  # approved by Meta and switched on
+        self.assertEqual(MessageTemplate.objects.get().approval, 'approved')
+        self.assertTrue(AuditEntry.objects.filter(action='template.sync.auto').exists())
+
+    def test_the_automatic_check_asks_at_most_once_a_minute_and_only_while_something_waits(self):
+        self.sync()
+        calls = self.templates.call_count
+        template_sync.refresh_waiting()
+        template_sync.refresh_waiting()
+        self.assertEqual(self.templates.call_count, calls + 1)  # the second one was within the minute
+        MessageTemplate.objects.update(approval='approved')
+        cache.clear()
+        template_sync.refresh_waiting()
+        self.assertEqual(self.templates.call_count, calls + 1)  # nothing waiting, nothing asked
+
+    def test_an_invytra_failure_never_stops_the_list_opening(self):
+        self.sync()
+        self.templates.side_effect = invytra.InvytraError('down', 'UNREACHABLE')
+        cache.clear()
+        with mock.patch('messaging.services.channel_status', return_value=ALL_ON):
+            r = self.as_(self.owner).get('/api/templates')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(MessageTemplate.objects.get().approval, 'pending')
+
     def test_a_rejected_template_is_shown_as_rejected_and_cannot_be_used(self):
         self.found = [invytra_template(status='rejected')]
         self.sync()

@@ -59,6 +59,8 @@ class TemplateListView(APIView):
         manage = services.can_manage_templates(request.user)
         if not manage:  # the account behind each channel is for managers
             channels = {k: {**v, 'account': ''} for k, v in channels.items()}
+        from . import template_sync
+        template_sync.refresh_waiting()  # waiting templates follow Meta's decision without anyone pressing Fetch
         rows = list(services.visible_templates(request.user, MessageTemplate.objects.all()))
         return Response({
             'templates': [template_json(t, services.channel_status()) for t in rows],
