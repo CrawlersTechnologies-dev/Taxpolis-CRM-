@@ -211,6 +211,53 @@ def edit_client_copy(case, lines, note, from_refund, by):
 
 
 @transaction.atomic
+def change_fee(case, new_fee, reason, by):
+    """Billing changes the estimation fee after talking to the client (for example $676 to $650). It must stay inside the CPA's fee range, a reason is
+    required, and the CPA is told. Before the invoice it changes the fee the invoice will use; after it, the invoice too, but only while nothing has been paid."""
+    if case.status not in (CaseStatus.BILLING, CaseStatus.INVOICED):
+        raise ValueError('The fee can be changed while the case is with Billing or waiting for payment.')
+    quote = getattr(case, 'quote', None)
+    if not quote:
+        raise ValueError('The CPA has not sent a fee yet.')
+    new_fee = _amount(new_fee, 'fee')
+    reason = str(reason or '').strip()[:300]
+    if len(reason) < 5:
+        raise ValueError('Say why the fee is changing (a few words). It is saved on the file.')
+    if new_fee <= 0:
+        raise ValueError('The fee must be more than zero.')
+    if quote.fee_min is not None and new_fee < quote.fee_min:
+        raise ValueError(f'That is below the minimum fee ${quote.fee_min:,.2f} the CPA set.')
+    if quote.fee_max is not None and new_fee > quote.fee_max:
+        raise ValueError(f'That is above the maximum fee ${quote.fee_max:,.2f} the CPA set.')
+    old = quote.total_amount
+    if new_fee == old:
+        raise ValueError('That is the same as the current fee.')
+    invoice = Invoice.objects.select_for_update().filter(case=case).first()
+    if invoice:
+        if invoice.paid > 0:
+            raise ValueError('A payment was already recorded, so the fee can’t be changed. Ask the Owner.')
+        if invoice.discount >= new_fee or new_fee - invoice.discount < (quote.fee_min or Decimal('1')):
+            raise ValueError(f'The invoice has a discount of ${invoice.discount:,.2f}, which is too much for a fee of ${new_fee:,.2f}. Ask the Owner to adjust the invoice.')
+        invoice.fee = new_fee
+        invoice.save(update_fields=['fee'])
+    lines = [dict(l) for l in quote.lines]
+    lines[-1]['amt'] = float(Decimal(str(lines[-1]['amt'])) + (new_fee - old))  # the difference goes on the last line, so the CPA's other lines stay
+    if lines[-1]['amt'] <= 0:
+        raise ValueError('That change would take the last fee line to zero. Edit the lines instead.')
+    quote.lines, quote.total_amount = lines, new_fee
+    quote.client_lines, quote.client_note, quote.from_refund, quote.client_base = None, '', False, None  # the client version was for the old total
+    quote.save()
+    est = case.estimates.order_by('-version').first()
+    if est:
+        est.fee = new_fee
+        est.save(update_fields=['fee'])
+    CaseEvent.objects.create(case=case, kind='quote', by=by, at=timezone.now(), text=f'Fee changed from ${old:,.2f} to ${new_fee:,.2f} by {by.full_name} · {reason}')
+    for who in {case.review_cpa, case.exec_cpa} - {None}:
+        Notification.objects.create(recipient=who, text=f'Billing changed the fee for {case.lead.name}: ${old:,.2f} to ${new_fee:,.2f} · {reason}', lead=case.lead)
+    return quote
+
+
+@transaction.atomic
 def reset_client_copy(case, by):
     quote = getattr(case, 'quote', None)
     if not quote or quote.client_lines is None:
