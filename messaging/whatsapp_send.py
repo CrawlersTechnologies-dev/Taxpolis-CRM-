@@ -84,7 +84,7 @@ def _check_window(phone):
         raise InvytraError(invytra.FRIENDLY['WINDOW_CLOSED'] + ' Pick an approved template.', 'WINDOW_CLOSED')
 
 
-def deliver(lead, body, template=None, to='main', from_number=None):
+def deliver(lead, body, template=None, to='main', from_number=None, key=None):
     """Send to the main number, the alternate one or both. Returns the first WhatsApp message id (kept to match delivery updates).
     Raises InvytraError with a plain message when it can't be sent."""
     numbers = [n for n in {'main': [lead.phone], 'alt': [lead.alt_phone], 'both': [lead.phone, lead.alt_phone]}[to] if n]
@@ -105,13 +105,14 @@ def deliver(lead, body, template=None, to='main', from_number=None):
             raise InvytraError('Fill in every placeholder before sending.', 'INVALID')
         sending = {'name': found['name'], 'language': found.get('language') or 'en', 'variables': {str(i + 1): v for i, v in enumerate(values)}}
     ids = []
-    for phone in numbers:
+    key = key or f'tp-{uuid.uuid4().hex}'  # one per message: a retry reuses it, so nothing is ever sent twice
+    for n, phone in enumerate(numbers):
         to_number = _number(phone)
         if sending:
             result = invytra.send_template(to_number, sending['name'], sending['language'], sending['variables'], first_name=first_name,
-                                           opt_in=True, from_number=from_number, idempotency_key=f'tp-{uuid.uuid4().hex}')
+                                           opt_in=True, from_number=from_number, idempotency_key=f'{key}-{n}')
         else:
             _check_window(to_number)
-            result = invytra.send_text(to_number, body, from_number=from_number, idempotency_key=f'tp-{uuid.uuid4().hex}')
+            result = invytra.send_text(to_number, body, from_number=from_number, idempotency_key=f'{key}-{n}')
         ids.append(str((result or {}).get('wamid') or (result or {}).get('id') or ''))
     return ids[0] or None

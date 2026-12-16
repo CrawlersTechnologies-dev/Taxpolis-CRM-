@@ -40,11 +40,12 @@ FRIENDLY = {
 class InvytraError(Exception):
     """Something Invytra refused or could not do. `code` is Invytra's code (or UNREACHABLE / NOT_CONNECTED)."""
 
-    def __init__(self, message, code='ERROR', retry_after=None):
+    def __init__(self, message, code='ERROR', retry_after=None, status=None):
         super().__init__(message)
         self.message = message
         self.code = code
         self.retry_after = retry_after
+        self.status = status  # the HTTP status, when Invytra answered
 
 
 def configured():
@@ -114,7 +115,7 @@ def _refusal(err):
         retry_after = int(err.headers.get('Retry-After')) if err.headers and err.headers.get('Retry-After') else None
     except (TypeError, ValueError):
         retry_after = None
-    return InvytraError(message, code, retry_after)
+    return InvytraError(message, code, retry_after, status=err.code)
 
 
 def _base(to, from_number=None):

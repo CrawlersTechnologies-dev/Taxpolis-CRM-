@@ -78,6 +78,7 @@ class ClientMessage(models.Model):
     class Delivery(models.TextChoices):
         SENT = 'sent', 'Sent'
         FAILED = 'failed', 'Not delivered'
+        RETRYING = 'retrying', 'Trying again'
         RECEIVED = 'received', 'Received'
 
     lead = models.ForeignKey('leads.Lead', on_delete=models.CASCADE, related_name='messages')

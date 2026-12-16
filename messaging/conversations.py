@@ -8,8 +8,10 @@ Rules, all checked here on the server (the screen only shows what is allowed):
 - every send is audit-logged, without the message text.
 """
 import re
+import uuid
 
 from django.conf import settings
+from django.db import transaction
 from django.core.mail import EmailMessage
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -19,7 +21,7 @@ from audit import core as audit
 from leads.permissions import can, channels_of, visible_leads
 from securedata.scan import sensitive_kind
 
-from . import services
+from . import services, whatsapp_retry
 from .models import CHANNELS, ClientMessage, MessageTemplate
 
 _TOKEN = re.compile(r'\{\{\s*(\w+)\s*\}\}')
@@ -86,11 +88,11 @@ def deliver_sms(lead, body, to='main'):
     return ','.join(ids)[:200]
 
 
-def deliver_whatsapp(lead, body, template=None, to='main', from_number=None):
+def deliver_whatsapp(lead, body, template=None, to='main', from_number=None, key=None):
     """Send the WhatsApp message through Invytra (an approved template, or free text inside the 24-hour window).
     Returns WhatsApp's message id. Raises if it can't be delivered."""
     from . import whatsapp_send
-    return whatsapp_send.deliver(lead, body, template, to, from_number=from_number or None)
+    return whatsapp_send.deliver(lead, body, template, to, from_number=from_number or None, key=key)
 
 
 def about(lead, channel):
@@ -131,6 +133,7 @@ def send(request, by, lead, channel, subject, body, template_id=None, to='main')
 
     message = ClientMessage(lead=lead, channel=channel, direction='out', subject=subject, body=body, by=by,
                             template_name=template.name if template else '', sent_to=to)
+    retry = None
     try:
         if channel == 'email':
             deliver_email(lead, subject, body, to)
@@ -140,10 +143,16 @@ def send(request, by, lead, channel, subject, body, template_id=None, to='main')
             from . import numbers
             # a template goes from the sender's team number; a free-text reply from the number the client last wrote to
             message.number = (numbers.sending_for(by) if template else numbers.reply_number(lead, by))
-            message.external_id = deliver_whatsapp(lead, body, template, to, from_number=message.number)
+            key, number = f'tp-{uuid.uuid4().hex}', message.number
+            retry = lambda: deliver_whatsapp(lead, body, template, to, from_number=number, key=key)  # the same key every time
+            message.external_id = retry()
     except Exception as error:  # the mail server or phone provider refused or couldn't be reached
         message.delivery, message.error = ClientMessage.Delivery.FAILED, str(getattr(error, 'message', error))[:300]
+        if retry and whatsapp_retry.server_down(error):  # it never reached WhatsApp: try again in the background
+            message.delivery, message.error = ClientMessage.Delivery.RETRYING, whatsapp_retry.WAITING
     message.save()
+    if message.delivery == ClientMessage.Delivery.RETRYING:
+        transaction.on_commit(lambda: whatsapp_retry.start(message.pk, retry))
     if message.delivery == ClientMessage.Delivery.FAILED:
         audit.record(request, 'message.send', 'Message not delivered', about(lead, channel), result='alert')
         if channel == 'email':
