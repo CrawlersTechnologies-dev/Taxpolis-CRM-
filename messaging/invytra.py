@@ -107,6 +107,9 @@ def _refusal(err):
     if not said and raw and not is_json:
         said = raw.strip()[:160]  # not JSON: show what Invytra wrote
     message = FRIENDLY.get(code) or said or f'WhatsApp refused this message (error {err.code}).'
+    # Invytra's own server (or the gateway in front of it) is down: say that plainly, not the gateway's technical text.
+    if 'cloudflare' in raw.lower() or (code == 'ERROR' and (err.code in (502, 503, 504) or 520 <= err.code <= 527)):
+        message = f'Invytra (our WhatsApp provider) has a server problem right now (error {err.code}). Wait a few minutes and check the chat before sending again.'
     try:
         retry_after = int(err.headers.get('Retry-After')) if err.headers and err.headers.get('Retry-After') else None
     except (TypeError, ValueError):

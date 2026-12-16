@@ -120,6 +120,13 @@ class RefusalTests(SimpleTestCase):
             self.assertIn(shown, err.message, body)
             self.assertNotEqual(err.message, 'WhatsApp could not send this message.')
 
+    def test_invytras_server_being_down_is_said_plainly(self):
+        page = b'{"detail": "The origin web server returned an invalid or incomplete response to Cloudflare."}'
+        for status, body in [(520, page), (502, b'<html>Bad gateway</html>'), (503, b'')]:
+            err = self.send(urllib.error.HTTPError('https://invytra.test', status, 'err', {}, io.BytesIO(body)))
+            self.assertIn(f'server problem right now (error {status})', err.message, body)
+            self.assertNotIn('origin', err.message)
+
     def test_no_network_is_a_clear_message_without_the_key(self):
         err = self.send(urllib.error.URLError('down'))
         self.assertEqual(err.code, 'UNREACHABLE')
