@@ -14,7 +14,7 @@ from audit import core as audit
 from leads.models import Lead
 from leads.permissions import can, visible_leads
 
-from . import conversations, services
+from . import conversations, numbers, services
 from .models import CHANNELS, ClientMessage, MessageTemplate
 from telephony import consent, provider
 
@@ -51,18 +51,21 @@ class ConversationListView(APIView):
     def get(self, request):
         if not has(request.user, 'mod.comms'):
             raise PermissionDenied('Your role can’t open Conversations.')
-        leads = visible_leads(request.user, Lead.objects.all()).filter(messages__isnull=False)
+        hidden = numbers.hidden_numbers(request.user)  # WhatsApp chats on other teams' numbers stay out of sight
+        shown = ClientMessage.objects.exclude(channel='whatsapp', number__in=hidden)
+        leads = visible_leads(request.user, Lead.objects.filter(pk__in=shown.values('lead')))
         q = request.query_params.get('q', '').strip()
         if q:
             leads = leads.filter(Q(name__icontains=q) | Q(lead_id__icontains=q))
         channel = request.query_params.get('channel', '')
         if channel in CHANNELS:
             leads = leads.filter(messages__channel=channel)
-        leads = leads.annotate(last_at=Max('messages__at'), unseen=Count('messages', filter=Q(messages__direction='in', messages__seen=False), distinct=True)) \
+        ok = ~Q(messages__channel='whatsapp', messages__number__in=hidden)
+        leads = leads.annotate(last_at=Max('messages__at', filter=ok), unseen=Count('messages', filter=Q(messages__direction='in', messages__seen=False) & ok, distinct=True)) \
             .order_by('-last_at')[:200]
         rows = list(leads)
         last = {}
-        for m in ClientMessage.objects.filter(lead__in=rows).order_by('-at', '-id'):
+        for m in ClientMessage.objects.filter(lead__in=rows).exclude(channel='whatsapp', number__in=hidden).order_by('-at', '-id'):
             last.setdefault(m.lead_id, m)
         return Response({'conversations': [{
             'lead_id': l.lead_id, 'name': l.name, 'unseen': l.unseen,
@@ -79,6 +82,10 @@ class ConversationView(APIView):
             case = {'case_id': lead.case.case_id, 'status': lead.case.status}
         except Exception:
             case = None
+        from django.core.cache import cache
+        from . import invytra_pull
+        if cache.add(f'wa-delivery:{lead.pk}', 1, 30):  # what really happened to this client's recent WhatsApp messages (at most every 30 s)
+            invytra_pull.refresh_delivery(lead.messages.filter(channel='whatsapp', direction='out', delivery='sent').order_by('-at')[:5])
         sendable = can(user, 'message', lead)
         channels = {c: {'reason': conversations.channel_block(user, lead, c, status)} for c in CHANNELS}
         templates = [template_json(t, status) for t in services.visible_templates(user, MessageTemplate.objects.all())
@@ -89,7 +96,7 @@ class ConversationView(APIView):
                      'phone': phones.shown(lead.phone), 'email': lead.email, 'alt_phone': phones.shown(lead.alt_phone), 'alt_email': lead.alt_email,
                      'consent': {'call': lead.consent_call, 'whatsapp': lead.consent_whatsapp, 'sms': lead.consent_sms},
                      'sms_proof': consent.summary(lead)},
-            'case': case, 'messages': [message_json(m) for m in lead.messages.select_related('by')],
+            'case': case, 'messages': [message_json(m) for m in lead.messages.select_related('by').exclude(channel='whatsapp', number__in=numbers.hidden_numbers(user))],
             'can_send': sendable and any(not v['reason'] for v in channels.values()),
             'read_only_reason': '' if sendable else ('This client asked not to be contacted.' if lead.status == 'dnc' else 'Read-only view.'),
             'channels': channels, 'templates': templates if sendable else [],

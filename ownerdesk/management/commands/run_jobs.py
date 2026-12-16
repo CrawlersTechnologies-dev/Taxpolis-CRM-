@@ -38,6 +38,21 @@ class Command(BaseCommand):
             except invytra.InvytraError as error:
                 self.stdout.write(f'Could not ask WhatsApp: {error.message}')
 
+        from messaging import whatsapp_retry
+        stale = whatsapp_retry.give_up_stale()
+        if stale:
+            self.stdout.write(f'WhatsApp: {stale} message(s) that were waiting to retry marked not delivered.')
+
+        from messaging import invytra_pull
+        bad = invytra_pull.refresh_delivery()
+        if bad:
+            self.stdout.write(f'WhatsApp: {bad} message(s) found not delivered.')
+
+        from messaging import template_sync
+        n = template_sync.refresh_waiting(force=True)
+        if n:
+            self.stdout.write(f'WhatsApp templates: {n} approval(s) updated.')
+
         if daily:
             self.send_daily(now)
 

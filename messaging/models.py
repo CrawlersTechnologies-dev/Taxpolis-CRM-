@@ -78,6 +78,7 @@ class ClientMessage(models.Model):
     class Delivery(models.TextChoices):
         SENT = 'sent', 'Sent'
         FAILED = 'failed', 'Not delivered'
+        RETRYING = 'retrying', 'Trying again'
         RECEIVED = 'received', 'Received'
 
     lead = models.ForeignKey('leads.Lead', on_delete=models.CASCADE, related_name='messages')
@@ -91,12 +92,28 @@ class ClientMessage(models.Model):
     delivery = models.CharField(max_length=10, choices=Delivery.choices, default=Delivery.SENT)
     error = models.CharField(max_length=300, blank=True)
     seen = models.BooleanField(default=True)  # received messages start unseen until staff open the conversation
+    number = models.CharField(max_length=20, blank=True)  # the business WhatsApp number it came in on or went out from (digits)
     external_id = models.CharField(max_length=200, null=True, blank=True, unique=True)  # the provider's id, so a retry isn't saved twice
     at = models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:
         ordering = ['at', 'id']
         indexes = [models.Index(fields=['lead', 'at'])]
+
+
+class WhatsAppNumber(models.Model):
+    """One of the business WhatsApp numbers in Invytra, and which teams send from it (and so see the replies written to it).
+    No rows = the old behaviour (Invytra's default number, everyone sees everything). One number may be the default for teams not named on any number."""
+
+    phone = models.CharField(max_length=20, unique=True)  # digits with country code, as Invytra writes it
+    invytra_id = models.CharField(max_length=60, blank=True)
+    label = models.CharField(max_length=60, blank=True)
+    teams = models.JSONField(default=list, blank=True)  # role keys that send from this number, e.g. ['billing']
+    is_default = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['id']
 
 
 class StrayMessage(models.Model):
@@ -109,6 +126,7 @@ class StrayMessage(models.Model):
     body = models.TextField()
     at = models.DateTimeField(default=timezone.now, db_index=True)
     seen = models.BooleanField(default=False)
+    number = models.CharField(max_length=20, blank=True)  # the business number it was written to
     external_id = models.CharField(max_length=200, null=True, blank=True, unique=True)
 
     class Meta:

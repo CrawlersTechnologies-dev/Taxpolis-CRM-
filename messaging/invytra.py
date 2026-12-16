@@ -40,11 +40,12 @@ FRIENDLY = {
 class InvytraError(Exception):
     """Something Invytra refused or could not do. `code` is Invytra's code (or UNREACHABLE / NOT_CONNECTED)."""
 
-    def __init__(self, message, code='ERROR', retry_after=None):
+    def __init__(self, message, code='ERROR', retry_after=None, status=None):
         super().__init__(message)
         self.message = message
         self.code = code
         self.retry_after = retry_after
+        self.status = status  # the HTTP status, when Invytra answered
 
 
 def configured():
@@ -83,18 +84,39 @@ def _request(method, path, body=None, query=None, idempotency_key=None, whole=Fa
 
 
 def _refusal(err):
-    """Turn an HTTP error from Invytra into an InvytraError with a plain message."""
+    """Turn an HTTP error from Invytra into an InvytraError with a plain message.
+
+    Invytra's reason may come as {"error": {"code", "message"}}, {"error": "text"}, {"message": "text"} or plain text: read all of them,
+    so the real reason is shown and never thrown away."""
+    raw = ''
     try:
-        info = json.loads(err.read() or b'{}').get('error') or {}
-    except (ValueError, AttributeError):
-        info = {}
-    code = str(info.get('code') or ('RATE_LIMITED' if err.code == 429 else 'UNAUTHORIZED' if err.code == 401 else 'ERROR'))
-    message = FRIENDLY.get(code) or str(info.get('message') or 'WhatsApp could not send this message.')
+        raw = (err.read() or b'').decode('utf-8', 'replace')
+    except (AttributeError, OSError):
+        pass
+    is_json = True
+    try:
+        body = json.loads(raw) if raw else {}
+    except ValueError:
+        body, is_json = {}, False
+    body = body if isinstance(body, dict) else {}
+    info = body.get('error')
+    if isinstance(info, str):
+        info = {'message': info}
+    info = info if isinstance(info, dict) else {}
+    code = str(info.get('code') or body.get('code') or ('RATE_LIMITED' if err.code == 429 else 'UNAUTHORIZED' if err.code == 401 else 'ERROR'))
+    said = str(info.get('message') or body.get('message') or body.get('detail') or '').strip()
+    if not said and raw and not is_json:
+        said = raw.strip()[:160]  # not JSON: show what Invytra wrote
+    # A refused send carries Meta's own reason and code, e.g. "... (Meta error 131042)": never replace it with our general sentence.
+    message = (said if code == 'SEND_FAILED' and said else FRIENDLY.get(code)) or said or f'WhatsApp refused this message (error {err.code}).'
+    # Invytra's own server (or the gateway in front of it) is down: say that plainly, not the gateway's technical text.
+    if 'cloudflare' in raw.lower() or (code == 'ERROR' and (err.code in (502, 503, 504) or 520 <= err.code <= 527)):
+        message = f'Invytra (our WhatsApp provider) has a server problem right now (error {err.code}). Wait a few minutes and check the chat before sending again.'
     try:
         retry_after = int(err.headers.get('Retry-After')) if err.headers and err.headers.get('Retry-After') else None
     except (TypeError, ValueError):
         retry_after = None
-    return InvytraError(message, code, retry_after)
+    return InvytraError(message, code, retry_after, status=err.code)
 
 
 def _base(to, from_number=None):
@@ -144,6 +166,11 @@ def send_file(to, url, kind='document', file_name='', caption='', from_number=No
 def contact_state(phone):
     """Has this person opted out, and until when may we send free text (windowOpenUntil, None = template only)?"""
     return _request('GET', f'/whatsapp/contacts/{digits(phone)}')
+
+
+def numbers():
+    """The workspace's WhatsApp business numbers: [{id, phone, displayPhone, name, status, quality, messagingTier}, ...]."""
+    return _request('GET', '/whatsapp/numbers') or []
 
 
 def templates(status='approved'):

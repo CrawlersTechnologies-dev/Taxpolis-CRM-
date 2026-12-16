@@ -1,8 +1,9 @@
 from django.urls import path
 
-from . import bulk, conversation_views as cv, views, whatsapp_views as wa
+from . import bulk, conversation_views as cv, number_admin, views, whatsapp_views as wa
 
 urlpatterns = [
+    path('admin/whatsapp-numbers', number_admin.WhatsAppNumbersView.as_view(), name='whatsapp-numbers'),
     path('templates', views.TemplateListView.as_view(), name='templates-list'),
     path('templates/sync', views.TemplateSyncView.as_view(), name='templates-sync'),
     path('templates/<str:code>', views.TemplateDetailView.as_view(), name='template-detail'),

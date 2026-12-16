@@ -24,6 +24,7 @@ from tickets.models import Ticket
 from accounts.roleperms import has
 
 from . import invytra, invytra_events, invytra_pull, whatsapp
+from . import numbers
 from .models import ClientMessage, StrayMessage
 
 MAX_WEBHOOK_BYTES = 1_000_000
@@ -117,13 +118,15 @@ class InboxView(APIView):
     def get(self, request):
         whatsapp.require_inbox(request.user)
         q = request.query_params.get('q', '').strip()
-        leads = visible_leads(request.user, Lead.objects.filter(messages__channel='whatsapp')).distinct()
+        hidden = numbers.hidden_numbers(request.user)  # numbers that belong to other teams
+        mine = ClientMessage.objects.filter(channel='whatsapp').exclude(number__in=hidden)
+        leads = visible_leads(request.user, Lead.objects.filter(pk__in=mine.values('lead'))).distinct()
         if q:
             leads = leads.filter(Q(name__icontains=q) | Q(lead_id__icontains=q) | Q(phone_key__icontains=q))
-        unseen_q = Q(messages__channel='whatsapp', messages__direction='in', messages__seen=False)
+        unseen_q = Q(messages__channel='whatsapp', messages__direction='in', messages__seen=False) & ~Q(messages__number__in=hidden)
         leads = list(leads.annotate(unseen=Count('messages', filter=unseen_q, distinct=True)))
         last = {}
-        for m in ClientMessage.objects.filter(lead__in=leads, channel='whatsapp').order_by('-at', '-id'):
+        for m in ClientMessage.objects.filter(lead__in=leads, channel='whatsapp').exclude(number__in=hidden).order_by('-at', '-id'):
             last.setdefault(m.lead_id, m)
         cases = {c.lead_id: c for c in Case.objects.filter(lead__in=leads)}
         open_tickets = dict(Ticket.objects.filter(lead__in=leads, status='open').values_list('lead').annotate(n=Count('id')))
@@ -135,7 +138,7 @@ class InboxView(APIView):
             'open_tickets': open_tickets.get(lead.pk, 0),
         } for lead in leads]
 
-        strays = StrayMessage.objects.all()
+        strays = StrayMessage.objects.exclude(number__in=hidden)
         if q:
             strays = strays.filter(Q(phone_key__icontains=q) | Q(profile_name__icontains=q))
         grouped = {}
@@ -165,7 +168,7 @@ class InboxView(APIView):
 class StrayView(APIView):
     def _messages(self, request, key):
         whatsapp.require_inbox(request.user)
-        messages = list(StrayMessage.objects.filter(phone_key=key))
+        messages = list(StrayMessage.objects.filter(phone_key=key).exclude(number__in=numbers.hidden_numbers(request.user)))
         if not messages:
             raise Http404
         return messages

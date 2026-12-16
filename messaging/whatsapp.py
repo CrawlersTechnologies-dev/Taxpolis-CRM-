@@ -53,7 +53,7 @@ def _when(message):
 
 
 @transaction.atomic
-def receive(phone, body, name='', external_id=None, at=None):
+def receive(phone, body, name='', external_id=None, at=None, number=''):
     """Save one incoming message: on the matching lead's timeline, or kept apart if the number is unknown.
     Returns 'lead', 'unknown' or 'duplicate'."""
     if external_id and (ClientMessage.objects.filter(external_id=external_id).exists() or StrayMessage.objects.filter(external_id=external_id).exists()):
@@ -63,9 +63,9 @@ def receive(phone, body, name='', external_id=None, at=None):
     lead = Lead.objects.filter(phone_key=key).order_by('-last_touch_at').first() if key else None
     if lead:
         ClientMessage.objects.create(lead=lead, channel='whatsapp', direction='in', body=body, delivery='received', seen=False,
-                                     external_id=external_id, **extra)
+                                     external_id=external_id, number=number, **extra)
         return 'lead'
-    StrayMessage.objects.create(phone=phone, phone_key=key, profile_name=name[:150], body=body, external_id=external_id, **extra)
+    StrayMessage.objects.create(phone=phone, phone_key=key, profile_name=name[:150], body=body, external_id=external_id, number=number, **extra)
     return 'unknown'
 
 
@@ -114,7 +114,7 @@ def link_stray(request, by, key, lead):
     with transaction.atomic():
         for s in strays:
             ClientMessage.objects.create(lead=lead, channel='whatsapp', direction='in', body=s.body, at=s.at, delivery='received',
-                                         seen=s.seen, external_id=s.external_id)
+                                         seen=s.seen, external_id=s.external_id, number=s.number)
         StrayMessage.objects.filter(pk__in=[s.pk for s in strays]).delete()
     audit.record(request, 'whatsapp.link', 'Linked a WhatsApp number to a lead', f'{lead.lead_id} · {lead.name} · ends {key[-4:]}')
     return len(strays)

@@ -33,7 +33,7 @@ TEAMS = {
     ]),
     'admin': ('Admin', 'gear', [
         'users', 'signups', 'roles', 'doclinks', 'docfields', 'leadids', 'cpafirms', 'sheetimp',
-        'qlinks', 'farchive', 'cpamove', 'caserules', 'clogins', 'pcontrol', 'phvis', 'refrules', 'feevis', 'ccvis', 'loginalerts', 'irsacc', 'reflds',
+        'qlinks', 'farchive', 'cpamove', 'caserules', 'clogins', 'pcontrol', 'phvis', 'wanum', 'refrules', 'feevis', 'ccvis', 'loginalerts', 'irsacc', 'reflds',
     ]),
     'owner': ('Owner', 'chart', ['owner', 'daily', 'teamrep', 'health', 'scorecards', 'allboard', 'cact']),
     'portal': ('Client portal', 'user', ['portal', 'pdetails', 'pprev', 'phelp', 'myrefs']),
@@ -118,6 +118,7 @@ SCREENS = {
     'clogins': ('admin', 'Client logins', 'Client logins', 'Bring today’s clients in from a sheet (matched by file number, email and mobile), then email them their portal login.'),
     'caserules': ('admin', 'Case rules', 'Case rules', 'Choose how cases move. For now: whether a new client’s case has to wait for the completed questionnaire before Process, the CPA and Billing can act on it.'),
     'pcontrol': ('admin', 'Client portal', 'Client portal', 'Choose what clients see on their dashboard, which pages are in their sidebar, and post banner notices.'),
+    'wanum': ('admin', 'WhatsApp numbers', 'WhatsApp numbers', 'Choose which team sends from which business WhatsApp number. Replies go to the team that owns the number.'),
     'phvis': ('admin', 'Mobile numbers', 'Mobile numbers', 'Choose which teams see clients’ full mobile numbers on cases, lists and the dialer. Hidden numbers can still be called from the CRM.'),
     'loginalerts': ('admin', 'Login alerts on WhatsApp', 'Login alerts on WhatsApp', 'Get told when a team member signs in from somewhere unusual, or for every sign-in. Choose what counts as suspicious and who gets the message.'),
     'signups': ('admin', 'New sign-ups', 'New sign-ups', 'Every client who created their own portal account: what they agreed to, who referred them, and who is working them. Assign them to agents.'),
