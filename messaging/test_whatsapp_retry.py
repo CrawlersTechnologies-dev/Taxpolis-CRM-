@@ -46,7 +46,7 @@ class RetryTests(Base):
         self.send_template.side_effect = [down(503), {'wamid': 'wamid.OK'}]
         m = self.retry()
         self.assertEqual((m.delivery, m.error, m.external_id), ('sent', '', 'wamid.OK'))
-        self.assertEqual(self.waits, [30, 60])
+        self.assertEqual(self.waits, [60, 60])
         self.assertEqual(len(self.keys()), 3)
         self.assertEqual(len(set(self.keys())), 1)  # never a second message
 

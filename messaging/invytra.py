@@ -107,7 +107,8 @@ def _refusal(err):
     said = str(info.get('message') or body.get('message') or body.get('detail') or '').strip()
     if not said and raw and not is_json:
         said = raw.strip()[:160]  # not JSON: show what Invytra wrote
-    message = FRIENDLY.get(code) or said or f'WhatsApp refused this message (error {err.code}).'
+    # A refused send carries Meta's own reason and code, e.g. "... (Meta error 131042)": never replace it with our general sentence.
+    message = (said if code == 'SEND_FAILED' and said else FRIENDLY.get(code)) or said or f'WhatsApp refused this message (error {err.code}).'
     # Invytra's own server (or the gateway in front of it) is down: say that plainly, not the gateway's technical text.
     if 'cloudflare' in raw.lower() or (code == 'ERROR' and (err.code in (502, 503, 504) or 520 <= err.code <= 527)):
         message = f'Invytra (our WhatsApp provider) has a server problem right now (error {err.code}). Wait a few minutes and check the chat before sending again.'

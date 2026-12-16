@@ -127,6 +127,10 @@ class RefusalTests(SimpleTestCase):
             self.assertIn(f'server problem right now (error {status})', err.message, body)
             self.assertNotIn('origin', err.message)
 
+    def test_a_refused_send_keeps_metas_reason_and_code(self):
+        err = self.send(refusal(422, 'SEND_FAILED', 'Payment problem on the WhatsApp account (Meta error 131042)'))
+        self.assertEqual((err.code, err.message), ('SEND_FAILED', 'Payment problem on the WhatsApp account (Meta error 131042)'))
+
     def test_no_network_is_a_clear_message_without_the_key(self):
         err = self.send(urllib.error.URLError('down'))
         self.assertEqual(err.code, 'UNREACHABLE')

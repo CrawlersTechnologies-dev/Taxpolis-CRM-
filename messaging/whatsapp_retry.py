@@ -15,7 +15,7 @@ from audit import core as audit
 from . import invytra
 from .models import ClientMessage
 
-DELAYS = (30, 60, 60)  # seconds before the 1st, 2nd and 3rd retry
+DELAYS = (60, 60, 60)  # seconds before the 1st, 2nd and 3rd retry
 WAITING = 'Invytra (our WhatsApp provider) has a server problem. The CRM is trying again by itself (up to 3 times): don’t send it again.'
 
 
