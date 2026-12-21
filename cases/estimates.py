@@ -88,7 +88,11 @@ def send_to_client(request, case, by, channel, subject, body):
     if not can_send(by, case):
         raise ValueError('You can’t send this estimate to the client now.')
     latest = case.estimates.order_by('-version').first()
-    conversations.send(request, by, case.lead, channel, subject, body)
+    html = None
+    if channel == 'email':  # the same tables as the preview, built from the saved estimate
+        from .estimate_email import build_html
+        html = build_html(latest.tables, (body or '').strip())
+    conversations.send(request, by, case.lead, channel, subject, body, html=html)
     sent = EstimateSent.objects.create(case=case, version=latest.version, channel=channel, by=by)
     label = CHANNEL_LABEL.get(channel, channel)
     CaseEvent.objects.create(case=case, kind='quote', by=by, at=timezone.now(), text=f'Estimate v{latest.version} sent to client by {by.full_name} · {label}')

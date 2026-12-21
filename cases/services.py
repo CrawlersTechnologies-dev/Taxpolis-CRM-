@@ -166,12 +166,13 @@ def _require_questionnaire_complete(case, action='Case not advanced'):
     from .caserules import questionnaire_required
 
     # Returning clients (the case has old file numbers) carry on without it: the client's decision. The Owner can turn the rule off (Admin → Case rules).
-    if questionnaire_required() and not (case.old_file_nos or '').strip() and not is_complete(case):
+    # The agent may also skip the details with a reason (Take details → Skip details); the team then fills them in.
+    if questionnaire_required() and not (case.old_file_nos or '').strip() and not case.details_skip and not is_complete(case):
         answers = {**prefill(case), **load(case)}
         count = len(missing(answers))
         remaining = f'{count} required answer{"s" if count != 1 else ""} remain'
         raise ValueError(f'{action}: the questionnaire is incomplete ({remaining}). Complete all required questions, '
-                         'or, for a returning client, add the old file numbers on the case, then try again.')
+                         'or skip the details with a reason (Take details → Skip details), then try again.')
 
 
 @transaction.atomic

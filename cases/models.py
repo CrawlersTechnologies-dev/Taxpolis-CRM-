@@ -109,6 +109,9 @@ class Case(models.Model):
     docs_in_at = models.DateTimeField(null=True, blank=True)  # the client submitted from the link and the agent has not yet sent it to Process
     docs_in_count = models.PositiveSmallIntegerField(default=0)
     old_file_nos = models.TextField(blank=True)  # earlier file numbers of this returning client, comma separated
+    # The agent chose not to take the questionnaire, with a reason (for example a returning client whose details the team already has):
+    # {'reason', 'by', 'at'}. The case then moves on without it and the team fills the details in. Empty = not skipped.
+    details_skip = models.JSONField(null=True, blank=True)
     round = models.PositiveSmallIntegerField(default=1)
 
     agent = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='agent_cases')

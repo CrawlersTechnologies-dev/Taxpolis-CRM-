@@ -1,5 +1,7 @@
 from django.urls import path
 
+from messaging import mailboxes
+
 from . import staff, totp_views, views
 
 urlpatterns = [
@@ -13,6 +15,8 @@ urlpatterns = [
     path('me/security', totp_views.SecurityView.as_view(), name='me-security'),
     path('me/security/setup', totp_views.SecuritySetupView.as_view(), name='me-security-setup'),
     path('me/security/confirm', totp_views.SecurityConfirmView.as_view(), name='me-security-confirm'),
+    path('me/email', mailboxes.MyEmailView.as_view(), name='me-email'),
+    path('me/email/test', mailboxes.MyEmailTestView.as_view(), name='me-email-test'),
     path('me/security/recovery-codes', totp_views.NewRecoveryCodesView.as_view(), name='me-recovery-codes'),
     path('admin/security', totp_views.PolicyView.as_view(), name='admin-security'),
     path('staff/<int:profile_id>', staff.StaffDetailView.as_view(), name='staff-detail'),

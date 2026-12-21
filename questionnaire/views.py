@@ -204,7 +204,7 @@ class AgentFillView(APIView):
         return case
 
     def _page(self, case):
-        return {**services.page(case), 'case_id': case.case_id, 'client': case.lead.name, 'editable': editable(case)}
+        return {**services.page(case), 'case_id': case.case_id, 'client': case.lead.name, 'editable': editable(case), 'skipped': case.details_skip}
 
     def get(self, request, case_id):
         case = self._case(request, case_id)
@@ -223,6 +223,70 @@ class AgentFillView(APIView):
             return Response({'detail': next(iter(errors.values())), 'errors': errors}, status=http.HTTP_400_BAD_REQUEST)
         if note_by_agent(case, request.user):
             audit.record(request, 'questionnaire.agent_save', 'Filled in the questionnaire for the client', f'{case.case_id} · {case.lead.name}')
+        return Response(self._page(case))
+
+
+class AgentSkipView(AgentFillView):
+    """Take details is not compulsory: the agent may skip it with a reason (for example "Returning client, we have last year's details").
+    The case then moves on without the questionnaire and the team fills it in. POST {reason} skips, DELETE undoes it."""
+
+    http_method_names = ['post', 'delete']
+
+    def post(self, request, case_id):
+        case = self._case(request, case_id)
+        reason = str(request.data.get('reason') or '').strip()[:300]
+        if not reason:
+            return Response({'detail': 'Write why the details are not being taken.'}, status=http.HTTP_400_BAD_REQUEST)
+        case.details_skip = {'reason': reason, 'by': request.user.full_name, 'at': timezone.now().isoformat()}
+        case.save(update_fields=['details_skip'])
+        CaseEvent.objects.create(case=case, kind='sheet', by=request.user, at=timezone.now(), text=f'Details skipped by {request.user.full_name}: {reason}')
+        audit.record(request, 'questionnaire.skip', 'Skipped taking the client details', f'{case.case_id} · {case.lead.name} · {reason}')
+        return Response(self._page(case))
+
+    def delete(self, request, case_id):
+        case = self._case(request, case_id)
+        if case.details_skip:
+            case.details_skip = None
+            case.save(update_fields=['details_skip'])
+            CaseEvent.objects.create(case=case, kind='sheet', by=request.user, at=timezone.now(), text=f'{request.user.full_name} undid skipping the details')
+            audit.record(request, 'questionnaire.unskip', 'Undid skipping the client details', f'{case.case_id} · {case.lead.name}')
+        return Response(self._page(case))
+
+
+class AgentSheetExportView(AgentFillView):
+    """Whoever may take the details can download the questionnaire as Excel, to fill in or send to the client. SSNs are masked."""
+
+    http_method_names = ['get']
+
+    def get(self, request, case_id):
+        case = self._case(request, case_id)
+        audit.record(request, 'questionnaire.export', 'Downloaded the tax notes sheet (Excel) to take the details', f'{case.case_id} · {case.lead.name}')
+        return xlsxio.response(sheet.build(case), f'{case.case_id}_tax_notes_{case.tax_year}.xlsx')
+
+
+class AgentSheetImportView(AgentFillView):
+    """Upload a filled questionnaire Excel for the client (the same sheet and checks as the client's own upload).
+    If any answer is wrong nothing is saved and the problems are listed."""
+
+    http_method_names = ['post']
+    parser_classes = [MultiPartParser]
+
+    def post(self, request, case_id):
+        case = self._case(request, case_id)
+        if not editable(case):
+            return Response({'detail': 'This return is already filed, so the questionnaire is locked.'}, status=http.HTTP_400_BAD_REQUEST)
+        f = request.FILES.get('file')
+        if not f:
+            return Response({'detail': 'Choose the filled questionnaire Excel file.'}, status=http.HTTP_400_BAD_REQUEST)
+        try:
+            incoming = sheet.parse(f.read(), f.name)
+        except sheet.SheetProblem as err:
+            return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
+        q, errors = services.save(case, incoming)
+        if errors:
+            return Response({'detail': f'{len(errors)} answer{"s" if len(errors) > 1 else ""} need fixing. Nothing was saved.', 'problems': list(errors.values())[:30]}, status=http.HTTP_400_BAD_REQUEST)
+        CaseEvent.objects.create(case=case, kind='sheet', by=request.user, at=timezone.now(), text=f'{request.user.full_name} uploaded the questionnaire Excel for the client')
+        audit.record(request, 'questionnaire.agent_import', 'Uploaded the questionnaire Excel for the client', f'{case.case_id} · {case.lead.name}')
         return Response(self._page(case))
 
 

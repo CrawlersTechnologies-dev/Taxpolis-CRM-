@@ -66,7 +66,7 @@ def page_json(link):
     return {'client': case.lead.name.split()[0], 'tax_year': case.tax_year, 'return_type': case.return_type, 'can_upload': services.can_upload(case),
             'docs': docs, 'needed': services.still_needed(case),
             'questions': [{'id': q.pk, 'label': q.label, 'kind': q.kind, 'help': q.help, 'options': q.options, 'required': q.required, 'value': q.value} for q in case.questions.all()],
-            'questions_left': services.questions_left(case), 'questionnaire_complete': is_complete(case), 'expires_at': link.expires_at, 'max_mb': services.MAX_BYTES // (1024 * 1024)}
+            'questions_left': services.questions_left(case), 'questionnaire_complete': is_complete(case) or bool(case.details_skip), 'expires_at': link.expires_at, 'max_mb': services.MAX_BYTES // (1024 * 1024)}
 
 
 class UploadPageView(PublicView):
@@ -211,7 +211,7 @@ class StaffLinkEmailView(APIView):
         message = ClientMessage(lead=lead, channel='email', direction='out', subject=subject, body=body.replace(url, '[secure upload link]'), by=request.user,
                                 template_name='Document link')
         try:
-            deliver_email(lead, subject, body)
+            deliver_email(lead, subject, body, sender=request.user)
         except Exception as error:
             message.delivery, message.error = ClientMessage.Delivery.FAILED, str(error)[:300]
             message.save()

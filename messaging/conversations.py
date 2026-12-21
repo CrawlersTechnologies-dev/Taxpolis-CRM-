@@ -12,7 +12,7 @@ import uuid
 
 from django.conf import settings
 from django.db import transaction
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMultiAlternatives
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from accounts.models import Role
@@ -73,10 +73,23 @@ def variables_for(profile, lead):
     }
 
 
-def deliver_email(lead, subject, body, to='main'):
-    """Send one email through the configured mail account, to the main address, the alternate one or both. Raises if it can't be delivered."""
+def deliver_email(lead, subject, body, to='main', html=None, sender=None):
+    """Send one email to the main address, the alternate one or both. Raises if it can't be delivered.
+    With `html` the email carries a formatted version too (built on the server, never taken from the browser); `body` stays the plain one.
+    When `sender` (the staff member sending) has connected their own email (My email), it goes out from that address; otherwise from the company account."""
+    from . import mailboxes
     addresses = {'main': [lead.email], 'alt': [lead.alt_email], 'both': [lead.email, lead.alt_email]}[to]
-    EmailMessage(subject=subject, body=body, from_email=settings.DEFAULT_FROM_EMAIL, to=[a for a in addresses if a]).send(fail_silently=False)
+    own = mailboxes.sender_for(sender)  # raises MailboxProblem (a plain reason) when the saved account can't be used
+    connection, from_email = own if own else (None, settings.DEFAULT_FROM_EMAIL)
+    mail = EmailMultiAlternatives(subject=subject, body=body, from_email=from_email, to=[a for a in addresses if a], connection=connection)
+    if html:
+        mail.attach_alternative(html, 'text/html')
+    try:
+        mail.send(fail_silently=False)
+    except Exception as error:
+        if own:  # the agent's own account refused: say why, so they can fix it in My email
+            raise mailboxes.MailboxProblem('Your connected email could not send this: ' + mailboxes.mark_failed(sender, error) + ' Fix it in My email (account menu).')
+        raise
 
 
 def deliver_sms(lead, body, to='main'):
@@ -99,7 +112,7 @@ def about(lead, channel):
     return f'{lead.lead_id} · {lead.name} · {CHANNELS[channel]}'
 
 
-def send(request, by, lead, channel, subject, body, template_id=None, to='main'):
+def send(request, by, lead, channel, subject, body, template_id=None, to='main', html=None):
     if not can(by, 'message', lead):
         raise PermissionDenied('You can’t message this client.')
     if channel not in CHANNELS:
@@ -133,10 +146,10 @@ def send(request, by, lead, channel, subject, body, template_id=None, to='main')
 
     message = ClientMessage(lead=lead, channel=channel, direction='out', subject=subject, body=body, by=by,
                             template_name=template.name if template else '', sent_to=to)
-    retry = None
+    retry = failure = None
     try:
         if channel == 'email':
-            deliver_email(lead, subject, body, to)
+            deliver_email(lead, subject, body, to, html=html, sender=by)
         elif channel == 'sms':
             message.external_id = deliver_sms(lead, body, to)
         elif channel == 'whatsapp':
@@ -147,6 +160,7 @@ def send(request, by, lead, channel, subject, body, template_id=None, to='main')
             retry = lambda: deliver_whatsapp(lead, body, template, to, from_number=number, key=key)  # the same key every time
             message.external_id = retry()
     except Exception as error:  # the mail server or phone provider refused or couldn't be reached
+        failure = error
         message.delivery, message.error = ClientMessage.Delivery.FAILED, str(getattr(error, 'message', error))[:300]
         if retry and whatsapp_retry.server_down(error):  # it never reached WhatsApp: try again in the background
             message.delivery, message.error = ClientMessage.Delivery.RETRYING, whatsapp_retry.WAITING
@@ -156,6 +170,9 @@ def send(request, by, lead, channel, subject, body, template_id=None, to='main')
     if message.delivery == ClientMessage.Delivery.FAILED:
         audit.record(request, 'message.send', 'Message not delivered', about(lead, channel), result='alert')
         if channel == 'email':
+            from .mailboxes import MailboxProblem
+            if isinstance(failure, MailboxProblem):
+                raise ValidationError(str(failure))
             raise ValidationError('The email could not be delivered. It is saved on the timeline as not delivered.')
         raise ValidationError(f'The {"text" if channel == "sms" else "WhatsApp message"} could not be delivered: {message.error}')
     if template:

@@ -131,3 +131,28 @@ class StrayMessage(models.Model):
 
     class Meta:
         ordering = ['at', 'id']
+
+
+class AgentMailbox(models.Model):
+    """A staff member's own email account (for example an agent's Gmail). When it is connected, the emails they send to clients from the
+    CRM go out from this address instead of the company one, so the client sees and replies to the agent. The password (an app password)
+    is stored encrypted and never sent to the browser."""
+
+    class Security(models.TextChoices):
+        TLS = 'tls', 'STARTTLS (port 587)'
+        SSL = 'ssl', 'SSL (port 465)'
+
+    profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name='mailbox')
+    email = models.EmailField()
+    name = models.CharField(max_length=120, blank=True)  # the sender name the client sees, e.g. "Jay · Taxpolis"
+    host = models.CharField(max_length=200)
+    port = models.PositiveIntegerField(default=587)
+    security = models.CharField(max_length=3, choices=Security.choices, default=Security.TLS)
+    username = models.CharField(max_length=200)
+    password = models.TextField()  # encrypted with securedata.crypto (FIELD_ENCRYPTION_KEYS)
+    verified_at = models.DateTimeField(null=True, blank=True)  # the last time the mail server accepted the sign-in
+    last_error = models.CharField(max_length=300, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.profile} · {self.email}'

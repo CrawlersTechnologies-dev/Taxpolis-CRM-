@@ -177,6 +177,10 @@ class AllNotificationsView(APIView):
                          'pages': max(1, -(-total // self.PAGE)), 'unread': request.user.notifications.filter(read_at__isnull=True).count()})
 
 
+# A lead whose case is past "document link shared" has moved to Cases: the Leads screen hides it (leads/views.py MOVED), so its badge must not count it.
+MOVED_TO_CASES = Q(case__isnull=False) & ~Q(case__status='link_shared')
+
+
 class BadgesView(APIView):
     """The small red counters next to sidebar items and tabs (the prototype's badge())."""
 
@@ -184,7 +188,7 @@ class BadgesView(APIView):
         me = request.user
         badges = {'home': [my_tasks(me).filter(done=False).count(), '']}
         if me.role == Role.OWNER:
-            badges['leads'] = [Lead.objects.filter(owner__isnull=True).count(), 'red']
+            badges['leads'] = [Lead.objects.filter(owner__isnull=True).exclude(MOVED_TO_CASES).count(), 'red']
             from portal.models import Signup
             badges['signups'] = [Signup.objects.filter(seen=False).count(), 'red']
             submitted = Case.objects.filter(status=CaseStatus.SUBMITTED).count()
@@ -198,7 +202,7 @@ class BadgesView(APIView):
         elif me.role == Role.CALLER:
             mine = Lead.objects.filter(owner=me)
             # Every lead still New (just assigned, not called yet) and every Interested lead, so a new assignment shows at once.
-            badges['leads'] = [mine.filter(status__in=(Status.INTERESTED, Status.NEW)).count(), 'red']
+            badges['leads'] = [mine.filter(status__in=(Status.INTERESTED, Status.NEW)).exclude(MOVED_TO_CASES).count(), 'red']
             badges['dialer'] = [mine.filter(status=Status.CALLBACK,
                                             callback_at__lt=timezone.now() + timedelta(hours=1)).count(), 'red']
             returned_cases = Case.objects.filter(agent=me, status=CaseStatus.RETURNED).count()

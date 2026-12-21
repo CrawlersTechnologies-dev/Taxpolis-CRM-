@@ -254,7 +254,7 @@ def submit(case):
     if questions_left(case):
         raise ValidationError('Please answer every required question first.')
     from questionnaire.services import is_complete
-    if not is_complete(case):
+    if not is_complete(case) and not case.details_skip:  # the agent skipped the details with a reason: the team fills them in
         raise ValidationError('Please finish the questionnaire first: every required question needs an answer.')
     if still_needed(case):
         raise ValidationError('Please upload every document first, including any that need to be sent again.')
