@@ -46,7 +46,17 @@ class ShareInvoiceView(BillingAction):
     after = staticmethod(lambda inv: services.email_client(inv) if inv.channel.startswith('Email') else None)
 
     def post(self, request, case_id):
-        return self.run(request, case_id, lambda c: services.share_invoice(c, request.data.get('discount'), request.data.get('channel'), request.user))
+        return self.run(request, case_id, lambda c: services.share_invoice(c, request.data.get('discount'), request.data.get('channel'), request.user,
+                                                                          request.data.get('pay_link')))
+
+
+class PayLinkView(BillingAction):
+    """Billing or the Owner changes the payment link of an invoice that is waiting for payment."""
+    audit_action = 'billing.pay_link'
+    audit_event = 'Changed the payment link'
+
+    def post(self, request, case_id):
+        return self.run(request, case_id, lambda c: services.set_pay_link(c, request.data.get('pay_link'), request.user))
 
 
 class RecordPaymentView(BillingAction):

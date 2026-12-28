@@ -376,5 +376,7 @@ class CaseRules(models.Model):
     # True: a new client's case waits for the completed questionnaire before the staff steps (Process review, estimate, and so on).
     # False: never wait. None: not chosen yet, so STAFF_NEEDS_QUESTIONNAIRE in the .env decides.
     questionnaire_required = models.BooleanField(null=True, blank=True)
+    # The payment link Billing sends with an invoice when they don't paste one of their own (Stripe, PayPal, QuickBooks…). Empty = none.
+    default_pay_link = models.URLField(max_length=500, blank=True)
     changed_by = models.ForeignKey('accounts.Profile', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     changed_at = models.DateTimeField(null=True, blank=True)

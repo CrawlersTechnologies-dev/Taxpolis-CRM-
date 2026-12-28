@@ -101,10 +101,18 @@ def send_to_client(request, case, by, channel, subject, body):
 
 
 def can_revise(profile, case):
-    """The Owner, or the CPA on this file, once an estimate exists and until the case closes."""
+    """The Owner, or the CPA on this file, once an estimate exists and until the case closes. Billing too while the case is with them
+    (estimate sent, invoice made or not): they may change the refund / due amounts, not the fee (that is Change fee, inside the CPA's range)."""
     if case.status in (CaseStatus.CLOSED, CaseStatus.CPA_REVIEW) or not case.estimates.exists():
         return False
+    if profile.role == Role.BILLING:
+        return case.status in (CaseStatus.BILLING, CaseStatus.INVOICED)
     return profile.role == Role.OWNER or (profile.role == Role.CPA and profile.pk in (case.review_cpa_id, case.exec_cpa_id))
+
+
+def revises_fee(profile):
+    """Whether this person's revisions may change the fee and fee range (Billing's may not)."""
+    return profile.role != Role.BILLING
 
 
 @transaction.atomic
@@ -113,6 +121,10 @@ def save_estimate(case, by, data):
     first = case.status == CaseStatus.CPA_REVIEW
     if first:
         services._require_questionnaire_complete(case, 'Estimate not sent to Billing')
+    previous = case.estimates.order_by('-version').first()
+    if not first and previous and not revises_fee(by):  # Billing changes only the amounts: the fee, range and CPA notes stay as the CPA set them
+        data = {**data, 'fee': previous.fee, 'fee_min': previous.fee_min, 'fee_max': previous.fee_max, 'last_fee': previous.last_fee,
+                'last_remarks': previous.last_remarks, 'details': previous.details}
     tables = clean_tables(data.get('tables'))
     fee = services._optional_money(data.get('fee'), 'estimation fee')
     if fee is None or fee <= 0:
@@ -130,7 +142,6 @@ def save_estimate(case, by, data):
     last_remarks, details = _text(data.get('last_remarks'), 300, 'The last year fee remarks'), _text(data.get('details'), 2000, 'The details')
     note, change = _text(data.get('note'), 1000, 'The note for billing'), _text(data.get('change'), 1000, 'The change note')
 
-    previous = case.estimates.order_by('-version').first()
     if not first and not can_revise(by, case):
         raise ValueError('This estimate can’t be revised by you now.')
     if not first and not change:
@@ -151,6 +162,10 @@ def save_estimate(case, by, data):
         quote.save()
     moved = f' · fee ${previous.fee:,.2f} → ${fee:,.2f}' if previous and previous.fee != fee else ''
     CaseEvent.objects.create(case=case, kind='quote', by=by, at=timezone.now(), text=f'Estimate revised to v{version} by {by.full_name}{moved} · {change}')
-    tell(f'Revised estimate v{version} for {name} · share it with the client', case.lead, roles=[Role.BILLING, Role.OWNER], skip=by)
+    if by.role == Role.BILLING:  # the CPA on the file hears that Billing changed their figures
+        tell(f'Billing revised the estimate for {name} to v{version} · {change}', case.lead, roles=[Role.OWNER],
+             people=[case.review_cpa, case.exec_cpa], skip=by)
+    else:
+        tell(f'Revised estimate v{version} for {name} · share it with the client', case.lead, roles=[Role.BILLING, Role.OWNER], skip=by)
     Task.objects.create(title=f'Send revised estimate to {name}', role=Role.BILLING, lead=case.lead, due_at=timezone.now() + timedelta(hours=4))
     return est

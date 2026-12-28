@@ -1,4 +1,5 @@
 """My email: each staff member can connect their own email, and emails they send to clients then come from that address."""
+from email.header import decode_header, make_header
 from unittest import mock
 
 from django.core import mail
@@ -56,7 +57,7 @@ class MailboxTests(LeadApiTestCase):
     def test_client_emails_come_from_the_agents_own_address(self, _conn, _checked):
         self.connect()
         deliver_email(self.lead_a, 'Hello', 'Hi Imran', sender=self.anita)
-        self.assertEqual(mail.outbox[-1].from_email, 'Jay · Taxpolis <jay@gmail.com>')
+        self.assertEqual(str(make_header(decode_header(mail.outbox[-1].from_email))), 'Jay · Taxpolis <jay@gmail.com>')  # the name is encoded for the email header; mail apps show it decoded
         self.assertEqual(mail.outbox[-1].to, ['imran@x.com'])
 
     def test_without_a_connected_email_it_goes_from_the_company_account(self):

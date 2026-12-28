@@ -22,6 +22,7 @@ class Invoice(models.Model):
     reminders = models.PositiveSmallIntegerField(default=0)
     last_reminder_at = models.DateTimeField(null=True, blank=True)
     friend_discount = models.DecimalField(max_digits=10, decimal_places=2, default=0)  # the part of `discount` that is the referred-friend $ off
+    pay_link = models.URLField(max_length=500, blank=True)  # where the client pays (Billing's own link, or the Owner's default); empty = Billing shares the ways to pay
 
     class Meta:
         ordering = ['-shared_at']

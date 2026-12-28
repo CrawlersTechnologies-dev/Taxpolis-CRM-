@@ -33,8 +33,14 @@ def _move(case, status, text, by, kind):
 
 
 @transaction.atomic
-def share_invoice(case, discount, channel, by):
-    """Billing reviews the CPA's fee, applies an optional discount and sends the invoice to the client."""
+def _pay_link(value):
+    """The link sent with an invoice: the one Billing pasted, else the Owner's default (Admin → Case rules), else none."""
+    from cases.caserules import clean_pay_link, default_pay_link
+    return clean_pay_link(value) or default_pay_link()
+
+
+def share_invoice(case, discount, channel, by, pay_link=None):
+    """Billing reviews the CPA's fee, applies an optional discount and sends the invoice to the client, with the payment link."""
     if case.status != CaseStatus.BILLING:
         raise ValueError('This case is not waiting for an invoice.')
     quote = getattr(case, 'quote', None)
@@ -47,14 +53,31 @@ def share_invoice(case, discount, channel, by):
         raise ValueError(f'Discount too big: the client would pay ${quote.total_amount - discount:,.2f}, below the minimum fee ${quote.fee_min:,.2f}. '
                          f'The most you can take off is ${quote.total_amount - quote.fee_min:,.2f}.')
     channel = channel if channel in ('Email + portal', 'WhatsApp + portal') else 'Email + portal'
+    link = _pay_link(pay_link)
     friend = _friend_discount(case, quote.total_amount - discount)  # a referred friend gets a fixed amount off, on top of Billing's discount
     invoice = Invoice.objects.create(case=case, number=Invoice.allocate_number(), fee=quote.total_amount, discount=discount + friend, friend_discount=friend,
-                                     channel=channel, shared_by=by)
+                                     channel=channel, shared_by=by, pay_link=link)
     if friend:
         CaseEvent.objects.create(case=case, kind='payment', by=by, at=timezone.now(), text=f'Referral discount {money(friend)} applied (referred by {case.lead.referral.referrer.lead.name})')
-    _move(case, CaseStatus.INVOICED, f'Invoice {invoice.number} sent by {channel}: {money(invoice.total)}', by, 'invoice')
+    _move(case, CaseStatus.INVOICED, f'Invoice {invoice.number} sent by {channel}: {money(invoice.total)}' + (' · with payment link' if link else ''), by, 'invoice')
     Task.objects.filter(lead=case.lead, role=Role.BILLING, done=False).update(done=True, done_at=timezone.now())
     tell(f'Invoice sent to {case.lead.name}', case.lead, roles=[Role.OWNER], skip=by)
+    return invoice
+
+
+def set_pay_link(case, pay_link, by):
+    """Billing changes (or adds) the payment link of an invoice already sent. The client sees the new link in the portal."""
+    from cases.caserules import clean_pay_link
+    invoice = getattr(case, 'invoice', None)
+    if not invoice or case.status != CaseStatus.INVOICED:
+        raise ValueError('The payment link can be changed only while the invoice is waiting for payment.')
+    link = clean_pay_link(pay_link)
+    if link == invoice.pay_link:
+        return invoice
+    invoice.pay_link = link
+    invoice.save(update_fields=['pay_link'])
+    CaseEvent.objects.create(case=case, kind='invoice', by=by, at=timezone.now(),
+                             text=f'Payment link {"changed" if link else "removed"} by {by.full_name}')
     return invoice
 
 
@@ -142,8 +165,12 @@ def email_client(invoice, reminder=False):
         subject, intro = 'Reminder: your Taxpolis invoice', f'This is a reminder that your invoice {invoice.number} of {due} is still pending.'
     else:
         subject, intro = 'Your Taxpolis invoice is ready', f'Your invoice {invoice.number} for the {case.tax_year} tax return is ready. Amount due: {due}.'
-    body = (f'Hi {first},\n\n{intro}\n\nSign in to your client portal to see it: {settings.PORTAL_URL}\n'
-            'Our billing team will share the payment options. Your CPA starts your return once payment is confirmed.\n\nTeam Taxpolis')
+    if invoice.pay_link:
+        pay = f'You can pay here: {invoice.pay_link}\n\nYou can also see the invoice in your client portal: {settings.PORTAL_URL}\n'
+    else:
+        pay = f'Sign in to your client portal to see it: {settings.PORTAL_URL}\nOur billing team will share the payment options. '
+    body = (f'Hi {first},\n\n{intro}\n\n{pay}'
+            'Your CPA starts your return once payment is confirmed.\n\nTeam Taxpolis')
     try:
         send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [lead.email], fail_silently=False)
         text, ok = ('Payment reminder emailed to the client' if reminder else f'Invoice {invoice.number} emailed to the client'), True

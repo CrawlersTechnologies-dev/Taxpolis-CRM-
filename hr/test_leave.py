@@ -5,6 +5,7 @@ from django.utils import timezone
 from audit.models import AuditEntry
 from work.models import Notification
 
+from .leave import balances
 from .models import Attendance, Employee, LeaveRequest, PunchRequest, ShiftTeam
 from .tests import HrTestCase
 
@@ -47,7 +48,9 @@ class LeaveTests(HrTestCase):
         self.assertEqual(self.mgr('post', f'leave/{lid}/decide', {'approve': True}, who=self.anita).status_code, 403)
         self.assertEqual(self.mgr('post', f'leave/{lid}/decide', {'approve': True}).status_code, 200)
         self.assertEqual(self.mgr('post', f'leave/{lid}/decide', {'approve': True}).status_code, 400)
-        self.assertEqual(self.mgr('get', 'leave', who=self.anita).json()['balances'][0]['used'], 2.0)
+        self.assertEqual(balances(self.anita, mon.year)[0]['used'], 2.0)  # the leave's own year (next Monday can fall in January)
+        if mon.year == timezone.localdate().year:
+            self.assertEqual(self.mgr('get', 'leave', who=self.anita).json()['balances'][0]['used'], 2.0)
         self.assertTrue(Notification.objects.filter(recipient=self.anita, text__contains='approved').exists())
         self.assertTrue(AuditEntry.objects.filter(action='hr.leave.decide').exists())
 

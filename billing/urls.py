@@ -22,6 +22,7 @@ urlpatterns = [
     path('billing/stripe/webhook', views.StripeWebhookView.as_view(), name='stripe-webhook'),
     path('cases/<str:case_id>/invoice', views.ShareInvoiceView.as_view(), name='case-invoice'),
     path('cases/<str:case_id>/fee', views.FeeChangeView.as_view(), name='case-fee-change'),
+    path('cases/<str:case_id>/pay-link', views.PayLinkView.as_view(), name='case-pay-link'),
     path('cases/<str:case_id>/client-copy', views.ClientCopyView.as_view(), name='case-client-copy'),
     path('cases/<str:case_id>/payments', views.RecordPaymentView.as_view(), name='case-payment'),
     path('cases/<str:case_id>/invoice/remind', views.RemindView.as_view(), name='case-invoice-remind'),

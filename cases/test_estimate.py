@@ -84,12 +84,21 @@ class EstimateTests(EstimateBase):
         self.assertEqual(Notification.objects.get(recipient=self.billing).text, 'Revised estimate v2 for Ravi Kumar · share it with the client')
         self.assertTrue(Task.objects.filter(role=Role.BILLING, title='Send revised estimate to Ravi Kumar').exists())
 
-    def test_a_revision_needs_to_say_what_changed_and_only_the_cpa_on_the_file_or_owner_may_do_it(self):
+    def test_a_revision_needs_to_say_what_changed_and_only_the_cpa_on_the_file_owner_or_billing_may_do_it(self):
         self.send()
         self.assertIn('what changed', self.send(fee=360).json()['detail'])
         self.assertIn(self.send(self.other_cpa, fee=360, change='x').status_code, (403, 404))
-        self.assertEqual(self.send(self.billing, fee=360, change='x').status_code, 403)
         self.assertEqual(self.send(self.owner, fee=360, change='Owner fix').status_code, 200)
+
+    def test_billing_may_change_the_amounts_but_not_the_fee_and_the_cpa_is_told(self):
+        self.send(fee_min=300, fee_max=400)
+        tables = [{**TABLES[0], 'rows': [{**r, 'a': r['a'] + 100} for r in TABLES[0]['rows']]}] + TABLES[1:]
+        r = self.send(self.billing, tables=tables, fee=999, fee_min=1, fee_max=5000, change='Client sent a corrected W-2')
+        self.assertEqual(r.status_code, 200, r.content)
+        latest = self.case.estimates.order_by('-version').first()
+        self.assertEqual((latest.version, float(latest.fee), float(latest.fee_min), float(latest.fee_max)), (2, 350.0, 300.0, 400.0))
+        self.assertEqual(latest.tables[0]['rows'][0]['a'], TABLES[0]['rows'][0]['a'] + 100)
+        self.assertTrue(Notification.objects.filter(recipient=self.cpa, text__startswith='Billing revised the estimate').exists())
 
     def test_no_revision_once_the_case_is_closed(self):
         self.send()
@@ -110,17 +119,17 @@ class EstimateTests(EstimateBase):
         # Process never sees the estimate at all
         self.assertIsNone(self.call(self.process, 'get', f'/api/cases/{self.case.case_id}').json()['est'])
 
-    def test_billing_and_the_agent_see_the_estimate_but_cannot_change_it(self):
+    def test_billing_may_revise_the_amounts_and_the_agent_only_sees_the_estimate(self):
         self.send()
         for who, send in ((self.billing, True), (self.agent, False)):
             est = self.call(who, 'get', f'/api/cases/{self.case.case_id}').json()['est']
             self.assertEqual(len(est['versions']), 1, who.role)
-            self.assertEqual(est['can'], {'prepare': False, 'revise': False, 'send': send}, who.role)
-        self.assertEqual(self.call(self.cpa, 'get', f'/api/cases/{self.case.case_id}').json()['est']['can'], {'prepare': False, 'revise': True, 'send': False})
+            self.assertEqual(est['can'], {'prepare': False, 'revise': send, 'send': send, 'revise_fee': not send}, who.role)  # Billing revises amounts only
+        self.assertEqual(self.call(self.cpa, 'get', f'/api/cases/{self.case.case_id}').json()['est']['can'], {'prepare': False, 'revise': True, 'send': False, 'revise_fee': True})
 
     def test_the_cpa_waiting_to_quote_is_told_they_can_prepare(self):
         est = self.call(self.cpa, 'get', f'/api/cases/{self.case.case_id}').json()['est']
-        self.assertEqual((est['can'], est['versions']), ({'prepare': True, 'revise': False, 'send': False}, []))
+        self.assertEqual((est['can'], est['versions']), ({'prepare': True, 'revise': False, 'send': False, 'revise_fee': True}, []))
         self.assertIsNone(self.call(self.billing, 'get', f'/api/cases/{self.case.case_id}').json()['est'])  # nothing to show yet
 
 

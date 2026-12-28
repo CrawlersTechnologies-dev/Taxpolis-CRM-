@@ -194,7 +194,8 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         from . import estimates
         vs = list(obj.estimates.all())
         sees_fee, sees_prev = self._sees('cur'), self._sees('prev')
-        can = {'prepare': bool(who) and estimates.can_prepare(who, obj), 'revise': bool(who) and estimates.can_revise(who, obj), 'send': bool(who) and estimates.can_send(who, obj)}
+        can = {'prepare': bool(who) and estimates.can_prepare(who, obj), 'revise': bool(who) and estimates.can_revise(who, obj), 'send': bool(who) and estimates.can_send(who, obj),
+               'revise_fee': bool(who) and estimates.revises_fee(who)}
         if not vs and not can['prepare']:
             return None
         sent = [{'v': s.version, 't': to_ms(s.at), 'by': s.by.full_name if s.by else '', 'ch': estimates.CHANNEL_LABEL.get(s.channel, s.channel)} for s in obj.estimate_sends.all()]
@@ -252,7 +253,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             return {'id': inv.number, 'sharedAt': to_ms(inv.shared_at), 'discount': None, 'reminders': inv.reminders, 'channel': inv.channel,
                     'payments': [{'amt': None, 'method': p.method, 't': to_ms(p.at)} for p in inv.payments.all()]}
         return {'id': inv.number, 'fee': float(inv.fee), 'sharedAt': to_ms(inv.shared_at), 'discount': float(inv.discount), 'reminders': inv.reminders,
-                'channel': inv.channel, 'payments': [{'id': p.pk, 'card': bool(p.external_id), 'amt': float(p.amount), 'method': p.method, 't': to_ms(p.at)} for p in inv.payments.all()]}
+                'channel': inv.channel, 'payLink': inv.pay_link, 'payments': [{'id': p.pk, 'card': bool(p.external_id), 'amt': float(p.amount), 'method': p.method, 't': to_ms(p.at)} for p in inv.payments.all()]}
 
     def get_esign(self, obj):
         sig = getattr(obj, 'signature', None)  # the esign app's request, if the CPA has sent one

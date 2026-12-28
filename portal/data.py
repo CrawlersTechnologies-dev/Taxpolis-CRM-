@@ -80,6 +80,7 @@ def invoice_json(c):
             'note': quote.client_note if quote and quote.client_lines is not None else '', 'from_refund': bool(quote and quote.client_lines is not None and quote.from_refund), 'fee': float(inv.fee), 'discount': float(inv.discount),
             'total': float(inv.total), 'paid': float(inv.paid), 'balance': float(inv.balance), 'settled': inv.balance <= 0,
             'can_pay': stripe.configured() and c.status == 'invoiced' and inv.balance > 0,
+            'pay_link': inv.pay_link if c.status == 'invoiced' and inv.balance > 0 else '',
             'payments': [{'amount': float(p.amount), 'method': p.method, 'at': p.at} for p in payments]}
 
 
@@ -96,6 +97,9 @@ def estimate_json(c):
 def case_json(c):
     from filing.returncopy import filed_summary  # here, as filing.returncopy uses this module
     head, sub = HEADLINE[c.status]
+    inv = getattr(c, 'invoice', None)
+    if c.status == 'invoiced' and inv and inv.pay_link and inv.balance > 0:
+        sub = 'Use the Pay button below to pay online. Your CPA starts your return once the payment is confirmed.'
     if c.status == 'esign' and hasattr(c, 'signature') and c.signature.status == 'signed':
         head, sub = SIGNED_WAIT
     docs = [{'id': d.pk, 'name': d.name, 'status': d.status, 'label': 'Re-send needed' if d.status == 'missing' and d.remark else DOC_LABEL[d.status],
