@@ -89,12 +89,17 @@ class LeadDetailSerializer(LeadListSerializer):
     alt_phone = serializers.SerializerMethodField()
     previous_agents = serializers.SerializerMethodField()
     prev_year = serializers.SerializerMethodField()
+    import_details = serializers.SerializerMethodField()
 
     class Meta(LeadListSerializer.Meta):
         fields = LeadListSerializer.Meta.fields + [
             'previous_agents', 'prev_year', 'email', 'alt_phone', 'alt_email', 'notes', 'callback_at', 'consent_call', 'consent_whatsapp', 'consent_sms',
-            'created_by', 'second_agent', 'events', 'mine', 'case',
+            'created_by', 'second_agent', 'events', 'mine', 'case', 'import_details',
         ]
+
+    def get_import_details(self, lead):
+        # A number in an uploaded column follows the same hiding rule as the lead's own phone.
+        return [[h, phones.shown(v) if re.search(r'phone|mobile|whats|cell|contact|\btel', h, re.I) else v] for h, v in (lead.import_details or [])]
 
     def get_alt_phone(self, lead):
         return phones.shown(lead.alt_phone)  # hidden or cut to the last four like the main number

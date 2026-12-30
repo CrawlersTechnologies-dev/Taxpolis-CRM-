@@ -125,22 +125,50 @@ def parse(text, name):
             'alt_phone': find('phone', 'mobile', alt=True), 'alt_email': find('email', alt=True),
             'visa': find('visa'), 'state': find('state'), 'lead_id': id_col,
             'source': next((i for i, h in enumerate(header) if re.sub(r'[^a-z]', '', h) in ('source', 'leadsource', 'category', 'leadcategory', 'leadidcategory', 'channel')), -1)}
-    # File number columns ("File no", "Old file no", "File number"): an existing client's numbers, kept on the lead so it can be found and assigned.
-    file_cols = [i for i, h in enumerate(header) if 'file' in h and re.search(r'\bno\b|number|#', h)]
+    # File number columns ("File no", "FileNo", "File_No", "Old file", "File ID", "File #"): an existing client's numbers, kept on the lead.
+    file_cols = [i for i, h in enumerate(header) if is_file_col(h)]
     if cols['name'] < 0 or cols['phone'] < 0:
         raise CsvProblem(f'We couldn’t find a name and phone column in “{name}”. '
                            'Rename the headers to “name” and “mobile”.')
+
+    used = {i for i in cols.values() if i >= 0} | set(file_cols)
+    # Every other column is kept on the lead as it is (an old client's address, last year's details, remarks...),
+    # except private data, which only goes through the encrypted fields (CLAUDE.md security rules).
+    extra = [(i, rows[0][i].strip()[:60]) for i, h in enumerate(header) if i not in used and h and not PRIVATE_COL.search(h)]
+    private = [rows[0][i].strip() for i, h in enumerate(header) if i not in used and h and PRIVATE_COL.search(h)]
+
+    def details(row):
+        return [[h, row[i].strip()[:500]] for i, h in extra if i < len(row) and row[i].strip()]
 
     def cell(row, key):
         i = cols[key]
         text = row[i].strip() if 0 <= i < len(row) else ''
         return text[1:] if text[:2] in ("'+", "'=", "'-", "'@") else text  # the guard quote the sample file puts before a + number is not part of it
 
-    return [{'row': n, 'name': cell(r, 'name'), 'phone': cell(r, 'phone'), 'email': cell(r, 'email'),
+    out = Rows({'row': n, 'name': cell(r, 'name'), 'phone': cell(r, 'phone'), 'email': cell(r, 'email'),
              'alt_phone': cell(r, 'alt_phone'), 'alt_email': cell(r, 'alt_email'),
              'visa_raw': cell(r, 'visa'), 'state_raw': cell(r, 'state'), 'lead_id': cell(r, 'lead_id').upper(), 'source_raw': cell(r, 'source'),
-             'file_nos': file_numbers(r, file_cols)}
-            for n, r in enumerate(rows[1:], start=2)]
+             'file_nos': file_numbers(r, file_cols), 'details': details(r)}
+            for n, r in enumerate(rows[1:], start=2))
+    out.columns = {'file_numbers': [rows[0][i].strip() for i in file_cols], 'kept': [h for _, h in extra], 'not_imported': private}
+    return out
+
+
+class Rows(list):
+    columns = None
+
+
+PRIVATE_COL = re.compile(r'ssn|itin|social\s*sec|\btin\b|bank|account|acct|a/c|routing|ifsc|iban|swift|card|cvv|password|passcode|\bpin\b|salary|wage|income|passport|aadhaar|aadhar|\bpan\b')
+
+
+def is_file_col(h):
+    c = re.sub(r'[^a-z0-9#]', '', h)
+    if 'file' not in c:
+        return False
+    before, after = c.split('file', 1)
+    if not re.fullmatch(r'(old|client|clients|prev|previous|tax|existing|our)?', before):  # not "profile", "mobile"
+        return False
+    return after in ('', 's') or bool(re.fullmatch(r'(no|nos|num|number|numbers|id|ids|ref|code|#)\d*', after))
 
 
 def file_numbers(row, columns):
@@ -207,7 +235,7 @@ def check(rows):
         if problem:
             r.update(result='invalid', detail=problem)
         elif dup:
-            r.update(result='duplicate', detail=f'Duplicate of {dup.lead_id} {dup.name}')
+            r.update(result='duplicate', detail=f'Duplicate of {dup.lead_id} {dup.name}', dup_pk=dup.pk)
         elif twin:
             m = next(m for m in mine if m in seen)
             what = {'p': 'mobile', 'e': 'email'}[m[0]]
@@ -238,9 +266,39 @@ def id_problem(r, taken, seen_ids):
 
 
 def preview(upload):
-    rows = check(parse(read_file(upload), upload.name))
+    parsed = parse(read_file(upload), upload.name)
+    rows = check(parsed)
     counts = {k: sum(r['result'] == k for r in rows) for k in ('new', 'duplicate', 'invalid')}
-    return {'file_name': upload.name, 'rows': rows, 'counts': dict(counts, rows=len(rows))}
+    adds = sum(1 for r in rows if r.get('dup_pk') and (r.get('file_nos') or r.get('details')))
+    shown = [{k: v for k, v in r.items() if k != 'dup_pk'} for r in rows]
+    return {'file_name': upload.name, 'rows': shown, 'counts': dict(counts, rows=len(rows)), 'columns': parsed.columns, 'adds_to_existing': adds}
+
+
+def add_to_existing(rows, by, file_name):
+    """A client already in the CRM: add the file's file numbers and other details to their lead (nothing they have is changed)."""
+    todo = {}
+    for r in rows:
+        if r.get('dup_pk') and (r.get('file_nos') or r.get('details')):
+            todo.setdefault(r['dup_pk'], []).append(r)
+    changed = []
+    for lead in Lead.objects.filter(pk__in=todo).select_for_update():
+        nos = [x.strip() for x in (lead.old_file_nos or '').split(',') if x.strip()]
+        have = {h.lower() for h, _ in (lead.import_details or [])}
+        details = list(lead.import_details or [])
+        for r in todo[lead.pk]:
+            nos += [x.strip() for x in r.get('file_nos', '').split(',') if x.strip() and x.strip() not in nos]
+            for h, v in r.get('details', []):
+                if h.lower() not in have:
+                    details.append([h, v])
+                    have.add(h.lower())
+        new_nos = ', '.join(dict.fromkeys(nos))
+        if new_nos != (lead.old_file_nos or '') or details != (lead.import_details or []):
+            lead.old_file_nos, lead.import_details = new_nos, details
+            lead.save(update_fields=['old_file_nos', 'import_details'])
+            changed.append(lead)
+    LeadEvent.objects.bulk_create([LeadEvent(lead=l, kind=LeadEvent.Kind.EDITED, by=by, text=f'File numbers and details added from {file_name} by {by.full_name}')
+                                   for l in changed])
+    return len(changed)
 
 
 @transaction.atomic
@@ -266,7 +324,7 @@ def run_import(upload, by, assign_to=None, split_between=None):
         Lead(lead_id=lead_id, name=r['name'], phone=r['phone'], phone_key=phone_key(r['phone']),
              email=r['email'], email_key=r['email'].lower(), visa=r['visa'], state=r['state'],
              alt_phone=r['alt_phone'], alt_phone_key=phone_key(r['alt_phone']), alt_email=r['alt_email'], alt_email_key=r['alt_email'].lower(),
-             old_file_nos=r.get('file_nos', ''), source=sources[r['prefix']], created_by=by, created_at=now, last_touch_at=now)
+             old_file_nos=r.get('file_nos', ''), import_details=r.get('details', []), source=sources[r['prefix']], created_by=by, created_at=now, last_touch_at=now)
         for lead_id, r in zip(ids, rows)
     ])
     leads = list(Lead.objects.filter(lead_id__in=ids).select_related('source').order_by('id'))
@@ -280,7 +338,8 @@ def run_import(upload, by, assign_to=None, split_between=None):
     elif split_between:
         for i, lead in enumerate(leads):
             services.assign([lead], split_between[i % len(split_between)], by)
-    return {'imported': len(leads), 'skipped': len(checked) - len(leads), 'lead_ids': [l.lead_id for l in leads]}
+    updated = add_to_existing(checked, by, upload.name)
+    return {'imported': len(leads), 'skipped': len(checked) - len(leads), 'updated': updated, 'lead_ids': [l.lead_id for l in leads]}
 
 
 def build_template():
