@@ -93,6 +93,7 @@ def _public(box):
     if not box:
         return None
     return {'email': box.email, 'name': box.name, 'host': box.host, 'port': box.port, 'security': box.security, 'username': box.username,
+            'has_password': bool(box.password),
             'connected': bool(box.verified_at), 'verified_at': box.verified_at, 'last_error': box.last_error}
 
 
@@ -125,45 +126,64 @@ class MyEmailView(APIView):
                          'can_change': request.user.role == 'owner', 'for': who.full_name})
 
     def put(self, request, pk=None):
-        _owner_only(request)
+        """The Owner sets the address (and server, and the name clients see); the password is optional for them.
+        The staff member themselves can only add or renew the app password for the address the Owner set (the client's rule, 30 Dec 2026)."""
+        from accounts.models import Role
         who = self.target(request, pk)
+        owner = request.user.role == Role.OWNER
+        if pk is not None and not owner:
+            _owner_only(request)
         d = request.data
-        email = str(d.get('email') or '').strip().lower()
-        try:
-            validate_email(email)
-        except DjangoValidationError:
-            return Response({'detail': 'Enter a valid email address.'}, status=http.HTTP_400_BAD_REQUEST)
-        preset = PROVIDERS.get(str(d.get('provider') or 'other'), PROVIDERS['other'])
-        host = str(d.get('host') or preset['host']).strip()
-        security = str(d.get('security') or preset['security'])
-        if security not in ('tls', 'ssl'):
-            return Response({'detail': 'Choose STARTTLS or SSL.'}, status=http.HTTP_400_BAD_REQUEST)
-        try:
-            port = int(d.get('port') or preset['port'])
-        except (TypeError, ValueError):
-            return Response({'detail': 'The port must be a number, for example 587.'}, status=http.HTTP_400_BAD_REQUEST)
-        if not host or not 0 < port < 65536:
-            return Response({'detail': 'Enter the mail server and port.'}, status=http.HTTP_400_BAD_REQUEST)
-        username = str(d.get('username') or email).strip()
-        password = str(d.get('password') or '').replace(' ', '') if preset is PROVIDERS['gmail'] else str(d.get('password') or '')
         box = AgentMailbox.objects.filter(profile=who).first()
-        if not password:
-            if not box:
-                return Response({'detail': 'Enter the app password.'}, status=http.HTTP_400_BAD_REQUEST)
+        if owner:
+            email = str(d.get('email') or '').strip().lower()
             try:
-                password = crypto.decrypt(box.password)  # changing only the name or server keeps the saved password
-            except crypto.DecryptionError:
-                return Response({'detail': 'Enter the app password again.'}, status=http.HTTP_400_BAD_REQUEST)
-        try:
-            check_sign_in(host, port, security, username, password)
-        except MailboxProblem as problem:
-            audit.record(request, 'mailbox.connect', f'Tried to connect the email of {who.full_name} (sign-in refused)', email, result='alert')
-            return Response({'detail': str(problem)}, status=http.HTTP_400_BAD_REQUEST)
+                validate_email(email)
+            except DjangoValidationError:
+                return Response({'detail': 'Enter a valid email address.'}, status=http.HTTP_400_BAD_REQUEST)
+            preset = PROVIDERS.get(str(d.get('provider') or 'other'), PROVIDERS['other'])
+            host = str(d.get('host') or preset['host']).strip()
+            security = str(d.get('security') or preset['security'])
+            if security not in ('tls', 'ssl'):
+                return Response({'detail': 'Choose STARTTLS or SSL.'}, status=http.HTTP_400_BAD_REQUEST)
+            try:
+                port = int(d.get('port') or preset['port'])
+            except (TypeError, ValueError):
+                return Response({'detail': 'The port must be a number, for example 587.'}, status=http.HTTP_400_BAD_REQUEST)
+            if not host or not 0 < port < 65536:
+                return Response({'detail': 'Enter the mail server and port.'}, status=http.HTTP_400_BAD_REQUEST)
+            username = str(d.get('username') or email).strip()
+            name = str(d.get('name') or '').strip()[:120]
+        else:
+            if not box:
+                return Response({'detail': 'Your email address hasn’t been set up yet. Ask the Owner (Admin) to add it in Team accounts.'}, status=http.HTTP_400_BAD_REQUEST)
+            email, host, port, security, username, name = box.email, box.host, box.port, box.security, box.username, box.name  # locked by the Owner
+        gmail = host == PROVIDERS['gmail']['host']
+        password = str(d.get('password') or '')
+        password = password.replace(' ', '') if gmail else password
+        if not password:
+            if not owner:
+                return Response({'detail': 'Enter your app password.'}, status=http.HTTP_400_BAD_REQUEST)
+            if box and box.password and box.email == email:
+                try:
+                    password = crypto.decrypt(box.password)  # changing only the name or server keeps the saved password
+                except crypto.DecryptionError:
+                    password = ''
+        if password:
+            try:
+                check_sign_in(host, port, security, username, password)
+            except MailboxProblem as problem:
+                audit.record(request, 'mailbox.connect', f'Tried to connect the email of {who.full_name} (sign-in refused)', email, result='alert')
+                return Response({'detail': str(problem)}, status=http.HTTP_400_BAD_REQUEST)
         box = box or AgentMailbox(profile=who)
-        box.email, box.name, box.host, box.port, box.security, box.username = email, str(d.get('name') or '').strip()[:120], host, port, security, username
-        box.password, box.verified_at, box.last_error = crypto.encrypt(password), timezone.now(), ''
+        box.email, box.name, box.host, box.port, box.security, box.username = email, name, host, port, security, username
+        if password:
+            box.password, box.verified_at, box.last_error = crypto.encrypt(password), timezone.now(), ''
+        else:  # the Owner set the address only: it waits for the person's own app password
+            box.password, box.verified_at, box.last_error = '', None, ''
         box.save()
-        audit.record(request, 'mailbox.connect', f'Connected the email of {who.full_name} for sending to clients', email)
+        what = ('Connected' if password else 'Set the address of') + f' the email of {who.full_name}' if who != request.user or owner else 'Added their app password'
+        audit.record(request, 'mailbox.connect', what, email)
         return self.get(request, pk)
 
     def delete(self, request, pk=None):
@@ -180,7 +200,8 @@ class MyEmailTestView(APIView):
     """Send a test email from the connected account to itself, to see it really arrives (the Owner, for anyone's email)."""
 
     def post(self, request, pk=None):
-        _owner_only(request)
+        if pk is not None:
+            _owner_only(request)
         who = MyEmailView().target(request, pk)
         from django.core.mail import EmailMessage
         try:

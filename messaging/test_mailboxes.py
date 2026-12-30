@@ -46,11 +46,21 @@ class MailboxTests(LeadApiTestCase):
         self.assertFalse(AgentMailbox.objects.exists())
 
     @mock.patch.object(mailboxes, 'check_sign_in')
-    def test_staff_cannot_connect_or_change_their_own_email(self, _checked):
+    def test_the_owner_sets_the_address_and_the_agent_only_adds_the_app_password(self, checked):
         body = {'provider': 'gmail', 'email': 'mine@gmail.com', 'password': 'abcd efgh ijkl mnop'}
-        self.assertEqual(self.as_(self.anita).put(self.url, body, format='json').status_code, 403)
-        self.assertEqual(self.as_(self.anita).get(self.staff_url(self.dev)).status_code, 403)
+        r = self.as_(self.anita).put(self.url, body, format='json')
+        self.assertEqual(r.status_code, 400)  # no address set by the Owner yet
         self.assertFalse(AgentMailbox.objects.exists())
+        r = self.as_(self.owner).put(self.staff_url(self.anita), {'provider': 'gmail', 'email': 'jay@gmail.com', 'name': 'Jay'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertFalse(r.json()['mailbox']['connected'])  # address only, waiting for the agent's password
+        checked.assert_not_called()
+        r = self.as_(self.anita).put(self.url, {'email': 'other@evil.com', 'password': 'abcd efgh ijkl mnop'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        box = AgentMailbox.objects.get(profile=self.anita)
+        self.assertEqual((box.email, box.name, bool(box.verified_at)), ('jay@gmail.com', 'Jay', True))  # the address stayed as the Owner set it
+        checked.assert_called_once_with('smtp.gmail.com', 587, 'tls', 'jay@gmail.com', 'abcdefghijklmnop')
+        self.assertEqual(self.as_(self.anita).get(self.staff_url(self.dev)).status_code, 403)
         self.assertFalse(self.as_(self.anita).get(self.url).json()['can_change'])
 
     @mock.patch.object(mailboxes, 'check_sign_in')
