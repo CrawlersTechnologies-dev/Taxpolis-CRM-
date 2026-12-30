@@ -35,10 +35,15 @@ class LeadListSerializer(serializers.ModelSerializer):
     remarks = serializers.SerializerMethodField()
     untouched = serializers.SerializerMethodField()
     can = serializers.SerializerMethodField()
+    waiting_approval = serializers.SerializerMethodField()
+
+    def get_waiting_approval(self, obj):
+        from .permissions import waiting_approval
+        return waiting_approval(obj)
 
     class Meta:
         model = Lead
-        fields = ['lead_id', 'name', 'visa', 'state', 'phone', 'status', 'status_label', 'owner', 'source', 'remarks',
+        fields = ['waiting_approval', 'lead_id', 'old_file_nos', 'name', 'visa', 'state', 'phone', 'status', 'status_label', 'owner', 'source', 'remarks',
                   'created_at', 'last_touch_at', 'untouched', 'can']
 
     def get_can(self, lead):
@@ -197,7 +202,7 @@ class StatusSerializer(serializers.Serializer):
 
 
 class AssignSerializer(serializers.Serializer):
-    lead_ids = serializers.ListField(child=serializers.CharField(), min_length=1, max_length=5000)
+    lead_ids = serializers.ListField(child=serializers.CharField(), min_length=1, max_length=10000)
     agent = AgentField()
 
 

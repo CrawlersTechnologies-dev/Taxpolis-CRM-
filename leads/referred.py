@@ -2,6 +2,7 @@
 Referral source and is credited to that client (a Referral row), so the reward rules apply when the friend pays."""
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework import status as http
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -62,14 +63,20 @@ class ReferredLeadView(APIView):
         try:
             with transaction.atomic():
                 lead = services.create_lead(request.user, data)
-                Referral.objects.create(lead=lead, referrer=referrer, added_by=request.user, via=via)
+                approver = request.user.role in (Role.OWNER, Role.COMPLIANCE)  # their own additions need no second look
+                Referral.objects.create(lead=lead, referrer=referrer, added_by=request.user, via=via,
+                                        approved_at=timezone.now() if approver else None, approved_by=request.user if approver else None)
                 LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.CREATED, by=request.user,
                                          text=f'Referred by {referrer.lead.name} · added by {request.user.full_name} ({via})')
         except services.DuplicateLead as err:
             return Response({'detail': f'Duplicate of {err.existing.lead_id} ({err.existing.name}). Leads are matched by phone and email.',
                              'duplicate_of': err.existing.lead_id}, status=http.HTTP_409_CONFLICT)
-        if not lead.owner_id:
-            from accounts.models import Profile
+        from accounts.models import Profile
+        if request.user.role not in (Role.OWNER, Role.COMPLIANCE):  # waiting for approval before anyone calls
+            for o in Profile.objects.filter(role__in=(Role.OWNER, Role.COMPLIANCE), status=Profile.Status.ACTIVE):
+                Notification.objects.create(recipient=o, text=f'Referred friend to approve: {lead.name} (from {referrer.lead.name}, added by {request.user.full_name})'
+                                            + ('' if lead.owner_id else ' · needs an agent'), lead=lead)
+        elif not lead.owner_id:
             for o in Profile.objects.filter(role=Role.OWNER, status=Profile.Status.ACTIVE):
                 Notification.objects.create(recipient=o, text=f'New referred friend: {lead.name} (from {referrer.lead.name}) · needs an agent', lead=lead)
         audit.record(request, 'lead.referred_add', f'Added a referred friend (from {referrer.lead.name}, {via})', f'{lead.lead_id} · {lead.name}')

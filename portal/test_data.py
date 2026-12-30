@@ -146,11 +146,12 @@ class PortalEstimateTests(LeadApiTestCase):
         self.sent(1)
         self.estimate(2, fee=425)  # a newer draft the client hasn't been sent
         e = self.mine()['estimate']
-        self.assertEqual((e['v'], e['updated'], e['tables'][0]['rows'][1]), (1, False, {'p': 'State (TX)', 'a': -200}))
+        self.assertEqual(e['tables'][0]['rows'][1], {'p': 'State (TX)', 'a': -200})
+        self.assertEqual(set(e), {'tables'})  # no version number or 'updated' tag for the client
         self.assertNotIn('350', str(e))
         self.assertNotIn('425', str(e))
         self.sent(2)
-        self.assertEqual((self.mine()['estimate']['v'], self.mine()['estimate']['updated']), (2, True))
+        self.assertEqual(set(self.mine()['estimate']), {'tables'})
 
     def test_the_owner_can_hide_the_section(self):
         from portal.models import PortalSettings

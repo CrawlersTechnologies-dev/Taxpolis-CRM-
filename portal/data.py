@@ -91,7 +91,7 @@ def estimate_json(c):
         return None
     version = max(s.version for s in sent)
     est = next((e for e in c.estimates.all() if e.version == version), None)
-    return {'v': est.version, 'tables': est.tables, 'updated': est.version > 1} if est else None
+    return {'tables': est.tables} if est else None  # no version number or 'updated' tag: what the team revised stays inside the team
 
 
 def case_json(c):

@@ -95,6 +95,7 @@ class Lead(models.Model):
     alt_email_key = models.CharField(max_length=254, db_index=True, blank=True, editable=False)
     visa = models.CharField(max_length=20, choices=Visa.choices, default=Visa.H1B)
     state = models.CharField(max_length=40, choices=[(s, s) for s in US_STATES], default='Texas')
+    old_file_nos = models.TextField(blank=True)  # the client's earlier file numbers (TP-0359…) from an upload, comma separated
     source = models.ForeignKey(LeadSource, on_delete=models.PROTECT, related_name='leads')
     owner = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL,
                               related_name='leads', help_text='The agent this lead is assigned to.')

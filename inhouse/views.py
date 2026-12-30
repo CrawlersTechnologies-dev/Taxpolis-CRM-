@@ -80,6 +80,7 @@ class ListView(APIView):
         me = request.user
         if me.role not in services.VIEW:
             raise PermissionDenied('In-house tickets are for staff.')
+        me.notifications.filter(read_at__isnull=True, target='inhouse').update(read_at=timezone.now())  # opening the list counts as seeing the news
         services.escalate_overdue()
         now = timezone.now()
         qs = list(services.visible(me, InhouseTicket.objects.select_related('lead', 'case', 'owner', 'raised_by', 'closed_by', 'source_ticket')).prefetch_related('messages'))

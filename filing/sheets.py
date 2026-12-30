@@ -10,6 +10,7 @@ from datetime import date, datetime
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status as http
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -41,7 +42,7 @@ SAMPLE = ('LEAD ID\tOLD FILE NO\tFILE NO\tSTAFF\tDATE\tNAME\tCONTACT\tMAIL\tREMA
 
 
 def split_lines(text):
-    sep = '\t' if '\t' in text.split('\n', 1)[0] else ','
+    sep = '\t' if '\t' in text else ','  # tabs anywhere: copied from a sheet (a title row above the headings has none)
     rows = []
     for line in text.replace('\r', '').split('\n'):
         if line.strip():
@@ -80,12 +81,20 @@ def read(text):
     rows = split_lines(text or '')
     if len(rows) < 2:
         return None
-    head, mapping = rows[0], {}
-    for i, h in enumerate(head):
-        for key, pattern in COLUMNS.items():
-            if key not in mapping and pattern.search(h) and not (key == 'file' and re.search('old', h, re.I)) and not (key == 'filing' and re.search(r'file ?no', h, re.I)):
-                mapping[key] = i
-                break
+    def map_head(head):
+        mapping = {}
+        for i, h in enumerate(head):
+            for key, pattern in COLUMNS.items():
+                if key not in mapping and pattern.search(h) and not (key == 'file' and re.search('old', h, re.I)) and not (key == 'filing' and re.search(r'file ?no', h, re.I)):
+                    mapping[key] = i
+                    break
+        return mapping
+    # The heading row is the first of the top ten rows that names a client column: a title row or blank lines above it are skipped.
+    start = next((n for n, r in enumerate(rows[:10]) if 'name' in map_head(r) and len(map_head(r)) >= 2), None)
+    if start is None:
+        return {'head': [], 'map': {}, 'rows': [], 'truncated': False, 'no_header': True}
+    mapping = map_head(rows[start])
+    rows = rows[start:]
     cell = lambda r, k: re.sub(r'[()]', '', r[mapping[k]] if k in mapping and mapping[k] < len(r) else '').strip()
     taken = set(Case.objects.exclude(file_no=None).values_list('file_no', flat=True)) | set(PastFile.objects.values_list('file_no', flat=True))
     seen_files, seen_leads, seen_phones, out = set(), set(), set(), []
@@ -134,6 +143,7 @@ def read(text):
             if o['lead']:
                 seen_leads.add(o['lead'])
         out.append(o)
+    head = rows[0]
     return {'head': head, 'map': {k: head[i] for k, i in mapping.items()}, 'rows': out, 'truncated': len(rows) - 1 > MAX_ROWS}
 
 
@@ -147,7 +157,41 @@ class SheetInputMixin:
         data = read(text)
         if not data:
             return None, Response({'detail': 'Paste the header row and at least one row.'}, status=http.HTTP_400_BAD_REQUEST)
+        if data.get('no_header'):
+            return None, Response({'detail': 'Couldn’t find the heading row. Copy the headings too (NAME, CONTACT, MAIL, FILE NO…), or start from the sample Excel.'}, status=http.HTTP_400_BAD_REQUEST)
         return data, None
+
+
+class SampleView(APIView):
+    """The sample as an Excel file to fill in."""
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def get(self, request):
+        import xlsxio
+        lines = [l.split('\t') for l in SAMPLE.split('\n')]
+        return xlsxio.response(xlsxio.build(lines[0], lines[1:], 'Clients'), 'taxpolis_sheet_import_sample.xlsx')
+
+
+class ExcelView(APIView):
+    """An Excel or CSV file turned into the same text as a pasted sheet, so it is checked the same way."""
+    permission_classes = APIView.permission_classes + [IsOwner]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        import xlsxio
+        f = request.FILES.get('file')
+        if not f:
+            return Response({'detail': 'Choose an Excel or CSV file.'}, status=http.HTTP_400_BAD_REQUEST)
+        raw = f.read(5_000_001)
+        if xlsxio.looks_like_xlsx(raw):
+            try:
+                rows = xlsxio.read_rows(raw, f.name, max_rows=MAX_ROWS + 10)
+            except Exception as err:  # a damaged or protected workbook: say so instead of a server error
+                return Response({'detail': f'Couldn’t read {f.name}: {err}'}, status=http.HTTP_400_BAD_REQUEST)
+            text = '\n'.join('\t'.join(str(c or '').replace('\t', ' ').replace('\n', ' ') for c in r) for r in rows)
+        else:
+            text = raw.decode('utf-8-sig', errors='replace')
+        return Response({'text': text[:MAX_CHARS]})
 
 
 class CheckView(SheetInputMixin, APIView):

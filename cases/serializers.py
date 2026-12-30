@@ -103,6 +103,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
     taxYear = serializers.IntegerField(source='tax_year', read_only=True)
     family = serializers.SerializerMethodField()
     friendOff = serializers.SerializerMethodField()
+    billingRules = serializers.SerializerMethodField()
     canChangeCpa = serializers.SerializerMethodField()
     cpaBack = serializers.JSONField(source='cpa_back', read_only=True)
     returnKind = serializers.CharField(source='return_kind', read_only=True)
@@ -118,7 +119,7 @@ class CaseDetailSerializer(serializers.ModelSerializer):
             'id', 'leadId', 'fileNo', 'clientName', 'email', 'phone', 'altPhone', 'altEmail', 'visa', 'state', 'ret',
             'status', 'statusSince', 'round', 'agent', 'agentId', 'reviewCpa', 'reviewCpaId', 'execCpa', 'execCpaId',
             'docs', 'reviews', 'history', 'quote', 'est', 'invoice', 'esign', 'filing', 'irs',
-            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'returnKind', 'extensionFiled', 'billDisposition', 'billRemarks', 'billLog', 'billNextAt', 'taxYear', 'family', 'friendOff', 'canChangeCpa'
+            'refundSt', 'supportNote', 'closedAt', 'linkOpened', 'refCode', 'ssn4', 'fileTypes', 'oldFileNos', 'feeHidden', 'prevFee', 'irsMode', 'docsIn', 'cpaBack', 'returnKind', 'extensionFiled', 'billDisposition', 'billRemarks', 'billLog', 'billNextAt', 'taxYear', 'family', 'friendOff', 'canChangeCpa', 'billingRules'
         ]
 
     def get_oldFileNos(self, obj):
@@ -195,15 +196,29 @@ class CaseDetailSerializer(serializers.ModelSerializer):
         vs = list(obj.estimates.all())
         sees_fee, sees_prev = self._sees('cur'), self._sees('prev')
         can = {'prepare': bool(who) and estimates.can_prepare(who, obj), 'revise': bool(who) and estimates.can_revise(who, obj), 'send': bool(who) and estimates.can_send(who, obj),
-               'revise_fee': bool(who) and estimates.revises_fee(who)}
+               'revise_fee': bool(who) and estimates.revises_fee(who), 'billing_revise': bool(who) and who.role == 'billing'}
         if not vs and not can['prepare']:
             return None
         sent = [{'v': s.version, 't': to_ms(s.at), 'by': s.by.full_name if s.by else '', 'ch': estimates.CHANNEL_LABEL.get(s.channel, s.channel)} for s in obj.estimate_sends.all()]
-        return {'can': can, 'sent': sent, 'versions': [{
+        from .estimate_files import listing
+        files = listing(obj, who) if who is not None else None
+        return {'can': can, 'sent': sent, 'files': files, 'versions': [{
             'v': e.version, 't': to_ms(e.at), 'by': e.by.full_name if e.by else 'CPA', 'tables': e.tables,
             'fee': float(e.fee) if sees_fee else None, 'feeMin': self._range(e.fee_min), 'feeMax': self._range(e.fee_max),
             'lastFee': float(e.last_fee) if e.last_fee is not None and sees_prev else None, 'lastRemarks': e.last_remarks if sees_prev else '',
             'details': e.details, 'note': e.note, 'chg': e.change_note} for e in vs]}
+
+    def get_billingRules(self, obj):
+        """The Owner's switches that shape Billing's panel (Admin → Case rules), for Billing and the Owner."""
+        who = phones.viewer()  # the person the case is shown to
+        if not who or who.role not in ('billing', 'owner'):
+            return None
+        r = self.context.get('_case_rules')
+        if r is None:  # read once per request, not once per case in a list
+            from .caserules import current
+            r = self.context['_case_rules'] = current()
+        return {'feeEdit': r.billing_fee_edit or who.role == 'owner', 'minFeeOn': r.min_fee_on,
+                'payLinkLocked': r.pay_link_locked and who.role != 'owner', 'defaultPayLink': r.default_pay_link}
 
     def get_friendOff(self, obj):
         """The referral discount a referred friend will get on their first invoice, until the invoice is made."""

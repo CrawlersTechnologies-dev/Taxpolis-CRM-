@@ -48,6 +48,23 @@ def may_copy(profile):
     return row.copy_ok if row else COPY_DEFAULTS.get(profile.role, False)
 
 
+def may_copy_email(profile):
+    """May this person copy email addresses out of the CRM? Set apart from phone numbers on the Mobile numbers screen;
+    until the Owner sets it, it follows the phone setting (as before)."""
+    if profile is None or profile.role in (Role.OWNER, Role.CLIENT):
+        return True
+    row = PhoneVisibility.objects.filter(role=profile.role).first()
+    if row and row.email_copy_ok is not None:
+        return row.email_copy_ok
+    return may_copy(profile)
+
+
+def email_copies():
+    rows = {r.role: r.email_copy_ok for r in PhoneVisibility.objects.all()}
+    phone = copies()
+    return {role: rows[role] if rows.get(role) is not None else phone[role] for role, _ in TEAMS}
+
+
 def set_viewer(profile):
     """Called when a request has signed the person in. One small query per request."""
     _mode.set(mode_for(profile))

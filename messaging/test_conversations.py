@@ -38,7 +38,7 @@ class SendingTests(ConversationTestCase):
         self.assertEqual(r.status_code, 201, r.content)
         m = ClientMessage.objects.get()
         self.assertEqual((m.channel, m.direction, m.delivery, m.by_id), ('email', 'out', 'sent', self.owner.pk))
-        self.deliver.assert_called_once_with(self.lead_a, 'Your return', 'Hello, an update on your return.', 'main', html=None, sender=self.owner)
+        self.deliver.assert_called_once_with(self.lead_a, 'Your return', 'Hello, an update on your return.', 'main', html=None, sender=self.owner, attachments=None)
 
     def test_agent_messages_their_own_lead_but_cannot_see_anothers(self):
         self.assertEqual(self.send(self.anita).status_code, 201)

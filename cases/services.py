@@ -108,6 +108,7 @@ def get_or_create_case(lead, by, return_type='Federal + State', docs=None):
         return_type=return_type,
         status=CaseStatus.LINK_SHARED,
         status_since=timezone.now(),
+        old_file_nos=lead.old_file_nos,  # file numbers that came with the lead (an upload of existing clients)
     )
 
     # Initial checklist

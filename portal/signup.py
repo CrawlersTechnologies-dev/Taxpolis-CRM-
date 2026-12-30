@@ -145,7 +145,7 @@ def _create(request, rec, now):
     lead, created = _lead_for(rec)
     referrer = Case.objects.filter(ref_code__iexact=rec.ref).first() if rec.ref else None
     if referrer and referrer.lead_id != lead.pk and not Referral.objects.filter(lead=lead).exists():
-        Referral.objects.create(lead=lead, referrer=referrer)
+        Referral.objects.create(lead=lead, referrer=referrer, approved_at=timezone.now())  # they signed up themselves: nothing to approve
         LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.CREATED, text=f'Referred by {referrer.lead.name} (referral link)')
     Signup.objects.get_or_create(lead=lead, defaults={'country': rec.country, 'consent': rec.consent, 'terms_version': TERMS_VERSION, 'ref_code': rec.ref if referrer else '', 'new_lead': created})
     profile, _ = Profile.objects.get_or_create(email=email, defaults={'role': Role.CLIENT, 'full_name': lead.name, 'status': Profile.Status.ACTIVE})

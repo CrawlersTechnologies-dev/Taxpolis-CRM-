@@ -59,10 +59,12 @@ def _team_people(team, owner=None):
     return list(Profile.objects.filter(role=team, status=Profile.Status.ACTIVE))
 
 
-def _tell(people, text, lead, skip=None):
+def _tell(people, text, lead, skip=None, news=False):
+    """news=True: an update on a ticket (resolved, reopened, a reply) that also counts on the In-house tickets item until seen.
+    New and assigned tickets are counted there anyway, as tickets to work."""
     told = {p for p in people if p and p != skip}
     for p in told:
-        Notification.objects.create(recipient=p, text=text[:300], lead=lead)
+        Notification.objects.create(recipient=p, text=text[:300], lead=lead, target='inhouse' if news else '')
     return told
 
 
@@ -170,7 +172,7 @@ def update(request, t, by, owner_given, owner_id, status, note):
             t.owner = by
         t.save()
         word = {'resolved': 'resolved', 'working': 'being worked on', 'open': 'reopened'}[status]
-        told = _tell([t.raised_by] if worker else _team_people(t.team, t.owner), f'Ticket {t.ticket_id} ({_name(t)}) was {word} by {by.full_name}' if worker else f'{by.full_name} {word} ticket {t.ticket_id} ({_name(t)})', t.lead, skip=by)
+        told = _tell([t.raised_by] if worker else _team_people(t.team, t.owner), f'Ticket {t.ticket_id} ({_name(t)}) was {word} by {by.full_name}' if worker else f'{by.full_name} {word} ticket {t.ticket_id} ({_name(t)})', t.lead, skip=by, news=True)
         if note:  # a reply that also changes the status (a resolve always has one)
             _tell_owners(f'{t.ticket_id} ({TEAM_LABEL.get(t.team, t.team)} · {_name(t)}) was {word} by {by.full_name}: {note[:120]}', t.lead, skip=by, told=told)
         if status == 'open' and t.owner:
@@ -180,9 +182,9 @@ def update(request, t, by, owner_given, owner_id, status, note):
     elif note:
         InhouseMessage.objects.create(ticket=t, by=by, text=note)
         if worker:
-            told = _tell([t.raised_by], f'{by.full_name} replied on your ticket {t.ticket_id} ({_name(t)})', t.lead, skip=by)
+            told = _tell([t.raised_by], f'{by.full_name} replied on your ticket {t.ticket_id} ({_name(t)})', t.lead, skip=by, news=True)
         else:
-            told = _tell(_team_people(t.team, t.owner), f'{by.full_name} added a note on {t.ticket_id}', t.lead, skip=by)
+            told = _tell(_team_people(t.team, t.owner), f'{by.full_name} added a note on {t.ticket_id}', t.lead, skip=by, news=True)
         _tell_owners(f'{by.full_name} replied on {t.ticket_id} ({TEAM_LABEL.get(t.team, t.team)} · {_name(t)}): {note[:120]}', t.lead, skip=by, told=told)
         changed = True
     if not changed:

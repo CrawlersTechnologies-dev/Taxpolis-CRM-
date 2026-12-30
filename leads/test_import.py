@@ -33,7 +33,7 @@ class CsvPreviewTests(LeadApiTestCase):
         text = GOOD + 'Imran Again,703-555-0101,new@x.com,H1B,Texas\nKavya Twin,5125550187,k2@x.com,H1B,Texas\n'
         rows = self.preview(text).json()['rows']
         self.assertEqual(rows[3]['detail'], f'Duplicate of {self.lead_a.lead_id} Imran Das')
-        self.assertEqual(rows[4]['detail'], 'Same person as row 2')
+        self.assertTrue(rows[4]['detail'].startswith('Same mobile as row 2'), rows[4]['detail'])
 
     def test_bad_rows_say_why(self):
         text = ('name,phone,email,visa\nA,5125550111,,H1B\nGood Name,12345,,H1B\n'

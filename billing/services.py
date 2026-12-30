@@ -32,14 +32,23 @@ def _move(case, status, text, by, kind):
     CaseEvent.objects.create(case=case, kind=kind, text=text, by=by, at=timezone.now())
 
 
-@transaction.atomic
-def _pay_link(value):
-    """The link sent with an invoice: the one Billing pasted, else the Owner's default (Admin → Case rules), else none."""
-    from cases.caserules import clean_pay_link, default_pay_link
+def _pay_link(value, by=None):
+    """The link sent with an invoice: the one Billing pasted, else the Owner's default (Admin → Case rules), else none.
+    When the Owner has locked the link, Billing's own link is ignored and the default always goes."""
+    from cases.caserules import clean_pay_link, default_pay_link, rule
+    if by is not None and by.role != Role.OWNER and rule('pay_link_locked'):
+        return default_pay_link()
     return clean_pay_link(value) or default_pay_link()
 
 
-def share_invoice(case, discount, channel, by, pay_link=None):
+def _min_fee(quote):
+    """The CPA's minimum fee, or None when the Owner turned the minimum off (Admin → Case rules)."""
+    from cases.caserules import rule
+    return quote.fee_min if rule('min_fee_on') else None
+
+
+@transaction.atomic
+def share_invoice(case, discount, channel, by, pay_link=None, referral_discount=True):
     """Billing reviews the CPA's fee, applies an optional discount and sends the invoice to the client, with the payment link."""
     if case.status != CaseStatus.BILLING:
         raise ValueError('This case is not waiting for an invoice.')
@@ -49,12 +58,16 @@ def share_invoice(case, discount, channel, by, pay_link=None):
     discount = _amount(discount or 0, 'discount')
     if discount < 0 or discount >= quote.total_amount:
         raise ValueError('The discount must be less than the fee.')
-    if quote.fee_min is not None and quote.total_amount - discount < quote.fee_min:  # the CPA's floor, checked here and not only on screen
-        raise ValueError(f'Discount too big: the client would pay ${quote.total_amount - discount:,.2f}, below the minimum fee ${quote.fee_min:,.2f}. '
-                         f'The most you can take off is ${quote.total_amount - quote.fee_min:,.2f}.')
+    floor = _min_fee(quote)
+    if floor is not None and quote.total_amount - discount < floor:  # the CPA's floor, checked here and not only on screen
+        raise ValueError(f'Discount too big: the client would pay ${quote.total_amount - discount:,.2f}, below the minimum fee ${floor:,.2f}. '
+                         f'The most you can take off is ${quote.total_amount - floor:,.2f}.')
     channel = channel if channel in ('Email + portal', 'WhatsApp + portal') else 'Email + portal'
-    link = _pay_link(pay_link)
-    friend = _friend_discount(case, quote.total_amount - discount)  # a referred friend gets a fixed amount off, on top of Billing's discount
+    link = _pay_link(pay_link, by)
+    # A referred friend gets a fixed amount off, on top of Billing's discount, unless Billing keeps it for later (the client's choice).
+    friend = _friend_discount(case, quote.total_amount - discount) if referral_discount is not False else Decimal('0')
+    if referral_discount is False and _friend_discount(case, quote.total_amount - discount):
+        CaseEvent.objects.create(case=case, kind='payment', by=by, at=timezone.now(), text='Referral discount not applied on this invoice (kept for later)')
     invoice = Invoice.objects.create(case=case, number=Invoice.allocate_number(), fee=quote.total_amount, discount=discount + friend, friend_discount=friend,
                                      channel=channel, shared_by=by, pay_link=link)
     if friend:
@@ -67,7 +80,9 @@ def share_invoice(case, discount, channel, by, pay_link=None):
 
 def set_pay_link(case, pay_link, by):
     """Billing changes (or adds) the payment link of an invoice already sent. The client sees the new link in the portal."""
-    from cases.caserules import clean_pay_link
+    from cases.caserules import clean_pay_link, rule
+    if by.role != Role.OWNER and rule('pay_link_locked'):
+        raise ValueError('The Owner has locked the payment link. Ask them to change it in Admin → Case rules.')
     invoice = getattr(case, 'invoice', None)
     if not invoice or case.status != CaseStatus.INVOICED:
         raise ValueError('The payment link can be changed only while the invoice is waiting for payment.')
@@ -243,6 +258,9 @@ def change_fee(case, new_fee, reason, by):
     required, and the CPA is told. Before the invoice it changes the fee the invoice will use; after it, the invoice too, but only while nothing has been paid."""
     if case.status not in (CaseStatus.BILLING, CaseStatus.INVOICED):
         raise ValueError('The fee can be changed while the case is with Billing or waiting for payment.')
+    from cases.caserules import rule
+    if by.role == Role.BILLING and not rule('billing_fee_edit'):
+        raise ValueError('The Owner has turned off fee changes by Billing. Ask the CPA or the Owner.')
     quote = getattr(case, 'quote', None)
     if not quote:
         raise ValueError('The CPA has not sent a fee yet.')
@@ -252,8 +270,9 @@ def change_fee(case, new_fee, reason, by):
         raise ValueError('Say why the fee is changing (a few words). It is saved on the file.')
     if new_fee <= 0:
         raise ValueError('The fee must be more than zero.')
-    if quote.fee_min is not None and new_fee < quote.fee_min:
-        raise ValueError(f'That is below the minimum fee ${quote.fee_min:,.2f} the CPA set.')
+    floor = _min_fee(quote)
+    if floor is not None and new_fee < floor:
+        raise ValueError(f'That is below the minimum fee ${floor:,.2f} the CPA set.')
     if quote.fee_max is not None and new_fee > quote.fee_max:
         raise ValueError(f'That is above the maximum fee ${quote.fee_max:,.2f} the CPA set.')
     old = quote.total_amount
@@ -263,7 +282,7 @@ def change_fee(case, new_fee, reason, by):
     if invoice:
         if invoice.paid > 0:
             raise ValueError('A payment was already recorded, so the fee can’t be changed. Ask the Owner.')
-        if invoice.discount >= new_fee or new_fee - invoice.discount < (quote.fee_min or Decimal('1')):
+        if invoice.discount >= new_fee or new_fee - invoice.discount < (floor or Decimal('1')):
             raise ValueError(f'The invoice has a discount of ${invoice.discount:,.2f}, which is too much for a fee of ${new_fee:,.2f}. Ask the Owner to adjust the invoice.')
         invoice.fee = new_fee
         invoice.save(update_fields=['fee'])

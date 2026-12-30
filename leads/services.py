@@ -53,9 +53,43 @@ def create_lead(by, data):
     return lead
 
 
+BULK = 100  # from this many leads at once, assigning is done in a few big steps (the client gives 3,000 to 10,000 at a time)
+
+
+def _assign_bulk(leads, agent, by):
+    """The same as assign() for thousands of leads: a few queries instead of several per lead, and one task and one
+    notification for the agent (and one per agent who lost leads) instead of thousands."""
+    from collections import Counter
+    now = timezone.now()
+    moving = [l for l in leads if l.owner_id != agent.id]
+    if not moving:
+        return 0
+    ids = [l.pk for l in moving]
+    names = {}
+    for l in moving:
+        if l.owner_id:
+            names[l.owner_id] = l.owner
+    lost = Counter(l.owner_id for l in moving if l.owner_id and l.owner_id not in (by.pk, agent.pk))
+    with transaction.atomic():
+        Task.objects.filter(lead_id__in=ids, done=False).update(done=True, done_at=now)
+        Lead.objects.filter(pk__in=ids, second_agent=agent).update(second_agent=None)
+        Lead.objects.filter(pk__in=ids).update(owner=agent, last_touch_at=now)
+        LeadEvent.objects.bulk_create([
+            LeadEvent(lead_id=l.pk, kind=LeadEvent.Kind.ASSIGNED, by=by,
+                      text=f'Assigned to {agent.full_name} by {by.full_name}' + (f' (was {names[l.owner_id].full_name})' if l.owner_id else ''))
+            for l in moving], batch_size=1000)
+        for owner_id, n in lost.items():
+            Notification.objects.create(recipient=names[owner_id], text=f'{n} of your leads were moved to {agent.full_name} by {by.full_name}')
+        Task.objects.create(title=f'First calls: {len(moving):,} new leads assigned to you', assignee=agent, due_at=now + timedelta(hours=24))
+        Notification.objects.create(recipient=agent, text=f'{len(moving):,} new leads assigned to you by {by.full_name}', target='leads')
+    return len(moving)
+
+
 @transaction.atomic
 def assign(leads, agent, by):
     """Give leads to an agent. The agent gets a first-call task and a notification."""
+    if len(leads) >= BULK:
+        return _assign_bulk(leads, agent, by)
     count = 0
     for lead in leads:
         if lead.owner_id == agent.id:

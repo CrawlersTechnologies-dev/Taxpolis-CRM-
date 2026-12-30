@@ -93,6 +93,7 @@ class PhoneVisibility(models.Model):
     role = models.CharField(max_length=20, unique=True, choices=Role.choices)
     mode = models.CharField(max_length=10)  # full, last4 or hidden
     copy_ok = models.BooleanField(null=True, blank=True)  # may this team copy numbers out of the CRM? None = the shipped default
+    email_copy_ok = models.BooleanField(null=True, blank=True)  # may this team copy email addresses? None = the same as copy_ok
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
 

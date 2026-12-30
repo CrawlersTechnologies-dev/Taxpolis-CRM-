@@ -73,7 +73,7 @@ def variables_for(profile, lead):
     }
 
 
-def deliver_email(lead, subject, body, to='main', html=None, sender=None):
+def deliver_email(lead, subject, body, to='main', html=None, sender=None, attachments=None):
     """Send one email to the main address, the alternate one or both. Raises if it can't be delivered.
     With `html` the email carries a formatted version too (built on the server, never taken from the browser); `body` stays the plain one.
     When `sender` (the staff member sending) has connected their own email (My email), it goes out from that address; otherwise from the company account."""
@@ -84,6 +84,8 @@ def deliver_email(lead, subject, body, to='main', html=None, sender=None):
     mail = EmailMultiAlternatives(subject=subject, body=body, from_email=from_email, to=[a for a in addresses if a], connection=connection)
     if html:
         mail.attach_alternative(html, 'text/html')
+    for name, data, mime in attachments or ():  # files the server read itself (the CPA's estimate files), never from the browser
+        mail.attach(name, data, mime)
     try:
         mail.send(fail_silently=False)
     except Exception as error:
@@ -112,7 +114,7 @@ def about(lead, channel):
     return f'{lead.lead_id} · {lead.name} · {CHANNELS[channel]}'
 
 
-def send(request, by, lead, channel, subject, body, template_id=None, to='main', html=None):
+def send(request, by, lead, channel, subject, body, template_id=None, to='main', html=None, attachments=None):
     if not can(by, 'message', lead):
         raise PermissionDenied('You can’t message this client.')
     if channel not in CHANNELS:
@@ -149,7 +151,7 @@ def send(request, by, lead, channel, subject, body, template_id=None, to='main',
     retry = failure = None
     try:
         if channel == 'email':
-            deliver_email(lead, subject, body, to, html=html, sender=by)
+            deliver_email(lead, subject, body, to, html=html, sender=by, attachments=attachments)
         elif channel == 'sms':
             message.external_id = deliver_sms(lead, body, to)
         elif channel == 'whatsapp':

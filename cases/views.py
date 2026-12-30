@@ -16,7 +16,7 @@ from audit import core as audit
 from leads.models import Lead
 from securedata.scan import sensitive_kind
 
-from . import filetypes, listing, services
+from . import caserules, filetypes, listing, services
 from .models import BILL_DISPOSITIONS, Case, CaseEvent, CaseStatus, DocField
 from .permissions import can_act_on_case, can_edit_file_info, can_fix_file_numbers, visible_cases_queryset
 from .serializers import CaseDetailSerializer
@@ -45,7 +45,7 @@ def with_related(qs):
     """Load everything the case list needs in a handful of queries, instead of a set of queries for every case."""
     return qs.select_related('lead', 'lead__protected', 'lead__referral', 'agent', 'review_cpa', 'exec_cpa', 'filing_record', 'filing_record__filed_by',
                              'quote', 'quote__by', 'invoice', 'signature', 'questionnaire').prefetch_related(
-        'estimates__by', 'estimate_sends__by', 'docs', 'docs__stored_files', 'reviews__by', 'history__by', 'filing_record__informed', 'invoice__payments', 'signature__contacts__by')
+        'estimates__by', 'estimate_sends__by', 'estimate_files__uploaded_by', 'docs', 'docs__stored_files', 'reviews__by', 'history__by', 'filing_record__informed', 'invoice__payments', 'signature__contacts__by')
 
 
 class CaseListView(APIView):
@@ -355,7 +355,8 @@ class CaseEstimateSendView(APIView):
         if not estimates.can_send(request.user, case):
             raise PermissionDenied('You can’t send this estimate to the client.')
         try:
-            estimates.send_to_client(request, case, request.user, request.data.get('channel'), request.data.get('subject'), request.data.get('body'))
+            estimates.send_to_client(request, case, request.user, request.data.get('channel'), request.data.get('subject'), request.data.get('body'),
+                                     attach_files=request.data.get('attach_files') is True)
         except ValueError as err:
             return Response({'detail': str(err)}, status=http.HTTP_400_BAD_REQUEST)
         return Response(CaseDetailSerializer(get_case(request, case_id)).data)
@@ -373,6 +374,7 @@ class CaseFileInfoView(APIView):
             'can_edit': can, 'can_edit_numbers': can_numbers, 'types': filetypes.all_types(), 'file_types': case.file_types, 'old_file_nos': filetypes.old_list(case),
             'history': filetypes.history(case), 'file_no': case.file_no, 'tax_year': case.tax_year,
             'previous': filetypes.previous_file(case), 'return_kind': case.return_kind, 'extension_filed': case.extension_filed,
+            'return_kinds': caserules.return_kinds(),
             'possible': filetypes.matches(case) if can else [],
         })
 
@@ -395,13 +397,15 @@ class CaseFileInfoView(APIView):
                 audit.record(request, 'case.file_type', 'Set file type: ' + (', '.join(case.file_types) or 'none'), case.case_id)
             if 'return_kind' in data or 'extension_filed' in data:
                 if 'return_kind' in data:
-                    if data['return_kind'] not in ('REG', 'AMD'):
-                        raise ValueError('The return is either regular or an amendment.')
+                    kinds = {k['code']: k['label'] for k in caserules.return_kinds()}
+                    if data['return_kind'] not in kinds:
+                        raise ValueError('Pick one of the return kinds in the list.')
                     case.return_kind = data['return_kind']
                 if 'extension_filed' in data:
                     case.extension_filed = bool(data['extension_filed'])
                 case.save(update_fields=['return_kind', 'extension_filed'])
-                audit.record(request, 'case.return_kind', f"Set return: {'amendment' if case.return_kind == 'AMD' else 'regular'}{', extension filed' if case.extension_filed else ''}", case.case_id)
+                label = {k['code']: k['label'] for k in caserules.return_kinds()}.get(case.return_kind, case.return_kind)
+                audit.record(request, 'case.return_kind', f"Set return: {label}{', extension filed' if case.extension_filed else ''}", case.case_id)
             if 'old_files' in data:
                 filetypes.set_old_nos(case, filetypes.clean_old_nos(data['old_files'], case.file_no))
                 audit.record(request, 'case.old_files', 'Set old file numbers: ' + (case.old_file_nos or 'none'), case.case_id)

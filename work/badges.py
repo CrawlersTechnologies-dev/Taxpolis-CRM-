@@ -70,10 +70,12 @@ def more_badges(me):
     # Files waiting on this person's team.
     if role == Role.PROCESS:
         out['cases'] = Case.objects.filter(status=CaseStatus.SUBMITTED).count()
+        out['leads'] = out['cases']  # Process's Leads screen: files the agents just moved to Process
     elif role == Role.BILLING or is_owner:
         out['billing'] = Case.objects.filter(status__in=[CaseStatus.BILLING, CaseStatus.PAID]).count()
         if role == Role.BILLING:
             out['cases'] = out['billing']
+            out['leads'] = [Case.objects.filter(status=CaseStatus.BILLING).count(), RED]  # new from the CPA, invoice not sent yet
     if role == Role.CPA or is_owner:
         qs = _cpa_waiting(me) if role == Role.CPA else Case.objects.filter(status__in=_stage('cpa'))
         out['cpadesk'] = qs.count()

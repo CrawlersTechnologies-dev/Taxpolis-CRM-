@@ -61,7 +61,7 @@ class LeadListView(APIView):
         require(request.user, 'view')
         p = request.query_params
         latest = LeadEvent.objects.filter(lead=OuterRef('pk'), kind='remark').order_by('-at').values('text')[:1]
-        base = visible_leads(request.user, Lead.objects.select_related('owner', 'source').annotate(latest_remark=Subquery(latest))).exclude(MOVED)
+        base = visible_leads(request.user, Lead.objects.select_related('owner', 'source', 'referral').annotate(latest_remark=Subquery(latest))).exclude(MOVED)
 
         q = p.get('q', '').strip()
         tokens = [t for t in re.split(r'[\s,;]+', q.lower()) if t]
@@ -69,9 +69,11 @@ class LeadListView(APIView):
             ids = Q()
             for t in tokens:
                 ids |= Q(lead_id__iexact=t) if t[-1].isdigit() else Q(lead_id__istartswith=t)
+                if t[-1].isdigit():
+                    ids |= Q(old_file_nos__icontains=t)  # or a file number (TP-0359)
             base = base.filter(ids)
         elif q:
-            match = Q(name__icontains=q) | Q(email__icontains=q) | Q(alt_email__icontains=q) | Q(lead_id__icontains=q)
+            match = Q(name__icontains=q) | Q(email__icontains=q) | Q(alt_email__icontains=q) | Q(lead_id__icontains=q) | Q(old_file_nos__icontains=q)
             digits = ''.join(c for c in q if c.isdigit())
             if phones.can_see_full():
                 match |= Q(phone__icontains=q) | Q(alt_phone__icontains=q)
@@ -84,6 +86,10 @@ class LeadListView(APIView):
             base = base.filter(owner_id=int(p['agent']))
         if p.get('source') and can_see_source(request.user):
             base = base.filter(source__prefix=p['source'])
+        if p.get('fileno') == 'with':
+            base = base.exclude(old_file_nos='')
+        elif p.get('fileno') == 'without':
+            base = base.filter(old_file_nos='')
         if p.get('visa'):
             base = base.filter(visa=p['visa'])
         if p.get('state'):
@@ -114,7 +120,7 @@ class LeadListView(APIView):
         if p.get('ids_only') == '1':
             # Every matching lead, for "Select all N matching leads" before assigning.
             require(request.user, 'assign')
-            return Response({'lead_ids': list(rows.values_list('lead_id', flat=True)[:5000])})
+            return Response({'lead_ids': list(rows.values_list('lead_id', flat=True)[:10000])})
 
         size = int(p['page_size']) if p.get('page_size', '').isdigit() and int(p['page_size']) in PAGE_SIZES else 50
         total = rows.count()
@@ -170,6 +176,25 @@ class LeadDetailView(APIView):
             return duplicate_response(err)
         audit.record(request, 'lead.edit', 'Edited lead details', about(lead))
         return Response(LeadDetailSerializer(get_lead(request, lead_id), context={'request': request}).data)
+
+    def delete(self, request, lead_id):
+        """The Owner removes a lead completely (a test lead, junk, a mistake). A lead that already has a case can't go: the case is
+        the tax record (documents, invoice, filing). The name typed back must match, so it is never done by a slip."""
+        from accounts.models import Role
+        if request.user.role != Role.OWNER:
+            raise PermissionDenied('Only the Owner (Admin) can delete a lead.')
+        lead = get_lead(request, lead_id)
+        case = getattr(lead, 'case', None)
+        if case is not None:
+            raise ValidationError(f'{lead.name} has case {case.case_id}. A lead with a case is the client’s tax record and can’t be deleted; mark it Not interested instead.')
+        if (request.data.get('confirm') or '').strip().lower() != lead.name.strip().lower():
+            raise ValidationError('Type the client’s name exactly to confirm.')
+        what = about(lead)
+        from django.db import transaction
+        with transaction.atomic():
+            lead.delete()
+        audit.record(request, 'lead.delete', 'Deleted a lead completely', what, result='alert')
+        return Response(status=http.HTTP_204_NO_CONTENT)
 
 
 class LeadAltContactView(APIView):
@@ -301,7 +326,7 @@ class LeadAssignView(APIView):
         s = AssignSerializer(data=request.data)
         s.is_valid(raise_exception=True)
         ids = [i.upper() for i in s.validated_data['lead_ids']]
-        leads = list(visible_leads(request.user, Lead.objects.filter(lead_id__in=ids)))
+        leads = list(visible_leads(request.user, Lead.objects.filter(lead_id__in=ids)).select_related('owner'))
         missing = sorted(set(ids) - {l.lead_id for l in leads})
         if missing:
             return Response({'detail': f'Not found: {", ".join(missing[:10])}'}, status=http.HTTP_404_NOT_FOUND)

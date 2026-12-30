@@ -8,7 +8,7 @@ CATEGORIES = ['Introduction', 'Follow-up', 'Documents', 'Invoice & payment', 'E-
 # Teams a template can be made for (their Profile roles), as on the prototype's Templates screen.
 TEAMS = {'caller': 'Agents', 'support': 'Support', 'process': 'Process', 'billing': 'Billing'}
 # {{name}} values a message can use; filled in when it is sent.
-PLACEHOLDERS = ['first_name', 'full_name', 'agent_name', 'sender_name', 'doc_link', 'invoice_amount', 'tax_year', 'company']
+PLACEHOLDERS = ['first_name', 'full_name', 'agent_name', 'sender_name', 'doc_link', 'invoice_amount', 'tax_year', 'company', 'estimate']  # estimate: the estimate tables (Send estimate)
 
 
 class MessageTemplate(models.Model):

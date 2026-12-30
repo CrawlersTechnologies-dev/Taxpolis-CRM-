@@ -84,9 +84,10 @@ def can(profile, action, lead=None):
     if action == 'view':
         return sc != NONE and (lead is None or sc == ALL or lead.owner_id == profile.id)
     if action == 'message':
-        # Messaging clients (Phase G): roles with channels, never a do-not-call lead.
+        # Messaging clients (Phase G): roles with channels, never a do-not-call lead, and not a referred friend waiting for approval.
         allowed = profile.role == Role.OWNER or bool(channels_of(profile))
-        return allowed and (lead is None or (lead.status != 'dnc' and (sc == ALL or lead.owner_id == profile.id)))
+        return allowed and (lead is None or (lead.status != 'dnc' and (sc == ALL or lead.owner_id == profile.id)
+                                             and (profile.role == Role.OWNER or not waiting_approval(lead))))
     if action not in actions:
         return False
     if lead is None:
@@ -103,7 +104,15 @@ def can(profile, action, lead=None):
     # Calling and documents need an assigned lead that isn't on do-not-call.
     if action in ('call', 'link', 'reshare', 'to_process') and (lead.status == 'dnc' or not lead.owner_id):
         return False
+    if action in ('call', 'link', 'reshare', 'to_process') and waiting_approval(lead) and profile.role not in (Role.OWNER, Role.COMPLIANCE):
+        return False
     return True
+
+
+def waiting_approval(lead):
+    """A referred friend added by staff or a client's invite that the Owner or Compliance hasn't approved yet: in the CRM, but not to be called."""
+    ref = getattr(lead, 'referral', None)
+    return bool(ref is not None and ref.approved_at is None)
 
 
 def actions_for(profile, lead=None, names=ACTIONS):

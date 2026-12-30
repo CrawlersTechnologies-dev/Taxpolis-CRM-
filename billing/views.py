@@ -47,7 +47,7 @@ class ShareInvoiceView(BillingAction):
 
     def post(self, request, case_id):
         return self.run(request, case_id, lambda c: services.share_invoice(c, request.data.get('discount'), request.data.get('channel'), request.user,
-                                                                          request.data.get('pay_link')))
+                                                                          request.data.get('pay_link'), request.data.get('referral_discount', True)))
 
 
 class PayLinkView(BillingAction):

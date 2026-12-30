@@ -222,9 +222,9 @@ ROLE_NAV = {
     ],
     Role.CPA: [
         ('home', ['home']),
+        ('cpa', ['cpadesk', 'cpaleads', 'itk_cpa', 'lbcpa']),  # right below My work: the CPA's main desk (the client's request)
         ('inhouse', ['inhouse']),
         ('cases', ['cases', 'efiled']),
-        ('cpa', ['cpadesk', 'cpaleads', 'itk_cpa', 'lbcpa']),
         ('hr', MY_HR),
     ],
     Role.BILLING: [

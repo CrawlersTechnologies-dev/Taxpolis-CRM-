@@ -96,14 +96,37 @@ def _public(box):
             'connected': bool(box.verified_at), 'verified_at': box.verified_at, 'last_error': box.last_error}
 
 
+def _owner_only(request):
+    """Only the Owner (Admin) connects or changes a staff member's email: the client's decision (29 Dec 2026), so nobody can
+    swap the address clients see from their own desk."""
+    from accounts.models import Role
+    if request.user.role != Role.OWNER:
+        from rest_framework.exceptions import PermissionDenied
+        raise PermissionDenied('Your email is set up by the Owner (Admin). Ask them to change it.')
+
+
 class MyEmailView(APIView):
-    """GET: my connected email (never the password). PUT: connect or change it (the sign-in is checked first). DELETE: disconnect."""
+    """GET: the connected email (never the password). PUT: connect or change it (the sign-in is checked first). DELETE: disconnect.
+    /me/email works on the signed-in person; /admin/staff/<id>/email on that staff member. Changes are for the Owner only."""
 
-    def get(self, request):
-        box = AgentMailbox.objects.filter(profile=request.user).first()
-        return Response({'mailbox': _public(box), 'providers': [{'key': k, **v} for k, v in PROVIDERS.items()]})
+    def target(self, request, pk=None):
+        if pk is None:
+            return request.user
+        from accounts.models import Profile, Role
+        from django.shortcuts import get_object_or_404
+        return get_object_or_404(Profile.objects.exclude(role=Role.CLIENT), pk=pk)
 
-    def put(self, request):
+    def get(self, request, pk=None):
+        if pk is not None:
+            _owner_only(request)
+        who = self.target(request, pk)
+        box = AgentMailbox.objects.filter(profile=who).first()
+        return Response({'mailbox': _public(box), 'providers': [{'key': k, **v} for k, v in PROVIDERS.items()],
+                         'can_change': request.user.role == 'owner', 'for': who.full_name})
+
+    def put(self, request, pk=None):
+        _owner_only(request)
+        who = self.target(request, pk)
         d = request.data
         email = str(d.get('email') or '').strip().lower()
         try:
@@ -123,7 +146,7 @@ class MyEmailView(APIView):
             return Response({'detail': 'Enter the mail server and port.'}, status=http.HTTP_400_BAD_REQUEST)
         username = str(d.get('username') or email).strip()
         password = str(d.get('password') or '').replace(' ', '') if preset is PROVIDERS['gmail'] else str(d.get('password') or '')
-        box = AgentMailbox.objects.filter(profile=request.user).first()
+        box = AgentMailbox.objects.filter(profile=who).first()
         if not password:
             if not box:
                 return Response({'detail': 'Enter the app password.'}, status=http.HTTP_400_BAD_REQUEST)
@@ -134,41 +157,45 @@ class MyEmailView(APIView):
         try:
             check_sign_in(host, port, security, username, password)
         except MailboxProblem as problem:
-            audit.record(request, 'mailbox.connect', 'Tried to connect their email (sign-in refused)', email, result='alert')
+            audit.record(request, 'mailbox.connect', f'Tried to connect the email of {who.full_name} (sign-in refused)', email, result='alert')
             return Response({'detail': str(problem)}, status=http.HTTP_400_BAD_REQUEST)
-        box = box or AgentMailbox(profile=request.user)
+        box = box or AgentMailbox(profile=who)
         box.email, box.name, box.host, box.port, box.security, box.username = email, str(d.get('name') or '').strip()[:120], host, port, security, username
         box.password, box.verified_at, box.last_error = crypto.encrypt(password), timezone.now(), ''
         box.save()
-        audit.record(request, 'mailbox.connect', 'Connected their own email for sending to clients', email)
-        return Response({'mailbox': _public(box), 'providers': [{'key': k, **v} for k, v in PROVIDERS.items()]})
+        audit.record(request, 'mailbox.connect', f'Connected the email of {who.full_name} for sending to clients', email)
+        return self.get(request, pk)
 
-    def delete(self, request):
-        box = AgentMailbox.objects.filter(profile=request.user).first()
+    def delete(self, request, pk=None):
+        _owner_only(request)
+        who = self.target(request, pk)
+        box = AgentMailbox.objects.filter(profile=who).first()
         if box:
-            audit.record(request, 'mailbox.disconnect', 'Disconnected their own email', box.email)
+            audit.record(request, 'mailbox.disconnect', f'Disconnected the email of {who.full_name}', box.email)
             box.delete()
-        return Response({'mailbox': None, 'providers': [{'key': k, **v} for k, v in PROVIDERS.items()]})
+        return self.get(request, pk)
 
 
 class MyEmailTestView(APIView):
-    """Send a test email from my connected account to itself, to see it really arrives."""
+    """Send a test email from the connected account to itself, to see it really arrives (the Owner, for anyone's email)."""
 
-    def post(self, request):
+    def post(self, request, pk=None):
+        _owner_only(request)
+        who = MyEmailView().target(request, pk)
         from django.core.mail import EmailMessage
         try:
-            found = sender_for(request.user)
+            found = sender_for(who)
         except MailboxProblem as problem:
             return Response({'detail': str(problem)}, status=http.HTTP_400_BAD_REQUEST)
         if not found:
             return Response({'detail': 'Connect your email first.'}, status=http.HTTP_400_BAD_REQUEST)
         conn, from_email = found
-        box = request.user.mailbox
+        box = who.mailbox
         try:
             EmailMessage(subject='Taxpolis CRM · test email', body='This test was sent from the Taxpolis CRM through your connected email. Emails you send to clients from the CRM will come from this address.',
                          from_email=from_email, to=[box.email], connection=conn).send(fail_silently=False)
         except Exception as error:  # noqa: BLE001
-            return Response({'detail': mark_failed(request.user, error)}, status=http.HTTP_400_BAD_REQUEST)
+            return Response({'detail': mark_failed(who, error)}, status=http.HTTP_400_BAD_REQUEST)
         AgentMailbox.objects.filter(pk=box.pk).update(last_error='', verified_at=timezone.now())
-        audit.record(request, 'mailbox.test', 'Sent a test email from their own email', box.email)
+        audit.record(request, 'mailbox.test', f'Sent a test email from the email of {who.full_name}', box.email)
         return Response({'detail': f'Test email sent to {box.email}. Check that inbox.'})

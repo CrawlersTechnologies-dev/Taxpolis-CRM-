@@ -159,6 +159,13 @@ class WorkTests(InhouseBase):
         self.assertEqual(self.call(self.billing, 'get', '/api/work/badges').json()['inhouse'][0], 1)
         self.assertNotIn('inhouse', self.call(self.agent, 'get', '/api/work/badges').json())  # the raiser has nothing waiting
 
+    def test_the_raiser_sees_a_count_when_their_ticket_is_resolved_until_they_open_the_list(self):
+        t = self.make()
+        self.call(self.billing, 'post', f'/api/inhouse/{t}', {'status': 'resolved', 'note': 'Done, refund details sent.'})
+        self.assertEqual(self.call(self.agent, 'get', '/api/work/badges').json()['inhouse'], [1, 'red'])
+        self.call(self.agent, 'get', '/api/inhouse')
+        self.assertNotIn('inhouse', self.call(self.agent, 'get', '/api/work/badges').json())
+
 
 class VisibilityTests(InhouseBase):
     def test_by_default_you_see_what_you_raised_what_was_raised_to_you_and_your_teams_unassigned(self):

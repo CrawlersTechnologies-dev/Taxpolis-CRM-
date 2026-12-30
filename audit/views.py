@@ -80,8 +80,17 @@ class AuditExportView(APIView):
 
     def get(self, request):
         entries = AuditEntry.objects.order_by('id')
-        core.record(request, 'export.audit', 'Exported the audit log', f'{entries.count()} entries', result='alert')
-        if request.query_params.get('type') == 'xlsx':
+        p = request.query_params
+        who = ''
+        if str(p.get('user', '')).isdigit():  # one person's activity (Compliance → Agent activity)
+            entries = entries.filter(user_id=int(p['user']))
+            who = f' for user {p["user"]}'
+        if str(p.get('days', '')).isdigit():
+            from datetime import timedelta
+            from django.utils import timezone
+            entries = entries.filter(at__gte=timezone.now() - timedelta(days=int(p['days'])))
+        core.record(request, 'export.audit', 'Exported the audit log' + who, f'{entries.count()} entries', result='alert')
+        if p.get('type') == 'xlsx':
             rows = [[e.at.isoformat(), e.user_label, e.action, e.event, e.record, e.result, e.ip or ''] for e in entries.iterator()]
             return xlsxio.response(xlsxio.build(['Time (UTC)', 'User', 'Action', 'Event', 'Record', 'Result', 'IP'], rows, 'Audit log'), 'taxpolis_audit_log.xlsx')
         response = HttpResponse(content_type='text/csv; charset=utf-8')

@@ -91,6 +91,9 @@ class Referral(models.Model):
     paid_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)  # the reward at the time it was paid
     paid_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     paid_method = models.CharField(max_length=120, blank=True)  # how it was paid, from the client's payout method at the time
+    # A friend added by staff or through a client's invite waits for the Owner or Compliance before anyone calls them (the client's rule, 29 Dec 2026).
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
 
 
 PAYOUT_METHODS = ['Zelle', 'PayPal', 'Bank transfer (US)']

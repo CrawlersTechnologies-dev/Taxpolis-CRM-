@@ -181,6 +181,9 @@ class AllNotificationsView(APIView):
 MOVED_TO_CASES = Q(case__isnull=False) & ~Q(case__status='link_shared')
 
 
+INHOUSE_TARGET = 'inhouse'  # the bell items about in-house tickets open the In-house tickets screen
+
+
 class BadgesView(APIView):
     """The small red counters next to sidebar items and tabs (the prototype's badge())."""
 
@@ -214,7 +217,9 @@ class BadgesView(APIView):
             escalate_overdue()
             todo = InhouseTicket.objects.exclude(status='resolved').filter(Q(owner=me) | Q(owner__isnull=True, team=me.role))
             late = todo.filter(due_at__lt=timezone.now()).count()
-            badges['inhouse'] = [todo.count(), 'red' if late else '']
+            # Plus news on tickets this person raised or works (resolved, replied, assigned) they haven't seen yet.
+            news = me.notifications.filter(read_at__isnull=True, target=INHOUSE_TARGET).count()
+            badges['inhouse'] = [todo.count() + news, 'red' if late or news else '']
         from chat import services as chat
         unread_chats = chat.unread_total(me)
         if unread_chats:

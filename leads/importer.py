@@ -20,7 +20,7 @@ from . import services
 from .models import US_STATES, Lead, LeadEvent, LeadSource, Visa, phone_key
 
 MAX_BYTES = 2 * 1024 * 1024
-MAX_ROWS = 5000
+MAX_ROWS = 10000  # the client imports and assigns up to 10,000 leads at a time
 EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 LEAD_ID_RE = re.compile(r'^[A-Z]{1,6}-\d{1,7}$')  # the same shape the "Edit lead ID" screen allows
 
@@ -46,12 +46,12 @@ STATE_ABBR = {
 }
 STATE_BY_NAME = {s.lower(): s for s in US_STATES}
 
-SAMPLE_CSV = """Lead ID,Name,Mobile,Email,Alternate mobile,Alternate email,Visa,State,Source
-,Kavya Menon,+1 (512) 555-0187,kavya.m@example.com,,,H1B,Texas,Meta Ads (Facebook / Instagram)
-,Rahul Gupta,+1 (408) 555-0162,rahul.g@example.com,+1 (408) 555-0163,,Green card,California,Referral
-,Vivek Iyer,+1 (617) 555-0135,vivek.i@example.com,,vivek.work@example.com,OPT / F-1,Other,LinkedIn
-,Tara Singh,+1 (469) 555-0119,tara.s@example.com,,,H1B,TX,Google Ads
-WB-2001,Neha Rao,+1 (206) 555-0144,neha.r@example.com,,,H4 EAD,Washington,
+SAMPLE_CSV = """Lead ID,Name,Mobile,Email,Alternate mobile,Alternate email,Visa,State,Source,File no
+,Kavya Menon,+1 (512) 555-0187,kavya.m@example.com,,,H1B,Texas,Meta Ads (Facebook / Instagram),
+,Rahul Gupta,+1 (408) 555-0162,rahul.g@example.com,+1 (408) 555-0163,,Green card,California,Referral,TP-0359
+,Vivek Iyer,+1 (617) 555-0135,vivek.i@example.com,,vivek.work@example.com,OPT / F-1,Other,LinkedIn,
+,Tara Singh,+1 (469) 555-0119,tara.s@example.com,,,H1B,TX,Google Ads,
+WB-2001,Neha Rao,+1 (206) 555-0144,neha.r@example.com,,,H4 EAD,Washington,,
 """
 
 
@@ -125,6 +125,8 @@ def parse(text, name):
             'alt_phone': find('phone', 'mobile', alt=True), 'alt_email': find('email', alt=True),
             'visa': find('visa'), 'state': find('state'), 'lead_id': id_col,
             'source': next((i for i, h in enumerate(header) if re.sub(r'[^a-z]', '', h) in ('source', 'leadsource', 'category', 'leadcategory', 'leadidcategory', 'channel')), -1)}
+    # File number columns ("File no", "Old file no", "File number"): an existing client's numbers, kept on the lead so it can be found and assigned.
+    file_cols = [i for i, h in enumerate(header) if 'file' in h and re.search(r'\bno\b|number|#', h)]
     if cols['name'] < 0 or cols['phone'] < 0:
         raise CsvProblem(f'We couldn’t find a name and phone column in “{name}”. '
                            'Rename the headers to “name” and “mobile”.')
@@ -136,8 +138,20 @@ def parse(text, name):
 
     return [{'row': n, 'name': cell(r, 'name'), 'phone': cell(r, 'phone'), 'email': cell(r, 'email'),
              'alt_phone': cell(r, 'alt_phone'), 'alt_email': cell(r, 'alt_email'),
-             'visa_raw': cell(r, 'visa'), 'state_raw': cell(r, 'state'), 'lead_id': cell(r, 'lead_id').upper(), 'source_raw': cell(r, 'source')}
+             'visa_raw': cell(r, 'visa'), 'state_raw': cell(r, 'state'), 'lead_id': cell(r, 'lead_id').upper(), 'source_raw': cell(r, 'source'),
+             'file_nos': file_numbers(r, file_cols)}
             for n, r in enumerate(rows[1:], start=2)]
+
+
+def file_numbers(row, columns):
+    """The file numbers in these cells, cleaned: '(TP-0459)' → 'TP-0459', several in one cell split, no repeats."""
+    out = []
+    for i in columns:
+        for part in re.split(r'[,;/\s]+', row[i] if 0 <= i < len(row) else ''):
+            part = re.sub(r'[()\[\]]', '', part).strip().upper()
+            if part and part not in out and len(part) <= 30:
+                out.append(part)
+    return ', '.join(out)
 
 
 def match_visa(raw):
@@ -195,7 +209,9 @@ def check(rows):
         elif dup:
             r.update(result='duplicate', detail=f'Duplicate of {dup.lead_id} {dup.name}')
         elif twin:
-            r.update(result='duplicate', detail=f'Same person as row {twin}')
+            m = next(m for m in mine if m in seen)
+            what = {'p': 'mobile', 'e': 'email'}[m[0]]
+            r.update(result='duplicate', detail=f'Same {what} as row {twin} ({m[1]})')
         elif (bad_id := id_problem(r, id_owner, seen_ids)):
             r.update(result='invalid', detail=bad_id)
         else:
@@ -250,7 +266,7 @@ def run_import(upload, by, assign_to=None, split_between=None):
         Lead(lead_id=lead_id, name=r['name'], phone=r['phone'], phone_key=phone_key(r['phone']),
              email=r['email'], email_key=r['email'].lower(), visa=r['visa'], state=r['state'],
              alt_phone=r['alt_phone'], alt_phone_key=phone_key(r['alt_phone']), alt_email=r['alt_email'], alt_email_key=r['alt_email'].lower(),
-             source=sources[r['prefix']], created_by=by, created_at=now, last_touch_at=now)
+             old_file_nos=r.get('file_nos', ''), source=sources[r['prefix']], created_by=by, created_at=now, last_touch_at=now)
         for lead_id, r in zip(ids, rows)
     ])
     leads = list(Lead.objects.filter(lead_id__in=ids).select_related('source').order_by('id'))
@@ -283,7 +299,7 @@ def build_template():
     fill = PatternFill('solid', fgColor='DCE9FF')
     for c in ws[1]:
         c.font, c.fill = Font(bold=True), fill
-    for i, width in enumerate([12, 22, 22, 30, 22, 30, 14, 18, 34], start=1):
+    for i, width in enumerate([12, 22, 22, 30, 22, 30, 14, 18, 34, 16], start=1):
         ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = width
     ws.freeze_panes = 'A2'
 
@@ -298,7 +314,7 @@ def build_template():
     for col, letter, n in (('I', 'A', len(sources)), ('G', 'B', len(Visa.values)), ('H', 'C', len(US_STATES) + 1)):
         dv = DataValidation(type='list', formula1=f'=Lists!${letter}$1:${letter}${n}', allow_blank=True, showErrorMessage=False)
         ws.add_data_validation(dv)
-        dv.add(f'{col}2:{col}1000')
+        dv.add(f'{col}2:{col}10001')
 
     how = wb.create_sheet('How to fill', 1)
     lines = [

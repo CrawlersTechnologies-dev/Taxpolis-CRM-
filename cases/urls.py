@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import docfields, firms, ownertools, views
+from . import docfields, estimate_files, firms, ownertools, views
 
 urlpatterns = [
     path('admin/doc-fields', docfields.FieldsView.as_view(), name='admin-doc-fields'),
@@ -31,6 +31,8 @@ urlpatterns = [
     path('cases/<str:case_id>/quote', views.CaseQuoteView.as_view(), name='case-quote'),
     path('cases/<str:case_id>/estimate', views.CaseEstimateView.as_view(), name='case-estimate'),
     path('cases/<str:case_id>/estimate/send', views.CaseEstimateSendView.as_view(), name='case-estimate-send'),
+    path('cases/<str:case_id>/estimate/files', estimate_files.EstimateFilesView.as_view(), name='case-estimate-files'),
+    path('cases/<str:case_id>/estimate/files/<int:file_id>', estimate_files.EstimateFileView.as_view(), name='case-estimate-file'),
     path('cases/<str:case_id>/return', views.CaseReturnView.as_view(), name='case-return'),
     path('cases/<str:case_id>/resubmit', views.CaseResubmitView.as_view(), name='case-resubmit'),
     path('cases/<str:case_id>/submit', views.CaseSubmitView.as_view(), name='case-submit'),

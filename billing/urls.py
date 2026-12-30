@@ -12,6 +12,7 @@ urlpatterns = [
     path('admin/referral-leads', referral_leads.ReferralLeadsView.as_view(), name='admin-referral-leads'),
     path('admin/referral-leads/assign', referral_leads.AssignView.as_view(), name='admin-referral-leads-assign'),
     path('admin/referral-leads/export', referral_leads.ExportView.as_view(), name='admin-referral-leads-export'),
+    path('referral-leads/approve', referral_leads.ApproveView.as_view(), name='referral-leads-approve'),
     path('portal/referrals', referral_leads.MyReferralsView.as_view(), name='portal-referrals'),
     path('portal/referrals/payout', referral_leads.PayoutMethodView.as_view(), name='portal-referral-payout'),
     path('portal/referrals/invite', referral_leads.InviteFriendView.as_view(), name='portal-referral-invite'),

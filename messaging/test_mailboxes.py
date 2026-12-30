@@ -1,4 +1,4 @@
-"""My email: each staff member can connect their own email, and emails they send to clients then come from that address."""
+"""Staff email: the Owner connects each staff member's email, and emails they send to clients then come from that address."""
 from email.header import decode_header, make_header
 from unittest import mock
 
@@ -19,9 +19,12 @@ LOCMEM = lambda *a, **k: get_connection('django.core.mail.backends.locmem.EmailB
 class MailboxTests(LeadApiTestCase):
     url = '/api/me/email'
 
+    def staff_url(self, who):
+        return f'/api/admin/staff/{who.pk}/email'
+
     def connect(self, who=None, **extra):
         body = {'provider': 'gmail', 'email': 'jay@gmail.com', 'name': 'Jay · Taxpolis', 'password': 'abcd efgh ijkl mnop', **extra}
-        return self.as_(who or self.anita).put(self.url, body, format='json')
+        return self.as_(self.owner).put(self.staff_url(who or self.anita), body, format='json')
 
     @mock.patch.object(mailboxes, 'check_sign_in')
     def test_connecting_checks_the_sign_in_and_stores_the_password_encrypted(self, checked):
@@ -43,12 +46,21 @@ class MailboxTests(LeadApiTestCase):
         self.assertFalse(AgentMailbox.objects.exists())
 
     @mock.patch.object(mailboxes, 'check_sign_in')
-    def test_each_person_has_their_own_and_can_disconnect(self, _checked):
+    def test_staff_cannot_connect_or_change_their_own_email(self, _checked):
+        body = {'provider': 'gmail', 'email': 'mine@gmail.com', 'password': 'abcd efgh ijkl mnop'}
+        self.assertEqual(self.as_(self.anita).put(self.url, body, format='json').status_code, 403)
+        self.assertEqual(self.as_(self.anita).get(self.staff_url(self.dev)).status_code, 403)
+        self.assertFalse(AgentMailbox.objects.exists())
+        self.assertFalse(self.as_(self.anita).get(self.url).json()['can_change'])
+
+    @mock.patch.object(mailboxes, 'check_sign_in')
+    def test_each_person_has_their_own_and_only_the_owner_can_disconnect(self, _checked):
         self.connect()
         self.connect(who=self.dev, email='dev@outlook.com', provider='outlook')
         self.assertEqual(AgentMailbox.objects.count(), 2)
-        self.assertEqual(self.as_(self.anita).get(self.url).json()['mailbox']['email'], 'jay@gmail.com')
-        self.assertEqual(self.as_(self.anita).delete(self.url).status_code, 200)
+        self.assertEqual(self.as_(self.anita).get(self.url).json()['mailbox']['email'], 'jay@gmail.com')  # they can see it
+        self.assertEqual(self.as_(self.anita).delete(self.url).status_code, 403)  # but not remove it
+        self.assertEqual(self.as_(self.owner).delete(self.staff_url(self.anita)).status_code, 200)
         self.assertFalse(AgentMailbox.objects.filter(profile=self.anita).exists())
         self.assertTrue(AgentMailbox.objects.filter(profile=self.dev).exists())
 

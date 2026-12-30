@@ -24,9 +24,12 @@ def role_choices():
     return [{'key': r.value, 'label': r.label, 'base': r.value} for r in STAFF_ROLES] +         [{'key': c.key, 'label': c.label, 'custom': True, 'base': c.base, 'base_label': Role(c.base).label} for c in CustomRole.objects.all()]
 
 
-def parse_role(key):
-    """A role key from the form as (built-in role, custom role or None). Raises ValidationError for anything else."""
+def parse_role(key, allow_owner=False):
+    """A role key from the form as (built-in role, custom role or None). Raises ValidationError for anything else.
+    allow_owner: only when adding a new account, so the Owner can add a second (backup) Owner."""
     key = str(key or '')
+    if allow_owner and key == Role.OWNER:
+        return Role.OWNER, None
     if key.startswith('custom') and key[6:].isdigit():
         custom = CustomRole.objects.filter(pk=key[6:]).first()
         if custom:
@@ -93,13 +96,15 @@ class StaffView(APIView):
     def post(self, request):
         s = AddStaffSerializer(data=request.data)
         s.is_valid(raise_exception=True)
-        base, custom = parse_role(s.validated_data['role'])
+        base, custom = parse_role(s.validated_data['role'], allow_owner=True)
         profile = Profile.objects.create(
             email=s.validated_data['email'], full_name=s.validated_data['full_name'],
             role=base, custom_role=custom, status=Profile.Status.INVITED, invited_by=request.user,
         )
         log_event(request, AuthEvent.Kind.STAFF_ADDED, email=profile.email, profile=profile,
                   detail=f'{role_label(profile)} · added by {request.user.full_name}')
+        if base == Role.OWNER:
+            audit.record(request, 'staff.owner_added', 'Added a second Owner (Admin) with full access', profile.email, result='alert')
         return Response(staff_json(profile), status=status.HTTP_201_CREATED)
 
 
@@ -133,6 +138,13 @@ class TeamLeadView(APIView):
 def _target(profile_id):
     """The staff member the Owner is changing: never an Owner (including themselves) and never a client."""
     return Profile.objects.filter(pk=profile_id).exclude(role__in=(Role.OWNER, Role.CLIENT)).first()
+
+
+def _other_owner(request, profile_id):
+    """Another Owner account the signed-in Owner may switch off or on again: never themselves, and never the last active Owner
+    (so the CRM can't be left without an Admin)."""
+    person = Profile.objects.filter(pk=profile_id, role=Role.OWNER).exclude(pk=request.user.pk).first()
+    return person
 
 
 def _holding(p):
@@ -223,11 +235,13 @@ class DeactivateStaffView(APIView):
     permission_classes = APIView.permission_classes + [IsOwner]
 
     def post(self, request, profile_id):
-        person = _target(profile_id)
+        person = _target(profile_id) or _other_owner(request, profile_id)
         if not person:
             return Response({'detail': 'Person not found.'}, status=status.HTTP_404_NOT_FOUND)
         if person.status == Profile.Status.DEACTIVATED:
             return Response({'detail': 'This account is already deactivated.'}, status=status.HTTP_400_BAD_REQUEST)
+        if person.role == Role.OWNER and not Profile.objects.filter(role=Role.OWNER, status=Profile.Status.ACTIVE).exclude(pk=person.pk).exists():
+            return Response({'detail': 'This is the only active Owner. Add another Owner first.'}, status=status.HTTP_400_BAD_REQUEST)
         reason = str(request.data.get('reason') or '').strip()[:200]
         moved = None
         if handover.total(person):  # nobody is switched off while still holding open leads, cases or tasks
@@ -250,7 +264,7 @@ class ReactivateStaffView(APIView):
     permission_classes = APIView.permission_classes + [IsOwner]
 
     def post(self, request, profile_id):
-        person = _target(profile_id)
+        person = _target(profile_id) or _other_owner(request, profile_id)
         if not person:
             return Response({'detail': 'Person not found.'}, status=status.HTTP_404_NOT_FOUND)
         if person.status != Profile.Status.DEACTIVATED:

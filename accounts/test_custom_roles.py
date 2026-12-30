@@ -63,7 +63,7 @@ class CustomRoleTests(SignedInTestCase):
         self.assertEqual((p.role, p.custom_role.key), (Role.SUPPORT, key))
         self.assertIn(key, [x['key'] for x in self.client.get('/api/staff').json()['roles']])
         self.assertEqual(self.client.post('/api/staff', {'email': 'x@test.local', 'full_name': 'X Y', 'role': 'custom999'}, format='json').status_code, 400)
-        self.assertEqual(self.client.post('/api/staff', {'email': 'y@test.local', 'full_name': 'X Y', 'role': 'owner'}, format='json').status_code, 400)
+        self.assertEqual(self.client.post('/api/staff', {'email': 'y@test.local', 'full_name': 'X Y', 'role': 'client'}, format='json').status_code, 400)
 
     def test_custom_roles_cannot_also_be_team_leads(self):
         key = self.new().json()['key']

@@ -99,7 +99,7 @@ class Case(models.Model):
     status_since = models.DateTimeField(default=timezone.now, db_index=True)
     return_type = models.CharField(max_length=100, default='Federal + State')
     file_types = models.JSONField(default=list, blank=True)  # Standard, Itemized, ITIN (W-7)... set by Process or the CPA; empty = not set yet
-    return_kind = models.CharField(max_length=3, default='REG')  # REG = the regular return, AMD = an amendment of an earlier return
+    return_kind = models.CharField(max_length=6, default='REG')  # REG = the regular return, AMD = an amendment; more kinds can be added in Admin → Case rules
     extension_filed = models.BooleanField(default=False)  # the client's extension (Form 4868) has been filed
     bill_disposition = models.CharField(max_length=20, blank=True)  # what Billing last agreed with the client (see BILL_DISPOSITIONS); empty = not set
     bill_remarks = models.JSONField(default=list, blank=True)  # Billing's remarks on this file: [{by, text, at}], newest last
@@ -260,6 +260,23 @@ class CaseQuote(models.Model):
         return f'{self.case.case_id} Quote: ${self.total_amount}'
 
 
+class EstimateFile(models.Model):
+    """A file the CPA attaches to the estimate (a PDF of workings, a letter) for Billing to send to the client with it.
+    Stored like client documents: encrypted on disk under a random name, with a fingerprint to prove it was not changed."""
+
+    case = models.ForeignKey('Case', on_delete=models.CASCADE, related_name='estimate_files')
+    blob = models.CharField(max_length=40, unique=True)
+    original_name = models.CharField(max_length=200)
+    mime = models.CharField(max_length=60)
+    size = models.PositiveIntegerField()
+    sha256 = models.CharField(max_length=64)
+    uploaded_by = models.ForeignKey('accounts.Profile', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['uploaded_at', 'id']
+
+
 class CaseEstimate(models.Model):
     """One version of the CPA's tax planning estimate: up to six tables of expected refund (or amount due) per line, and the fee
     Taxpolis would charge. A revision is a new row; the earlier ones are kept so Billing can see what changed."""
@@ -378,5 +395,9 @@ class CaseRules(models.Model):
     questionnaire_required = models.BooleanField(null=True, blank=True)
     # The payment link Billing sends with an invoice when they don't paste one of their own (Stripe, PayPal, QuickBooks…). Empty = none.
     default_pay_link = models.URLField(max_length=500, blank=True)
+    billing_fee_edit = models.BooleanField(default=True)  # Billing may change the CPA's fee (Change fee, and the fee in a revision)
+    min_fee_on = models.BooleanField(default=True)  # the CPA's minimum fee is a floor for Billing's discount and fee changes
+    pay_link_locked = models.BooleanField(default=False)  # Billing always sends the Owner's link and can't change it
+    return_kinds = models.JSONField(default=list, blank=True)  # the Owner's extra return kinds: [{'code': 'NEC', 'label': '1099-NEC filing'}]
     changed_by = models.ForeignKey('accounts.Profile', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     changed_at = models.DateTimeField(null=True, blank=True)

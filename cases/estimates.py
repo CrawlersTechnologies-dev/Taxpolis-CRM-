@@ -82,7 +82,7 @@ def can_send(profile, case):
 CHANNEL_LABEL = {'whatsapp': 'WhatsApp', 'email': 'Email', 'sms': 'SMS'}
 
 
-def send_to_client(request, case, by, channel, subject, body):
+def send_to_client(request, case, by, channel, subject, body, attach_files=False):
     """Message the client the latest estimate through the normal conversation rules (consent, channel, no SSNs), then log it."""
     from messaging import conversations
     if not can_send(by, case):
@@ -92,10 +92,15 @@ def send_to_client(request, case, by, channel, subject, body):
     if channel == 'email':  # the same tables as the preview, built from the saved estimate
         from .estimate_email import build_html
         html = build_html(latest.tables, (body or '').strip())
-    conversations.send(request, by, case.lead, channel, subject, body, html=html)
+    files = []
+    if attach_files and channel == 'email':  # the CPA's estimate files go with the email
+        from .estimate_files import attachments
+        files = attachments(case)
+    conversations.send(request, by, case.lead, channel, subject, body, html=html, attachments=files or None)
     sent = EstimateSent.objects.create(case=case, version=latest.version, channel=channel, by=by)
     label = CHANNEL_LABEL.get(channel, channel)
-    CaseEvent.objects.create(case=case, kind='quote', by=by, at=timezone.now(), text=f'Estimate v{latest.version} sent to client by {by.full_name} · {label}')
+    with_files = f' · with {len(files)} file{"" if len(files) == 1 else "s"}' if files else ''
+    CaseEvent.objects.create(case=case, kind='quote', by=by, at=timezone.now(), text=f'Estimate v{latest.version} sent to client by {by.full_name} · {label}{with_files}')
     Task.objects.filter(lead=case.lead, done=False, title__startswith='Send revised estimate').update(done=True, done_at=timezone.now())
     return sent
 
@@ -111,8 +116,11 @@ def can_revise(profile, case):
 
 
 def revises_fee(profile):
-    """Whether this person's revisions may change the fee and fee range (Billing's may not)."""
-    return profile.role != Role.BILLING
+    """Whether this person's revisions may change the fee: everyone but Billing; Billing too when the Owner allows it (Admin → Case rules)."""
+    if profile.role != Role.BILLING:
+        return True
+    from .caserules import rule
+    return rule('billing_fee_edit')
 
 
 @transaction.atomic
@@ -122,9 +130,12 @@ def save_estimate(case, by, data):
     if first:
         services._require_questionnaire_complete(case, 'Estimate not sent to Billing')
     previous = case.estimates.order_by('-version').first()
-    if not first and previous and not revises_fee(by):  # Billing changes only the amounts: the fee, range and CPA notes stay as the CPA set them
-        data = {**data, 'fee': previous.fee, 'fee_min': previous.fee_min, 'fee_max': previous.fee_max, 'last_fee': previous.last_fee,
-                'last_remarks': previous.last_remarks, 'details': previous.details}
+    if not first and previous and by.role == Role.BILLING:  # Billing changes the amounts (and the fee only if allowed): range and CPA notes stay as the CPA set them
+        data = {**data, 'fee': data.get('fee') if revises_fee(by) else previous.fee, 'fee_min': previous.fee_min, 'fee_max': previous.fee_max,
+                'last_fee': previous.last_fee, 'last_remarks': previous.last_remarks, 'details': previous.details}
+        from .caserules import rule
+        if not rule('min_fee_on'):
+            data['fee_min'] = None  # the minimum is off: it doesn't limit Billing's fee
     tables = clean_tables(data.get('tables'))
     fee = services._optional_money(data.get('fee'), 'estimation fee')
     if fee is None or fee <= 0:

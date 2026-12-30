@@ -30,6 +30,7 @@ class MeView(APIView):
             'role_label': profile.custom_role.label if profile.custom_role_id else permcatalog.lead_label(profile.role) if profile.team_lead and profile.role in permcatalog.TEAM_LEADS else profile.get_role_display(),
             'team_lead': profile.team_lead,
             'phone_copy': phones.may_copy(profile),
+            'email_copy': phones.may_copy_email(profile),
             'is_staff_member': profile.is_staff_member,
             'aal': request.auth.get('aal'),
             'two_factor_done': done,

@@ -34,10 +34,20 @@ class StaffApiTests(LeadApiTestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn('already on the team list', r.json()['email'][0])
 
-    def test_owner_and_client_roles_cannot_be_given_here(self):
-        for role in ['owner', 'client', 'boss']:
+    def test_client_and_unknown_roles_cannot_be_given_here(self):
+        for role in ['client', 'boss']:
             self.assertEqual(self.as_(self.owner).post('/api/staff', dict(self.new, role=role), format='json').status_code,
                              400, role)
+
+    def test_the_owner_can_add_and_switch_off_a_backup_owner_but_not_themselves(self):
+        r = self.as_(self.owner).post('/api/staff', dict(self.new, role='owner'), format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        second = Profile.objects.get(email='neha.d@example.com')
+        self.assertEqual(second.role, 'owner')
+        self.assertEqual(self.as_(self.owner).post(f'/api/staff/{self.owner.pk}/deactivate', {}, format='json').status_code, 404)  # not themselves
+        self.assertEqual(self.as_(self.owner).post(f'/api/staff/{second.pk}/deactivate', {}, format='json').status_code, 200)  # another Owner can be switched off
+        self.assertEqual(self.as_(self.owner).post(f'/api/staff/{second.pk}/reactivate', {}, format='json').status_code, 200)
+        self.assertEqual(self.as_(self.owner).patch(f'/api/staff/{second.pk}', {'role': 'owner'}, format='json').status_code, 404)  # roles of Owners aren't edited
 
     def test_list_shows_status_and_roles_on_offer(self):
         self.as_(self.owner).post('/api/staff', self.new, format='json')

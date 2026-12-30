@@ -5,6 +5,8 @@ from . import admin_tools, dues, returncopy, sheets, views
 urlpatterns = [
     path('admin/sheet-import', sheets.ImportView.as_view(), name='admin-sheet-import'),
     path('admin/sheet-import/check', sheets.CheckView.as_view(), name='admin-sheet-check'),
+    path('admin/sheet-import/sample', sheets.SampleView.as_view(), name='admin-sheet-sample'),
+    path('admin/sheet-import/excel', sheets.ExcelView.as_view(), name='admin-sheet-excel'),
     path('admin/cpa-files', admin_tools.CpaFilesView.as_view(), name='admin-cpa-files'),
     path('admin/cpa-files/move', admin_tools.MoveCpaFilesView.as_view(), name='admin-cpa-move'),
     path('admin/filed-archive', admin_tools.ArchiveView.as_view(), name='admin-archive'),

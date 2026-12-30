@@ -8,6 +8,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import status as http
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -38,11 +39,12 @@ def row(r):
     return {'lead_id': lead.lead_id, 'name': lead.name, 'phone': phones.shown(lead.phone), 'alt_phone': phones.shown(lead.alt_phone), 'email': lead.email, 'visa': lead.visa,
             'referred_by': r.referrer.lead.name, 'referrer_id': r.referrer.case_id, 'added_by': r.added_by.full_name if r.added_by else '', 'added_role': r.added_by.get_role_display() if r.added_by else '',
             'via': r.via, 'at': r.created_at, 'agent': lead.owner.full_name if lead.owner else '', 'agent_id': lead.owner_id, 'stage': stage(lead),
-            'status': 'Became a case' if hasattr(lead, 'case') else STATUS_LABEL.get(lead.status, lead.status), 'notes': lead.notes}
+            'status': 'Became a case' if hasattr(lead, 'case') else STATUS_LABEL.get(lead.status, lead.status), 'notes': lead.notes,
+            'approved': r.approved_at is not None, 'approved_by': r.approved_by.full_name if r.approved_by else ''}
 
 
 def staff_added():
-    return Referral.objects.filter(added_by__isnull=False).select_related('lead', 'lead__owner', 'lead__case', 'referrer', 'referrer__lead', 'added_by').order_by('-created_at', '-pk')
+    return Referral.objects.filter(added_by__isnull=False).select_related('lead', 'lead__owner', 'lead__case', 'referrer', 'referrer__lead', 'added_by', 'approved_by').order_by('-created_at', '-pk')
 
 
 def filtered(p):
@@ -118,6 +120,28 @@ class AssignView(APIView):
             target = agent.full_name
         audit.record(request, 'referral_leads.assign', f'Assigned {n} referred friends to {target}', f'{len(leads)} referral leads')
         return Response({'assigned': n})
+
+
+class ApproveView(APIView):
+    """The Owner or Compliance approves referred friends, so their agent may call them. POST {lead_ids: [...]}."""
+
+    def post(self, request):
+        from django.utils import timezone
+        from accounts.models import Role
+        from work.models import Notification
+        if request.user.role not in (Role.OWNER, Role.COMPLIANCE):
+            raise PermissionDenied('Only the Owner or Compliance can approve referred friends.')
+        ids = [str(i).upper() for i in (request.data.get('lead_ids') or [])][:1000]
+        refs = list(Referral.objects.filter(lead__lead_id__in=ids, approved_at__isnull=True).select_related('lead', 'lead__owner'))
+        now = timezone.now()
+        for r in refs:
+            r.approved_at, r.approved_by = now, request.user
+            r.save(update_fields=['approved_at', 'approved_by'])
+            if r.lead.owner_id:
+                Notification.objects.create(recipient=r.lead.owner, text=f'Referred friend approved: you can call {r.lead.name} now', lead=r.lead)
+        if refs:
+            audit.record(request, 'referral.approve', f'Approved {len(refs)} referred friend(s) to be called', ', '.join(r.lead.lead_id for r in refs[:20]))
+        return Response({'approved': len(refs)})
 
 
 class ExportView(APIView):

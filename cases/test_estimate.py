@@ -90,7 +90,9 @@ class EstimateTests(EstimateBase):
         self.assertIn(self.send(self.other_cpa, fee=360, change='x').status_code, (403, 404))
         self.assertEqual(self.send(self.owner, fee=360, change='Owner fix').status_code, 200)
 
-    def test_billing_may_change_the_amounts_but_not_the_fee_and_the_cpa_is_told(self):
+    def test_billing_may_change_the_amounts_but_not_the_fee_when_the_owner_turns_fee_changes_off(self):
+        from cases.models import CaseRules
+        CaseRules.objects.update_or_create(pk=1, defaults={'billing_fee_edit': False})
         self.send(fee_min=300, fee_max=400)
         tables = [{**TABLES[0], 'rows': [{**r, 'a': r['a'] + 100} for r in TABLES[0]['rows']]}] + TABLES[1:]
         r = self.send(self.billing, tables=tables, fee=999, fee_min=1, fee_max=5000, change='Client sent a corrected W-2')
@@ -99,6 +101,15 @@ class EstimateTests(EstimateBase):
         self.assertEqual((latest.version, float(latest.fee), float(latest.fee_min), float(latest.fee_max)), (2, 350.0, 300.0, 400.0))
         self.assertEqual(latest.tables[0]['rows'][0]['a'], TABLES[0]['rows'][0]['a'] + 100)
         self.assertTrue(Notification.objects.filter(recipient=self.cpa, text__startswith='Billing revised the estimate').exists())
+        self.assertFalse(self.call(self.billing, 'get', f'/api/cases/{self.case.case_id}').json()['est']['can']['revise_fee'])
+
+    def test_by_default_billing_may_change_the_fee_but_not_the_range_or_notes(self):
+        self.send(fee_min=300, fee_max=400, last_remarks='Another preparer')
+        r = self.send(self.billing, fee=380, fee_min=1, fee_max=5000, last_remarks='changed', change='Agreed $380 with the client')
+        self.assertEqual(r.status_code, 200, r.content)
+        latest = self.case.estimates.order_by('-version').first()
+        self.assertEqual((float(latest.fee), float(latest.fee_min), float(latest.fee_max), latest.last_remarks), (380.0, 300.0, 400.0, 'Another preparer'))
+        self.assertEqual(self.send(self.billing, fee=250, change='too low').status_code, 400)  # still inside the CPA's range
 
     def test_no_revision_once_the_case_is_closed(self):
         self.send()
@@ -124,12 +135,12 @@ class EstimateTests(EstimateBase):
         for who, send in ((self.billing, True), (self.agent, False)):
             est = self.call(who, 'get', f'/api/cases/{self.case.case_id}').json()['est']
             self.assertEqual(len(est['versions']), 1, who.role)
-            self.assertEqual(est['can'], {'prepare': False, 'revise': send, 'send': send, 'revise_fee': not send}, who.role)  # Billing revises amounts only
-        self.assertEqual(self.call(self.cpa, 'get', f'/api/cases/{self.case.case_id}').json()['est']['can'], {'prepare': False, 'revise': True, 'send': False, 'revise_fee': True})
+            self.assertEqual(est['can'], {'prepare': False, 'revise': send, 'send': send, 'revise_fee': True, 'billing_revise': send}, who.role)
+        self.assertEqual(self.call(self.cpa, 'get', f'/api/cases/{self.case.case_id}').json()['est']['can'], {'prepare': False, 'revise': True, 'send': False, 'revise_fee': True, 'billing_revise': False})
 
     def test_the_cpa_waiting_to_quote_is_told_they_can_prepare(self):
         est = self.call(self.cpa, 'get', f'/api/cases/{self.case.case_id}').json()['est']
-        self.assertEqual((est['can'], est['versions']), ({'prepare': True, 'revise': False, 'send': False, 'revise_fee': True}, []))
+        self.assertEqual((est['can'], est['versions']), ({'prepare': True, 'revise': False, 'send': False, 'revise_fee': True, 'billing_revise': False}, []))
         self.assertIsNone(self.call(self.billing, 'get', f'/api/cases/{self.case.case_id}').json()['est'])  # nothing to show yet
 
 

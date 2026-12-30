@@ -48,7 +48,9 @@ def plain_tables(tables):
 
 
 def html_tables(tables):
-    cell = f'padding:8px 14px;border-bottom:1px solid {LINE};'
+    """Each estimate as a bordered table like the client's own sheet: a blue title row, Particulars and Amount columns, and the total."""
+    edge = f'border:1px solid #98a2b3;'
+    cell = f'{edge}padding:7px 12px;'
     parts = []
     for t in tables:
         T = total(t)
@@ -59,7 +61,8 @@ def html_tables(tables):
         parts.append(
             '<table role="presentation" cellpadding="0" cellspacing="0" '
             'style="border-collapse:collapse;font-family:Arial,Helvetica,sans-serif;font-size:14px;margin:0 0 16px;min-width:320px;max-width:520px;width:100%">'
-            f'<tr><td colspan="2" style="background:{BLUE};color:#ffffff;font-weight:700;padding:9px 14px">{escape(full_head(t))}</td></tr>'
+            f'<tr><td colspan="2" style="{edge}background:{BLUE};color:#ffffff;font-weight:700;padding:9px 12px;text-align:center;text-transform:uppercase;letter-spacing:.3px">{escape(full_head(t))}</td></tr>'
+            f'<tr><td style="{cell}font-weight:700;background:#f2f4f7">Particulars</td><td style="{cell}font-weight:700;background:#f2f4f7;text-align:right">Amount</td></tr>'
             f'{rows}'
             f'<tr><td style="{cell}font-weight:700">{total_label(T)}</td>'
             f'<td style="{cell}text-align:right;font-weight:700;color:{RED if T < 0 else GREEN}">{escape(money(T))}</td></tr></table>')
@@ -67,7 +70,21 @@ def html_tables(tables):
 
 
 def _text_html(text):
-    return escape(text).replace('\n', '<br>')
+    """Plain text as HTML: lines starting with •, - or * become a bullet list (the points under the estimate), the rest keeps its line breaks."""
+    import re
+    out, bullets = [], []
+    for line in escape(text).split('\n'):
+        m = re.match(r'^\s*(?:•|-|\*)\s+(.*)', line)
+        if m:
+            bullets.append(f'<li>{m.group(1)}</li>')
+            continue
+        if bullets:
+            out.append('<ul style="margin:6px 0 10px 18px;padding:0">' + ''.join(bullets) + '</ul>')
+            bullets = []
+        out.append(line + '<br>')
+    if bullets:
+        out.append('<ul style="margin:6px 0 10px 18px;padding:0">' + ''.join(bullets) + '</ul>')
+    return ''.join(out)
 
 
 def build_html(tables, body):
