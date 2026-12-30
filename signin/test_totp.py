@@ -207,3 +207,70 @@ class TotpInAppTests(GoogleTestCase):
         c = self.as_(client)
         for method, path in (('get', '/api/me/security'), ('post', '/api/me/security/setup'), ('get', '/api/admin/security')):
             self.assertEqual(getattr(c, method)(path).status_code, 403, path)
+
+
+@override_settings(GOOGLE_CLIENT_ID=CLIENT_ID)
+class AdminManagedTotpTests(GoogleTestCase):
+    """Client, 30 Dec 2026: staff have no phones at the office, so the Owner sets up their authenticator; they only sign in."""
+
+    def setUp(self):
+        super().setUp()
+        self.agent = Profile.objects.create(email='anita@x.com', full_name='Anita', role=Role.CALLER, status=Profile.Status.INVITED)
+        self.owner.status = 'active'
+        self.owner.save()
+        self.boss = self.api(self.owner)
+        self.me = None
+
+    def api(self, profile):
+        from rest_framework.test import APIClient
+        from .tokens import issue_token
+        c = APIClient()
+        c.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_token(profile)[0])
+        return c
+
+    def agent_email_step(self):
+        AuthEvent.objects.filter(kind__in=['otp_sent', 'otp_resent']).update(at=timezone.now() - timedelta(minutes=5))
+        cid = self.sign_in(google_token(self.agent.email, sub='google-sub-anita')).json()['challenge_id']
+        code = re.search(r'\b(\d{6})\b', mail.outbox[-1].body).group(1)
+        return self.client.post('/api/auth/verify-otp/', {'challenge_id': cid, 'code': code}, format='json')
+
+    def now(self, secret, offset=0):
+        return totp.code_at(secret.replace(' ', ''), int(timezone.now().timestamp() // 30) + offset)
+
+    def test_staff_cannot_set_up_or_change_their_own(self):
+        a = self.api(self.agent)
+        self.assertTrue(a.get('/api/me/security').json()['managed'])
+        self.assertFalse(self.boss.get('/api/me/security').json()['managed'])
+        for call in (a.post('/api/me/security/setup'), a.post('/api/me/security/confirm', {'code': '123456'}, format='json'),
+                     a.post('/api/me/security/recovery-codes', {'code': '123456'}, format='json'),
+                     a.delete('/api/me/security', {'code': '123456'}, format='json')):
+            self.assertEqual(call.status_code, 403)
+        self.assertFalse(TotpDevice.objects.exists())
+        # nor another person's, through the Owner's door
+        self.assertEqual(a.post(f'/api/staff/{self.owner.id}/totp/setup').status_code, 403)
+
+    def test_required_but_not_set_up_stops_sign_in_with_a_clear_message(self):
+        SecuritySetting.objects.update_or_create(pk=1, defaults={'require_totp': True})
+        r = self.agent_email_step()
+        self.assertEqual(r.status_code, 403)
+        self.assertIn('Ask the Admin', r.json()['detail'])
+        self.assertNotIn('token', r.json())
+
+    def test_the_owner_sets_it_up_on_their_phone_then_the_agent_signs_in_with_that_code(self):
+        SecuritySetting.objects.update_or_create(pk=1, defaults={'require_totp': True})
+        self.assertEqual(self.boss.post(f'/api/staff/{self.owner.id}/totp/setup').status_code, 400)  # your own: from Security
+        s = self.boss.post(f'/api/staff/{self.agent.id}/totp/setup').json()
+        self.assertIn('anita%40x.com', s['uri'])
+        self.assertEqual(self.boss.post(f'/api/staff/{self.agent.id}/totp/confirm', {'code': '000000'}, format='json').status_code, 400)
+        r = self.boss.post(f'/api/staff/{self.agent.id}/totp/confirm', {'code': self.now(s['secret'], -1)}, format='json')
+        self.assertEqual((r.status_code, len(r.json()['recovery_codes'])), (200, 10))
+        self.assertTrue(AuditEntry.objects.filter(action='login.totp.setup').exists())
+        self.assertEqual(self.boss.post(f'/api/staff/{self.agent.id}/totp/setup').status_code, 400)  # already on: reset first
+        staff = {p['id']: p for p in self.boss.get('/api/staff').json()['staff']}
+        self.assertTrue(staff[self.agent.id]['authenticator'])
+        step = self.agent_email_step().json()
+        self.assertEqual((step['status'], step['managed']), ('totp_required', True))
+        ok = self.client.post('/api/auth/totp/verify', {'challenge': step['challenge'], 'code': self.now(s['secret'])}, format='json')
+        self.assertIn('token', ok.json())
+        # and the sign-in screen's own setup door stays shut for staff
+        self.assertEqual(self.client.post('/api/auth/totp/setup', {'challenge': totp.make_challenge(self.agent, 'setup')}, format='json').status_code, 403)

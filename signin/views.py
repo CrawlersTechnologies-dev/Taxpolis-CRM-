@@ -108,7 +108,10 @@ class VerifyCodeView(APIView):
         if problem:
             return problem_response(problem)
         profile = record.profile
-        more = totp_views.next_step(profile)  # an authenticator code (or first-time setup) comes before the login token
+        try:
+            more = totp_views.next_step(profile)  # an authenticator code (or first-time setup) comes before the login token
+        except totp_views.NotSetUp:
+            return Response({'detail': totp_views.NOT_SET_UP}, status=403)
         if more:
             return Response(more)
         token, expires = issue_token(profile)

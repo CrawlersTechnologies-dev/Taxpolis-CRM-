@@ -1,5 +1,5 @@
 from rest_framework import serializers, status as http
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -13,14 +13,27 @@ from .models import AuthEvent, RecoveryCode, SecuritySetting, TotpDevice
 from .tokens import issue_token
 
 LOCKED = 'Too many wrong codes. Try again in 15 minutes.'
+MANAGED = 'The Admin sets up and looks after your authenticator. Ask the Admin.'
+NOT_SET_UP = 'The Admin hasn’t set up your authenticator yet. Ask the Admin to set it up in Team accounts, then sign in again.'
+
+
+def managed(profile):
+    """Staff don't keep phones at the office, so the Owner sets up (and holds) everyone's authenticator but their own (client's rule, 30 Dec 2026)."""
+    return getattr(profile, 'role', None) != Role.OWNER
+
+
+class NotSetUp(Exception):
+    """Sign-in needs an authenticator the Owner hasn't set up for this person yet."""
 AMR = ['google', 'email_otp', 'totp']
 
 
 def next_step(profile):
     """What sign-in needs after the emailed code: an authenticator code, a first-time setup, or nothing (None)."""
     if totp.confirmed(profile):
-        return {'status': 'totp_required', 'challenge': totp.make_challenge(profile, 'verify')}
+        return {'status': 'totp_required', 'challenge': totp.make_challenge(profile, 'verify'), 'managed': managed(profile)}
     if SecuritySetting.get().require_totp:
+        if managed(profile):
+            raise NotSetUp()
         return {'status': 'totp_setup_required', 'challenge': totp.make_challenge(profile, 'setup')}
     return None
 
@@ -75,6 +88,8 @@ class SetupTotpView(PublicView):
 
     def post(self, request):
         profile, _ = self.who(request, 'setup')
+        if managed(profile):
+            raise PermissionDenied(MANAGED)
         device = totp.start_setup(profile)
         return Response({'secret': totp.spaced(device.secret), 'uri': totp.uri(profile.email, device.secret)})
 
@@ -84,6 +99,8 @@ class ConfirmTotpView(PublicView):
 
     def post(self, request):
         profile, data = self.who(request, 'setup')
+        if managed(profile):
+            raise PermissionDenied(MANAGED)
         codes = totp.confirm_setup(profile, data['code'])
         if codes is None:
             return Response({'detail': 'That code didn’t match. Check the code in your authenticator app and try again.'}, status=http.HTTP_400_BAD_REQUEST)
@@ -97,10 +114,11 @@ class SecurityView(APIView):
     def get(self, request):
         d = totp.confirmed(request.user)
         return Response({'enabled': bool(d), 'since': d.confirmed_at if d else None, 'recovery_left': totp.recovery_left(request.user) if d else 0,
-                         'required': SecuritySetting.get().require_totp})
+                         'required': SecuritySetting.get().require_totp, 'managed': managed(request.user)})
 
     def delete(self, request):
         """Turn the authenticator off. Needs a current code, and is refused while the Owner requires it."""
+        _own(request)
         if SecuritySetting.get().require_totp:
             raise ValidationError('Your Owner requires the authenticator app for everyone, so it can’t be turned off.')
         if not totp.confirmed(request.user):
@@ -123,8 +141,14 @@ class CodeSerializerNoChallenge(serializers.Serializer):
     code = serializers.CharField(max_length=20)
 
 
+def _own(request):
+    if managed(request.user):
+        raise PermissionDenied(MANAGED)
+
+
 class SecuritySetupView(APIView):
     def post(self, request):
+        _own(request)
         try:
             device = totp.start_setup(request.user)
         except ValueError:
@@ -134,6 +158,7 @@ class SecuritySetupView(APIView):
 
 class SecurityConfirmView(APIView):
     def post(self, request):
+        _own(request)
         s = CodeSerializerNoChallenge(data=request.data)
         s.is_valid(raise_exception=True)
         codes = totp.confirm_setup(request.user, s.validated_data['code'])
@@ -147,6 +172,7 @@ class NewRecoveryCodesView(APIView):
     """Ten new backup codes (the old ones stop working). Needs a current authenticator code."""
 
     def post(self, request):
+        _own(request)
         if not totp.confirmed(request.user):
             raise ValidationError('Set up the authenticator app first.')
         s = CodeSerializerNoChallenge(data=request.data)
@@ -206,3 +232,39 @@ class ResetTotpView(APIView):
             log_event(request, AuthEvent.Kind.TOTP_RESET, email=p.email, profile=p, detail=f'by {request.user.full_name}')
             audit.record(request, 'login.totp.reset', 'Reset a team member’s authenticator app', f'{p.full_name} · {p.email}', result='alert')
         return Response(status=http.HTTP_204_NO_CONTENT)
+
+
+def _member(request, profile_id):
+    p = Profile.objects.exclude(role=Role.CLIENT).exclude(status='deactivated').filter(pk=profile_id).first()  # invited people too: set up when the account is made
+    if not p or p.pk == request.user.pk:
+        raise ValidationError('Choose another team member who still has access. Set up your own from Security.')
+    return p
+
+
+class StaffTotpSetupView(APIView):
+    """The Owner sets up a team member's authenticator on the Owner's own phone (staff have no phones at the office)."""
+
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def post(self, request, profile_id):
+        p = _member(request, profile_id)
+        try:
+            device = totp.start_setup(p)
+        except ValueError:
+            raise ValidationError(f'{p.full_name} already has an authenticator. Reset it first to set up a new one.')
+        return Response({'secret': totp.spaced(device.secret), 'uri': totp.uri(p.email, device.secret)})
+
+
+class StaffTotpConfirmView(APIView):
+    permission_classes = APIView.permission_classes + [IsOwner]
+
+    def post(self, request, profile_id):
+        p = _member(request, profile_id)
+        s = CodeSerializerNoChallenge(data=request.data)
+        s.is_valid(raise_exception=True)
+        codes = totp.confirm_setup(p, s.validated_data['code'])
+        if codes is None:
+            raise ValidationError('That code didn’t match. Check the code for this person in your authenticator app and try again.')
+        log_event(request, AuthEvent.Kind.TOTP_ENROLLED, email=p.email, profile=p, detail=f'set up by {request.user.full_name}')
+        audit.record(request, 'login.totp.setup', 'Set up a team member’s authenticator app', f'{p.full_name} · {p.email}', result='alert')
+        return Response({'recovery_codes': codes})

@@ -25,6 +25,8 @@ urlpatterns = [
     path('staff/<int:profile_id>/holding', staff.StaffHoldingView.as_view(), name='staff-holding'),
     path('staff/<int:profile_id>/deactivate', staff.DeactivateStaffView.as_view(), name='staff-deactivate'),
     path('staff/<int:profile_id>/reactivate', staff.ReactivateStaffView.as_view(), name='staff-reactivate'),
+    path('staff/<int:profile_id>/totp/setup', totp_views.StaffTotpSetupView.as_view(), name='staff-totp-setup'),
+    path('staff/<int:profile_id>/totp/confirm', totp_views.StaffTotpConfirmView.as_view(), name='staff-totp-confirm'),
     path('staff/<int:profile_id>/reset-totp', totp_views.ResetTotpView.as_view(), name='staff-reset-totp'),
     path('staff/<int:profile_id>/team-lead', staff.TeamLeadView.as_view(), name='staff-team-lead'),
 ]
