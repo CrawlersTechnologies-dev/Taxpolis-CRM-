@@ -115,6 +115,7 @@ def get_or_create_case(lead, by, return_type='Federal + State', docs=None):
     for name in (clean_doc_names(docs) or docs_for_return(return_type)):
         CaseDocument.objects.create(case=case, name=name, status=DocStatus.MISSING, optional=is_optional(name))
     add_link_questions(case)
+    _onboarding_answers(case, lead)
 
     CaseEvent.objects.create(
         case=case,
@@ -613,3 +614,15 @@ def cpa_send_back(case, by: Profile, why, remarks, doc_ids, other, want):
         if to is None or p.pk == to.pk or p.role == Role.OWNER:
             Notification.objects.create(recipient=p, text=text[:300], lead=case.lead)
     return case
+
+
+def _onboarding_answers(case, lead):
+    """A client who signed up step by step already told us their marital status, visa and kinds of income: start their questionnaire with those."""
+    import json
+    from portal.models import Signup
+    from portal.onboarding import questionnaire
+    from questionnaire.models import Questionnaire
+    su = Signup.objects.filter(lead=lead).only('answers').first()
+    filled = questionnaire(su.answers) if su else {}
+    if filled and not Questionnaire.objects.filter(case=case).exists():
+        Questionnaire.objects.create(case=case, answers=json.dumps(filled))

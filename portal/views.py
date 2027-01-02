@@ -96,3 +96,38 @@ class SignupVerifyView(APIView):
             return Response(body, status=err.http_status)
         token, expires = issue_token(profile, aal='aal1', amr=['email_otp'])
         return Response({'token': token, 'expires_at': expires, 'role': profile.role})
+
+
+class SignupOfferView(APIView):
+    """What the sign-up screens may promise: the referred-friend discount from Referral rules (no other bonus)."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from billing.models import ReferralRule
+        r = ReferralRule.objects.filter(pk=1).first() or ReferralRule()
+        off = r.friend_off or 0
+        return Response({'friend_off': f'{off:.0f}' if off == int(off) else f'{off:.2f}', 'headline': r.headline, 'sub': r.sub})
+
+
+class SignupFeedbackView(APIView):
+    """The last sign-up screen: how was signing up? (love, better, hate, and an optional note). Kept for the Owner."""
+
+    allow_clients = True
+
+    def get_permissions(self):
+        from .data import IsClient
+        return super().get_permissions() + [IsClient()]
+
+    def post(self, request):
+        from .models import Signup
+        from .onboarding import RATINGS
+        rating = request.data.get('rating')
+        if rating not in RATINGS:
+            return Response({'detail': 'Choose one of the three.'}, status=http.HTTP_400_BAD_REQUEST)
+        su = Signup.objects.filter(lead__email_key=request.user.email).first()
+        if su:
+            su.feedback, su.feedback_note = rating, str(request.data.get('note') or '').strip()[:300]
+            su.save(update_fields=['feedback', 'feedback_note'])
+        return Response({'ok': True})

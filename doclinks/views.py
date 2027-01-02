@@ -213,9 +213,10 @@ class StaffLinkEmailView(APIView):
         try:
             deliver_email(lead, subject, body, sender=request.user)
         except Exception as error:
+            from messaging.mailboxes import MailboxProblem
             message.delivery, message.error = ClientMessage.Delivery.FAILED, str(error)[:300]
             message.save()
-            raise ValidationError('The email could not be delivered. You can copy the link and send it yourself.')
+            raise ValidationError((str(error) + ' ' if isinstance(error, MailboxProblem) else 'The email could not be delivered. ') + 'You can copy the link and send it yourself.')
         message.save()
         log_share(case, request.user, 'Email')
         audit.record(request, 'doclink.email', 'Emailed a document link', f'{case.case_id} · {lead.name}')

@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django.conf import settings
-from django.core.mail import send_mail
+from messaging import mailer
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -89,10 +89,10 @@ def inform_client(request, case, by):
     first = case.lead.name.split()[0]
     refund = dict(RefundStatus.choices).get(case.refund_status, '')
     try:
-        send_mail('Your Taxpolis return is filed',
+        mailer.notice_mail('Your Taxpolis return is filed',
                   f'Hi {first},\n\nYour {case.tax_year} tax return was filed on {now:%B} {now.day}. {("Refund status: " + refund + ".") if refund else ""}\n\n'
                   'You can follow your refund on the IRS "Where’s My Refund?" page, and your copy of the return is in your client portal:\n'
-                  f'{settings.PORTAL_URL}\n\nThank you for choosing Taxpolis.\n\nTeam Taxpolis', settings.DEFAULT_FROM_EMAIL, [case.lead.email], fail_silently=False)
+                  f'{settings.PORTAL_URL}\n\nThank you for choosing Taxpolis.\n\nTeam Taxpolis', [case.lead.email], sender=by)
         emailed = True
     except Exception:
         emailed = False

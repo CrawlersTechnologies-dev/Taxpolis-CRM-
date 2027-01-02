@@ -1,3 +1,4 @@
+from cases.models import current_tax_year
 import re
 import tempfile
 from pathlib import Path
@@ -47,7 +48,7 @@ class QuestionnaireTests(LeadApiTestCase):
         d = self.public.get(self.url).json()
         self.assertEqual([s['id'] for s in d['sections']], ['personal', 'spouse', 'dependents', 'health', 'income', 'expenses', 'extra'])
         a = d['answers']
-        self.assertEqual((a['tax_year'], a['email']), ('2025', self.lead_a.email))
+        self.assertEqual((a['tax_year'], a['email']), (str(current_tax_year()), self.lead_a.email))
         self.assertEqual(a['first_name'], self.lead_a.name.split()[0])
         self.assertFalse(d['complete'])
 

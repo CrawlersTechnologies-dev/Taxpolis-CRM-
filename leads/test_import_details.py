@@ -57,3 +57,24 @@ class ImportDetailTests(LeadApiTestCase):
         # the same file again changes nothing more
         self.assertEqual(self.run_import(SHEET)['updated'], 0)
         self.assertEqual(Lead.objects.filter(name='Ravi Teja').count(), 1)
+
+
+class ClientSheetTests(LeadApiTestCase):
+    """The client's own lead-tracking sheet (31 Dec 2026): DATE, LEAD ID, OLD FILE NO, NEW FILE NO, PREVIOUS STAFF, CLIENT NAME, CONTACT, MAIL, REFERRED BY."""
+
+    def test_the_clients_headings_import_as_they_are(self):
+        import datetime
+        from xlsxio import build
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        head = ['DATE', 'LEAD ID', 'OLD FILE NO', 'NEW FILE NO', 'PREVIOUS STAFF', 'CLIENT NAME', 'CONTACT', 'MAIL', 'REFERRED BY']
+        data = build(head, [[datetime.datetime(2025, 3, 14), 'TP-0101', 'TP-0359', 'TP-0459', 'Anita', 'Ravi Teja', '+1 512 555 0901', 'ravi@x.com', 'Suma Rao'],
+                            [datetime.datetime(2025, 3, 15), '', 'TP-0360', '', 'Kiran', 'Suma Rao', 5125550902, 'suma@x.com', '']])
+        up = lambda: SimpleUploadedFile('TaxPolis_Lead_Tracking.xlsx', data)
+        p = self.as_(self.owner).post('/api/leads/import/preview', {'file': up()}, format='multipart').json()
+        self.assertEqual(p['counts']['new'], 2, p)
+        self.assertEqual(p['columns'], {'file_numbers': ['OLD FILE NO', 'NEW FILE NO'], 'kept': ['DATE', 'PREVIOUS STAFF', 'REFERRED BY'], 'not_imported': []})
+        self.as_(self.owner).post('/api/leads/import', {'file': up(), 'assign': ''}, format='multipart')
+        ravi = Lead.objects.get(name='Ravi Teja')
+        self.assertEqual((ravi.lead_id, ravi.email, ravi.old_file_nos), ('TP-0101', 'ravi@x.com', 'TP-0359, TP-0459'))
+        self.assertEqual(ravi.import_details, [['DATE', '2025-03-14'], ['PREVIOUS STAFF', 'Anita'], ['REFERRED BY', 'Suma Rao']])
+        self.assertEqual(Lead.objects.get(name='Suma Rao').phone[-10:], '5125550902')

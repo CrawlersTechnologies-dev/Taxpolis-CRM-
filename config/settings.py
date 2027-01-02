@@ -96,7 +96,8 @@ PRIVATE_FILES_DIR = Path(env('PRIVATE_FILES_DIR', str(BASE_DIR / 'private_files'
 # tests written for it, so the many older tests that move a case along need no questionnaire.
 STAFF_NEEDS_QUESTIONNAIRE = env('STAFF_NEEDS_QUESTIONNAIRE', 'false' if 'test' in sys.argv[1:2] else 'true').lower() == 'true'
 PORTAL_URL = env('PORTAL_URL', 'http://localhost:5180').rstrip('/')
-DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'Taxpolis <no-reply@taxpolis.local>')
+DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', 'Taxpolis <no-reply@taxpolis.local>')  # codes (OTPs) and automatic notices only
+EMAIL_REPLY_TO = env('EMAIL_REPLY_TO')  # where replies to automatic notices go (e.g. support@taxpolis.com), never no-reply
 
 # Browser apps allowed to call this API (the React dev server by default).
 # Tokens travel in the Authorization header, not cookies, so no credentials.

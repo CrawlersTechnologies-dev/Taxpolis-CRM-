@@ -8,7 +8,7 @@ import re
 import xlsxio
 
 from . import services
-from .schema import FIELDS, SECTIONS, applies
+from .schema import FIELDS, SECTIONS, applies, fresh_years
 
 HEAD = ['Key', 'Section', 'Question', 'Answer', 'Details']
 EXTRA_ROWS = 2  # blank rows offered under each list so there is room to add a dependent
@@ -25,6 +25,7 @@ def _answer_text(spec, v):
 
 
 def build(case):
+    fresh_years(case.tax_year)
     a = {**services.prefill(case), **services.load(case)}
     rows = []
     for s in SECTIONS:
@@ -64,6 +65,7 @@ class SheetProblem(Exception):
 
 
 def parse(raw, name='the file'):
+    fresh_years()
     """The answers an uploaded sheet holds, as the same dict the form sends. Raises SheetProblem for a file that isn't one of ours."""
     try:
         rows = xlsxio.read_rows(raw, name, max_rows=1500)

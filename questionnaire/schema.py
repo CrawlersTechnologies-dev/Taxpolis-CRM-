@@ -8,7 +8,22 @@ A field with `sensitive` holds an SSN / ITIN: it is never sent back to the brows
 VISAS = ['H-1B', 'H-4', 'L-1', 'F-1 / OPT', 'J-1', 'Green card', 'US citizen', 'Other']
 MARITAL = ['Single', 'Married', 'Divorced', 'Widowed']
 RETURN_TYPES = ['1040 - U.S. Individual', '1040-NR - Nonresident Business']
-YEARS = ['2025', '2024', '2023']
+YEARS = []  # filled by fresh_years(): the current tax year and three before it
+
+
+def fresh_years(keep=None):
+    """The tax years on offer, from today's date, so the list moves on by itself every 1 January (the same rule as
+    cases.models.current_tax_year). Updated in place because the questions above hold this very list. `keep` adds a
+    year an existing case already has (an older or late filing)."""
+    from django.utils import timezone
+    now = timezone.localdate().year - 1
+    years = [str(y) for y in range(now, now - 4, -1)]
+    if keep and str(keep) not in years:
+        years.append(str(keep))
+    YEARS[:] = years
+    return YEARS
+
+
 
 
 def f(key, label, kind='text', **kw):
@@ -127,3 +142,6 @@ def required_keys(answers):
             if x.get('required') and applies(x, answers):
                 out.append(x['key'])
     return out
+
+
+fresh_years()

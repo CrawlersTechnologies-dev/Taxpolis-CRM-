@@ -90,12 +90,22 @@ class LeadDetailSerializer(LeadListSerializer):
     previous_agents = serializers.SerializerMethodField()
     prev_year = serializers.SerializerMethodField()
     import_details = serializers.SerializerMethodField()
+    signup_answers = serializers.SerializerMethodField()
 
     class Meta(LeadListSerializer.Meta):
         fields = LeadListSerializer.Meta.fields + [
             'previous_agents', 'prev_year', 'email', 'alt_phone', 'alt_email', 'notes', 'callback_at', 'consent_call', 'consent_whatsapp', 'consent_sms',
-            'created_by', 'second_agent', 'events', 'mine', 'case', 'import_details',
+            'created_by', 'second_agent', 'events', 'mine', 'case', 'import_details', 'signup_answers',
         ]
+
+    def get_signup_answers(self, lead):
+        # What the client told us in the step-by-step sign-up, so the agent knows before calling.
+        from portal.models import Signup
+        from portal.onboarding import readable
+        if not phones.may_see_signup_answers(phones.viewer()):  # the Owner chose: this team gets only the regular details
+            return []
+        su = Signup.objects.filter(lead=lead).only('answers', 'feedback').first()
+        return readable(su.answers, su.feedback) if su else []
 
     def get_import_details(self, lead):
         # A number in an uploaded column follows the same hiding rule as the lead's own phone.

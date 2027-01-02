@@ -2,7 +2,7 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
-from django.core.mail import send_mail
+from messaging import mailboxes, mailer
 from django.db import transaction
 from django.utils import timezone
 
@@ -171,7 +171,7 @@ def confirm_payment(case, cpa, by):
     return case
 
 
-def email_client(invoice, reminder=False):
+def email_client(invoice, reminder=False, by=None):
     """Email the invoice (or a reminder) to the client and note on the case whether it went. Never raises: the invoice is already saved."""
     case, lead = invoice.case, invoice.case.lead
     first = lead.name.split()[0]
@@ -187,8 +187,10 @@ def email_client(invoice, reminder=False):
     body = (f'Hi {first},\n\n{intro}\n\n{pay}'
             'Your CPA starts your return once payment is confirmed.\n\nTeam Taxpolis')
     try:
-        send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [lead.email], fail_silently=False)
+        mailer.staff_mail(by, subject, body, [lead.email])  # from the Billing person's own mailbox, so the client replies to them
         text, ok = ('Payment reminder emailed to the client' if reminder else f'Invoice {invoice.number} emailed to the client'), True
+    except mailboxes.MailboxProblem as problem:
+        text, ok = f'Email to the client not sent: {problem}', False
     except Exception:
         text, ok = 'Email to the client could not be sent. Contact them another way.', False
     CaseEvent.objects.create(case=case, kind='invoice', text=text, by=None, at=timezone.now())

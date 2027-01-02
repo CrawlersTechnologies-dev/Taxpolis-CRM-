@@ -61,6 +61,7 @@ class SignupRequest(models.Model):
     state = models.CharField(max_length=40, default='Other')
     consent = models.BooleanField(default=False)
     ref = models.CharField(max_length=30, blank=True)
+    answers = models.JSONField(default=dict, blank=True)  # the onboarding answers (portal/onboarding.py); no SSN, bank or salary
     ip = models.GenericIPAddressField(null=True, blank=True)
     code_hash = models.CharField(max_length=64)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -82,6 +83,9 @@ class Signup(models.Model):
     ref_code = models.CharField(max_length=30, blank=True)
     new_lead = models.BooleanField(default=True)  # False when they matched a lead already on file
     seen = models.BooleanField(default=False)
+    answers = models.JSONField(default=dict, blank=True)  # the onboarding answers, copied into the questionnaire when the case opens
+    feedback = models.CharField(max_length=10, blank=True)  # love | better | hate, from the last sign-up screen
+    feedback_note = models.CharField(max_length=300, blank=True)
 
 
 from .activity import ClientActivity  # noqa: E402,F401  (the activity log table)

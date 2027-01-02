@@ -1,3 +1,4 @@
+from messaging.testutil import give_mailboxes
 """Files the CPA attaches to the estimate, sent by Billing with the estimate email; and the Owner's extra return kinds."""
 import shutil
 import tempfile
@@ -18,6 +19,7 @@ class EstimateFileTests(EstimateBase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.files_url = f'/api/cases/{self.case.case_id}/estimate/files'
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
 
     def upload(self, who, data=PDF, name='workings.pdf'):
         from signin.tokens import issue_token

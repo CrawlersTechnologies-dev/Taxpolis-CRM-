@@ -7,7 +7,7 @@ from accounts import phones
 from securedata.scan import sensitive_kind
 
 from .models import Questionnaire
-from .schema import FIELDS, SECTIONS, applies, required_keys
+from .schema import FIELDS, SECTIONS, applies, fresh_years, required_keys
 
 MASK = '•••-••-'
 EXPENSE_LINES = ['exp_utilities', 'exp_abroad', 'exp_gas', 'exp_mobile', 'exp_gadgets', 'exp_rent', 'exp_travel', 'exp_other']
@@ -143,6 +143,7 @@ def missing(answers):
 
 def save(case, incoming):
     """Save (a draft of) the answers. Returns (questionnaire, errors). Nothing is saved when any answer is invalid."""
+    fresh_years(case.tax_year)
     q = Questionnaire.objects.filter(case=case).first() or Questionnaire(case=case)
     # What we already knew (name, email, tax year...) counts as answered and is kept with the answers.
     existing = {**prefill(case), **(json.loads(q.answers) if q.answers else {})}
@@ -181,6 +182,7 @@ def masked(answers):
 
 def page(case):
     """What the upload page needs: the questions, the answers so far (SSNs masked) and what is still unanswered."""
+    fresh_years(case.tax_year)
     saved = load(case)
     answers = {**prefill(case), **saved}
     return {'sections': [_section_json(s) for s in SECTIONS], 'answers': masked(answers), 'complete': is_complete(case),
@@ -195,6 +197,7 @@ def _section_json(s):
 
 def staff_view(case, reveal=False):
     """The answers laid out for the team, section by section. SSNs are masked unless `reveal`."""
+    fresh_years(case.tax_year)
     q = Questionnaire.objects.filter(case=case).first()
     if not q or not q.answers:
         return None

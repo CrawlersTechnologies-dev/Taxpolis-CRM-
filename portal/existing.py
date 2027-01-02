@@ -10,7 +10,7 @@ A client who is new, or who has no file yet, gets a closed file for the tax year
 import re
 
 from django.conf import settings
-from django.core.mail import send_mail
+from messaging import mailer
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -418,7 +418,7 @@ class InviteView(APIView):
             if not lead.email_key or (request.data.get('all_not_invited') and lead.portal_invites.exists()):
                 skipped += 1
                 continue
-            send_mail('Your Taxpolis client portal login', invite_text(lead), settings.DEFAULT_FROM_EMAIL, [lead.email_key])
+            mailer.notice_mail('Your Taxpolis client portal login', invite_text(lead), [lead.email_key])
             ClientInvite.objects.create(lead=lead, email=lead.email_key, sent_by=request.user)
             sent += 1
         audit.record(request, 'portal.invite', 'Sent client portal login invites', f'{sent} sent, {skipped} skipped')

@@ -1,3 +1,4 @@
+from messaging.testutil import give_mailboxes
 """Payment link: the Owner sets a default in Admin → Case rules, Billing may paste one per invoice, the client gets it by email and in the portal."""
 from django.core import mail
 
@@ -12,6 +13,7 @@ class PayLinkTests(EstimateBase):
         super().setUp()
         self.send()  # the estimate goes to Billing
         self.inv_url = f'/api/cases/{self.case.case_id}/invoice'
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
 
     def test_the_owner_sets_a_default_link_and_a_bad_one_is_refused(self):
         r = self.call(self.owner, 'put', '/api/admin/case-rules', {'pay_link': 'https://pay.example.com/taxpolis'})

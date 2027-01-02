@@ -30,6 +30,8 @@ def safe_cell(v):
     """A value that is safe to store in a sheet."""
     if isinstance(v, str):
         return "'" + v if v[:1] in ('=', '+', '-', '@', '\t', '\r') else v
+    if isinstance(v, datetime.datetime) and v.time() == datetime.time(0):
+        return v.date().isoformat()  # a date cell reads 2025-03-14, not 2025-03-14T00:00:00
     if isinstance(v, (datetime.datetime, datetime.date)):
         return v.isoformat()
     return v
@@ -40,6 +42,8 @@ def _text(v):
         return ''
     if isinstance(v, float) and v.is_integer():
         return str(int(v))  # a phone typed as a number comes back as 5125550187, not 5125550187.0
+    if isinstance(v, datetime.datetime) and v.time() == datetime.time(0):
+        return v.date().isoformat()  # a date cell reads 2025-03-14, not 2025-03-14T00:00:00
     if isinstance(v, (datetime.datetime, datetime.date)):
         return v.isoformat()
     return str(v).strip()

@@ -4,7 +4,7 @@ Money is only ever *tracked* here (earned, then marked paid by Billing after the
 """
 from decimal import Decimal
 
-from django.core.mail import send_mail
+from messaging import mailer
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -108,10 +108,10 @@ class PayReferrerView(APIView):
                 total += amt
         audit.record(request, 'billing.referral_paid', f'Marked ${total:,.2f} of referral rewards paid', referrer.case_id)
         try:
-            send_mail('Your Taxpolis referral reward', f'Hi {referrer.lead.name.split()[0]},\n\nThank you for referring friends to Taxpolis. '
-                      f'Your referral reward of ${total:,.2f} has been paid.\n\nTeam Taxpolis', settings.DEFAULT_FROM_EMAIL, [referrer.lead.email], fail_silently=False)
+            mailer.staff_mail(request.user, 'Your Taxpolis referral reward', f'Hi {referrer.lead.name.split()[0]},\n\nThank you for referring friends to Taxpolis. '
+                              f'Your referral reward of ${total:,.2f} has been paid.\n\nTeam Taxpolis', [referrer.lead.email])
             notified = True
-        except Exception:
+        except Exception:  # no mailbox of their own, or it refused: the payout is saved either way
             notified = False
         return Response({'paid': _money(total), 'count': len(earned), 'notified': notified, 'method': how})
 

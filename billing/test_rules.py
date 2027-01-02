@@ -1,3 +1,4 @@
+from messaging.testutil import give_mailboxes
 from datetime import timedelta
 from decimal import Decimal
 
@@ -22,6 +23,7 @@ class ReferralModelTests(BillingTestCase):
         self.case.ref_code = 'REF2101'
         self.case.save()
         self.source = LeadSource.objects.get(prefix='MT')
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
 
     def req(self, who, method, path, body=None):
         return getattr(self.client, method)(path, body or {}, format='json', HTTP_AUTHORIZATION='Bearer ' + issue_token(who)[0])

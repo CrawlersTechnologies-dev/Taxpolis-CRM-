@@ -1,3 +1,4 @@
+from messaging.testutil import give_mailboxes
 from audit.models import AuditEntry
 from cases.models import Case, CaseDocument
 from leads.models import Lead
@@ -22,6 +23,7 @@ class PortalDataTests(LeadApiTestCase):
         self.imran.email = 'imran@x.com'
         self.imran.save()
         self.api = self.as_(self.imran, aal='aal1')
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
 
     def test_a_client_sees_only_their_own_case(self):
         d = self.api.get('/api/portal/case').json()
@@ -49,7 +51,7 @@ class PortalDataTests(LeadApiTestCase):
         from billing import services as billing_services
         from billing.models import Invoice
         inv = Invoice.objects.create(case=self.case, number='INV-9', fee=220, discount=0, shared_at=self.case.created_at, channel='Email + portal')
-        self.assertTrue(billing_services.email_client(inv))
+        self.assertTrue(billing_services.email_client(inv, by=self.owner))  # from the Billing person's own mailbox
         emails = self.api.get('/api/portal/case').json()['emails']
         self.assertEqual([e['subject'] for e in emails], ['Your Taxpolis invoice is ready'])
 

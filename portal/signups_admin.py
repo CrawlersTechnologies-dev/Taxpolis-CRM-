@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from django.db.models import Q
 from django.utils import timezone
+from . import onboarding
 from rest_framework import status as http
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -127,6 +128,7 @@ class DetailView(APIView):
         out.update({'seen': True, 'ref_entered': s.ref_code, 'new_lead': s.new_lead,
                     'consent_by': {'call': lead.consent_call, 'whatsapp': lead.consent_whatsapp, 'sms': lead.consent_sms},
                     'calls': calls.count(), 'last_activity': last,
+                    'answers': onboarding.readable(s.answers, s.feedback), 'feedback_note': s.feedback_note,
                     'activity': [{'text': e.text, 'at': e.at} for e in lead.events.all()[:5]]})
         return Response(out)
 

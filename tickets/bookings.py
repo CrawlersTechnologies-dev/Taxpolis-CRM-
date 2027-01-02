@@ -5,7 +5,7 @@ from datetime import timezone as dt_timezone
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.core.mail import send_mail
+from messaging import mailer
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import status as http
@@ -106,8 +106,8 @@ class CallsView(APIView):
         sent = False
         if case.lead.email:
             try:
-                send_mail('Your Taxpolis call with your CPA', f'Hi {case.lead.name.split()[0]},\n\nYour call with {cpa.full_name} is booked for {when}.\n'
-                          'If that time does not suit you, reply to this email or tell our support team.\n\nTeam Taxpolis', settings.DEFAULT_FROM_EMAIL, [case.lead.email], fail_silently=False)
+                mailer.notice_mail('Your Taxpolis call with your CPA', f'Hi {case.lead.name.split()[0]},\n\nYour call with {cpa.full_name} is booked for {when}.\n'
+                                   'If that time does not suit you, reply to this email or tell our support team.\n\nTeam Taxpolis', [case.lead.email], sender=request.user)
                 sent = True
             except Exception:  # noqa: BLE001
                 sent = False

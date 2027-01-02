@@ -34,11 +34,15 @@ COLUMNS = {
     'refund': re.compile(r'refund', re.I), 'efile': re.compile(r'efile|e-file', re.I),
 }
 FILING = re.compile(r'(REG|AMD|NEC|LLC|K1)[ -]?(\d{4})', re.I)
-SAMPLE = ('LEAD ID\tOLD FILE NO\tFILE NO\tSTAFF\tDATE\tNAME\tCONTACT\tMAIL\tREMARKS\tREFERRED BY\tREFUND STATUS\tEFILE STATUS\n'
-          'REF-090\t(TP-0459)\t(TP-0359)\tVIVEK\t09-03-2025\tNagisetty hari kalyan\t4787100000\thari.k@gmail.com\tREG-2024\tARJUN PARDASANI\tREFUND\tE FILING DONE\n'
-          'EX-2123\t(TP-0296)\t(TP-0364)\tNAINIKA\t09-03-2025\tMOHAMMED UMAR ANSARI\t6081000000\tumar@gmail.com\tLLC-2024\t\tDUE\tE FILING DONE\n'
-          'MT-1450\t\t\tAJAY\t11-03-2026\tPAVAN AKSHAY ABHANGE\t5519000000\tpavan@gmail.com\tREG-2025\t\t\t\n'
-          'HUB-33941\t\t\tAJAY\t10-03-2026\tPENCHULA PAVAN KUMAR\t4209000000\tppavan@gmail.com\tREG-2025\t\t\t')
+def sample():
+    """Two filed files from last season and two open leads for this season, with years from today's date (moves on every 1 January)."""
+    now = tax_year_now()
+    past, filed_in, pending_in = now - 1, now, now + 1
+    return ('LEAD ID\tOLD FILE NO\tFILE NO\tSTAFF\tDATE\tNAME\tCONTACT\tMAIL\tREMARKS\tREFERRED BY\tREFUND STATUS\tEFILE STATUS\n'
+            f'REF-090\t(TP-0459)\t(TP-0359)\tVIVEK\t09-03-{filed_in}\tNagisetty hari kalyan\t4787100000\thari.k@gmail.com\tREG-{past}\tARJUN PARDASANI\tREFUND\tE FILING DONE\n'
+            f'EX-2123\t(TP-0296)\t(TP-0364)\tNAINIKA\t09-03-{filed_in}\tMOHAMMED UMAR ANSARI\t6081000000\tumar@gmail.com\tLLC-{past}\t\tDUE\tE FILING DONE\n'
+            f'MT-1450\t\t\tAJAY\t11-03-{pending_in}\tPAVAN AKSHAY ABHANGE\t5519000000\tpavan@gmail.com\tREG-{now}\t\t\t\n'
+            f'HUB-33941\t\t\tAJAY\t10-03-{pending_in}\tPENCHULA PAVAN KUMAR\t4209000000\tppavan@gmail.com\tREG-{now}\t\t\t')
 
 
 def split_lines(text):
@@ -168,7 +172,7 @@ class SampleView(APIView):
 
     def get(self, request):
         import xlsxio
-        lines = [l.split('\t') for l in SAMPLE.split('\n')]
+        lines = [l.split('\t') for l in sample().split('\n')]
         return xlsxio.response(xlsxio.build(lines[0], lines[1:], 'Clients'), 'taxpolis_sheet_import_sample.xlsx')
 
 
@@ -196,7 +200,7 @@ class ExcelView(APIView):
 
 class CheckView(SheetInputMixin, APIView):
     def get(self, request):
-        return Response({'sample': SAMPLE})
+        return Response({'sample': sample()})
 
     def post(self, request):
         data, error = self.sheet(request)

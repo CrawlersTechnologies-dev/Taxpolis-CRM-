@@ -1,3 +1,5 @@
+from messaging.testutil import give_mailboxes
+from cases.models import current_tax_year
 import re
 import tempfile
 from datetime import timedelta
@@ -32,6 +34,7 @@ class DocLinkTests(LeadApiTestCase):
         self.passport = CaseDocument.objects.create(case=self.case, name='Passport')
         Questionnaire.objects.create(case=self.case, complete=True)  # submitting needs the questionnaire done
         self.public = APIClient()
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
 
     def make(self, who=None):
         r = self.as_(who or self.anita).post(f'/api/cases/{self.case.case_id}/doc-link', {}, format='json')
@@ -187,6 +190,7 @@ class GenerateLinkFlowTests(LeadApiTestCase):
         super().setUp()
         cache.clear()
         self.api = self.as_(self.anita)
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
 
     def test_the_agent_chooses_the_documents_and_the_case_gets_exactly_those(self):
         r = self.api.post(f'/api/cases/from-lead/{self.lead_a.lead_id}', {'return_type': '1040 + FBAR', 'docs': ['W-2', ' 1099-B  brokerage ', 'w-2', 'Child care receipts', '']}, format='json')
@@ -282,9 +286,9 @@ class ExtraDocumentTests(LeadApiTestCase):
 
     def test_hints_and_optional_flags_reach_the_page(self):
         d = {x['name']: x for x in self.page()['docs']}
-        self.assertEqual(d['W-2']['hint'], 'From each employer for 2025. A clear photo or PDF.')
+        self.assertEqual(d['W-2']['hint'], f'From each employer for {current_tax_year()}. A clear photo or PDF.')
         self.assertTrue(d['Prior-year return']['optional'])
-        self.assertIn('2024', d['Prior-year return']['hint'])
+        self.assertIn(str(current_tax_year() - 1), d['Prior-year return']['hint'])
 
     def test_process_can_approve_with_an_optional_document_still_missing(self):
         from cases import services
@@ -299,6 +303,10 @@ class ExtraDocumentTests(LeadApiTestCase):
 
 class LinkReviewTests(DocLinkTests):
     """The client's submission from the link waits for the agent (the Owner's switch, on by default)."""
+
+    def setUp(self):
+        super().setUp()
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
 
     def submit(self):
         t = self.token(self.make()['url'])

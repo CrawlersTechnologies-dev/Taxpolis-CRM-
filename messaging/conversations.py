@@ -76,22 +76,11 @@ def variables_for(profile, lead):
 def deliver_email(lead, subject, body, to='main', html=None, sender=None, attachments=None):
     """Send one email to the main address, the alternate one or both. Raises if it can't be delivered.
     With `html` the email carries a formatted version too (built on the server, never taken from the browser); `body` stays the plain one.
-    When `sender` (the staff member sending) has connected their own email (My email), it goes out from that address; otherwise from the company account."""
-    from . import mailboxes
+    It goes out from the sending staff member's own mailbox (My email) so the client's reply reaches them; never from the
+    no-reply address (mailer.py). A person with no working mailbox is told how to set it up."""
+    from . import mailer
     addresses = {'main': [lead.email], 'alt': [lead.alt_email], 'both': [lead.email, lead.alt_email]}[to]
-    own = mailboxes.sender_for(sender)  # raises MailboxProblem (a plain reason) when the saved account can't be used
-    connection, from_email = own if own else (None, settings.DEFAULT_FROM_EMAIL)
-    mail = EmailMultiAlternatives(subject=subject, body=body, from_email=from_email, to=[a for a in addresses if a], connection=connection)
-    if html:
-        mail.attach_alternative(html, 'text/html')
-    for name, data, mime in attachments or ():  # files the server read itself (the CPA's estimate files), never from the browser
-        mail.attach(name, data, mime)
-    try:
-        mail.send(fail_silently=False)
-    except Exception as error:
-        if own:  # the agent's own account refused: say why, so they can fix it in My email
-            raise mailboxes.MailboxProblem('Your connected email could not send this: ' + mailboxes.mark_failed(sender, error) + ' Fix it in My email (account menu).')
-        raise
+    mailer.staff_mail(sender, subject, body, addresses, html=html, attachments=attachments)
 
 
 def deliver_sms(lead, body, to='main'):

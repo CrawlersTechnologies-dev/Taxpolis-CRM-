@@ -1,3 +1,4 @@
+from messaging.testutil import give_mailboxes
 from django.core import mail
 from rest_framework.test import APITestCase
 
@@ -113,6 +114,7 @@ class InformClientTests(FilingTestCase):
     def setUp(self):
         super().setUp()
         self.file(refund_status='refund')
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
 
     def test_support_informs_the_client_and_the_case_closes(self):
         mail.outbox.clear()
@@ -143,7 +145,7 @@ class InformClientTests(FilingTestCase):
 
     def test_a_failed_email_still_closes_and_says_so(self):
         from unittest import mock
-        with mock.patch('filing.services.send_mail', side_effect=OSError('smtp down')):
+        with mock.patch('filing.services.mailer.notice_mail', side_effect=OSError('smtp down')):
             d = self.post(self.support, 'inform').json()
         self.assertEqual((d['status'], d['email_sent']), ('closed', False))
         self.assertIn('could not be sent', self.case.history.order_by('-at', '-id').first().text)

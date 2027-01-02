@@ -27,6 +27,22 @@ from .serializers import (
 )
 
 LOST = [Status.NOT_INTERESTED, Status.WRONG, Status.DNC]
+EXPORT_MAX = 10000
+
+
+def export_xlsx(request, rows):
+    """Phone numbers follow the same hiding rule as the list for the person downloading. Recorded in the audit log."""
+    rows = list(rows[:EXPORT_MAX])
+    labels = dict(Status.choices)
+    data = [[l.lead_id, l.old_file_nos, l.name, phones.shown(l.phone), phones.shown(l.alt_phone) if l.alt_phone else '', l.email, l.visa, l.state,
+             labels.get(l.status, l.status), l.owner.full_name if l.owner else 'Unassigned', l.source.name if l.source else '',
+             timezone.localtime(l.last_touch_at).strftime('%Y-%m-%d') if l.last_touch_at else '', (l.latest_remark or '')[:300],
+             timezone.localtime(l.created_at).strftime('%Y-%m-%d')] for l in rows]
+    head = ['Lead ID', 'File no', 'Name', 'Mobile', 'Alternate mobile', 'Email', 'Visa', 'State', 'Status', 'Agent', 'Source', 'Last touch', 'Latest remark', 'Added on']
+    audit.record(request, 'lead.export', f'Downloaded {len(rows)} leads as Excel', request.GET.get('status') or 'active leads')
+    resp = HttpResponse(xlsxio.build(head, data, title='Leads'), content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    resp['Content-Disposition'] = f'attachment; filename="taxpolis_leads_{timezone.localdate().isoformat()}.xlsx"'
+    return resp
 # A lead whose case has gone past "document link shared" has moved on: it is a case now, worked from Cases (the prototype's "Moved to Cases").
 MOVED = Q(case__isnull=False) & ~Q(case__status='link_shared')
 PAGE_SIZES = [25, 50, 100]
@@ -117,6 +133,10 @@ class LeadListView(APIView):
         if p.get('count_only') == '1':
             return Response({'total': rows.count(), 'by_status': by_status})
         rows = rows.order_by('-created_at', '-id')  # newest first, like the prototype
+        if p.get('export') == 'xlsx':
+            # The list as filtered now (e.g. Status: Lost) as an Excel file, to keep a record or clean it out of the next upload.
+            require(request.user, 'assign')
+            return export_xlsx(request, rows)
         if p.get('ids_only') == '1':
             # Every matching lead, for "Select all N matching leads" before assigning.
             require(request.user, 'assign')

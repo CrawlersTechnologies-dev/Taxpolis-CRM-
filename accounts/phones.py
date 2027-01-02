@@ -65,6 +65,20 @@ def email_copies():
     return {role: rows[role] if rows.get(role) is not None else phone[role] for role, _ in TEAMS}
 
 
+def may_see_signup_answers(profile):
+    """May this person see what a client answered in the step-by-step sign-up (marital status, visa, income...)?
+    The Owner decides per team on the Mobile numbers screen; until then every team sees them. The Owner always does."""
+    if profile is None or profile.role in (Role.OWNER, Role.CLIENT):
+        return True
+    row = PhoneVisibility.objects.filter(role=profile.role).only('signup_answers_ok').first()
+    return True if not row or row.signup_answers_ok is None else row.signup_answers_ok
+
+
+def signup_answers():
+    rows = {r.role: r.signup_answers_ok for r in PhoneVisibility.objects.all()}
+    return {role: rows.get(role) is not False for role, _ in TEAMS}
+
+
 def set_viewer(profile):
     """Called when a request has signed the person in. One small query per request."""
     _mode.set(mode_for(profile))

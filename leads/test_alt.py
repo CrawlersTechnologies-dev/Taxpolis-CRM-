@@ -1,3 +1,4 @@
+from messaging.testutil import give_mailboxes
 from unittest import mock
 
 from django.core import mail
@@ -174,6 +175,7 @@ class AltMessagingTests(LeadApiTestCase):
         self.lead_a.alt_email = 'alt@example.com'
         self.lead_a.alt_phone = '9845011223'
         self.lead_a.save()
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
 
     def send(self, who=None, **over):
         data = {'channel': 'email', 'subject': 'Your return', 'body': 'An update on your return.', **over}

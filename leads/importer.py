@@ -116,20 +116,24 @@ def parse(text, name):
 
     is_alt = lambda h: bool(re.search(r'\b(alt|alternate|alternative|secondary|other|second|2nd)\b|2$', h))
 
-    def find(*keys, alt=None):
-        return next((i for i, h in enumerate(header) if any(k in h for k in keys) and (alt is None or is_alt(h) == alt)), -1)
+    def find(*keys, alt=None, never=()):
+        return next((i for i, h in enumerate(header) if any(k in h for k in keys) and not any(n in h for n in never)
+                     and (alt is None or is_alt(h) == alt)), -1)
+
+    PHONE = ('phone', 'mobile', 'contact', 'cell', 'whatsapp')  # the client's own sheet says "CONTACT"
+    NOT_PHONE = ('name', 'mail', 'person', 'staff', 'date')
 
     # An optional Lead ID column: a header that reads "Lead ID", "lead_id", "LeadID", "ID", "Lead no" and the like (not "paid", "idea"...).
     id_col = next((i for i, h in enumerate(header) if re.sub(r'[^a-z]', '', h) in ('leadid', 'id', 'leadno', 'leadnumber', 'leadcode')), -1)
-    cols = {'name': find('name'), 'phone': find('phone', 'mobile', alt=False), 'email': find('email', alt=False),
-            'alt_phone': find('phone', 'mobile', alt=True), 'alt_email': find('email', alt=True),
+    cols = {'name': find('name', never=('file', 'staff', 'agent', 'referr', 'user')), 'phone': find(*PHONE, alt=False, never=NOT_PHONE), 'email': find('mail', alt=False),
+            'alt_phone': find(*PHONE, alt=True, never=NOT_PHONE), 'alt_email': find('mail', alt=True),
             'visa': find('visa'), 'state': find('state'), 'lead_id': id_col,
             'source': next((i for i, h in enumerate(header) if re.sub(r'[^a-z]', '', h) in ('source', 'leadsource', 'category', 'leadcategory', 'leadidcategory', 'channel')), -1)}
     # File number columns ("File no", "FileNo", "File_No", "Old file", "File ID", "File #"): an existing client's numbers, kept on the lead.
     file_cols = [i for i, h in enumerate(header) if is_file_col(h)]
     if cols['name'] < 0 or cols['phone'] < 0:
         raise CsvProblem(f'We couldn’t find a name and phone column in “{name}”. '
-                           'Rename the headers to “name” and “mobile”.')
+                           'Rename the headers to “name” and “mobile” (or “contact”).')
 
     used = {i for i in cols.values() if i >= 0} | set(file_cols)
     # Every other column is kept on the lead as it is (an old client's address, last year's details, remarks...),
@@ -166,7 +170,7 @@ def is_file_col(h):
     if 'file' not in c:
         return False
     before, after = c.split('file', 1)
-    if not re.fullmatch(r'(old|client|clients|prev|previous|tax|existing|our)?', before):  # not "profile", "mobile"
+    if not re.fullmatch(r'(old|new|current|client|clients|prev|previous|tax|existing|our)?', before):  # not "profile", "mobile"
         return False
     return after in ('', 's') or bool(re.fullmatch(r'(no|nos|num|number|numbers|id|ids|ref|code|#)\d*', after))
 

@@ -116,6 +116,9 @@ CATALOG = [
         ('dl.edit', 'Edit links', '', None, False),
         ('dl.delete', 'Delete links', '', None, False),
     ]),
+    ('Billing', '', [
+        ('bill.money', 'See revenue totals', 'The Collected this month, Outstanding and Discounts given cards at the top of Invoices and payments. Payments to confirm always shows.', None, True),
+    ]),
     ('Team chat', '', [('chat.groups', 'Create group chats', '', None, True)]),
     ('Sensitive data', '', [
         ('data.ssn', 'See full SSN and bank details', 'Reveals the full number on screen (with a reason, saved in the audit log). Without it the person sees only the last 4 digits, so they can still confirm details with the client.', None, True),
@@ -173,6 +176,7 @@ def defaults(role):
     p['data.cdfxl'] = role in (Role.PROCESS, Role.CPA)
     p['case.cpaBack'] = role == Role.CPA
     p['case.cpaChange'] = False  # only the Owner until the Owner switches it on for a role
+    p['bill.money'] = False  # revenue totals: the Owner only, until switched on for a role (client, 2 Jan 2027)
     return p
 
 

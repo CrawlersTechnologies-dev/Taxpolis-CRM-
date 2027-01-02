@@ -25,7 +25,7 @@ from signin.codes import hash_code, make_code
 from signin.log import client_ip, log_event
 from signin.models import AuthEvent
 
-from . import auth
+from . import auth, onboarding
 from .models import Signup, SignupRequest
 
 CODE_MINUTES = 15
@@ -49,6 +49,13 @@ def clean_form(d):
     email = auth.normalise(d.get('email'))
     country = d.get('country') if d.get('country') in COUNTRIES else None
     digits = re.sub(r'\D', '', str(d.get('phone') or ''))
+    answers = {}
+    if 'answers' in d:  # the step-by-step sign-up: visa and state come from the answers
+        try:
+            answers = onboarding.clean(d.get('answers'))
+        except onboarding.Invalid as err:
+            raise Invalid(str(err), 'answers')
+        d = {**d, 'visa': onboarding.lead_visa(answers), 'state': answers.get('state', 'Other')}
     visa = d.get('visa') if d.get('visa') in Visa.values else None
     state = d.get('state') if d.get('state') in US_STATES else 'Other'
     if len(name) < 2 or len(name) > 150:
@@ -67,7 +74,7 @@ def clean_form(d):
     if d.get('terms') is not True:
         raise Invalid('Please accept the terms and privacy policy to continue.', 'terms')
     return {'name': name, 'email': email, 'country': country, 'phone': f'{COUNTRIES[country]} {digits}', 'visa': visa, 'state': state,
-            'consent': d.get('consent') is True, 'ref': str(d.get('ref') or '').strip()[:30]}
+            'consent': d.get('consent') is True, 'ref': str(d.get('ref') or '').strip()[:30], 'answers': answers}
 
 
 def request_code(request, d):
@@ -88,7 +95,7 @@ def request_code(request, d):
         auth.request_code(request, email)  # already a client: they get a normal sign-in code
         return
     SignupRequest.objects.filter(email=email, used_at__isnull=True, replaced=False).update(replaced=True)
-    rec = SignupRequest(email=email, name=f['name'], phone=f['phone'], country=f['country'], visa=f['visa'], state=f['state'], consent=f['consent'], ref=f['ref'],
+    rec = SignupRequest(email=email, name=f['name'], phone=f['phone'], country=f['country'], visa=f['visa'], state=f['state'], consent=f['consent'], ref=f['ref'], answers=f['answers'],
                         ip=ip or None, expires_at=now + timedelta(minutes=CODE_MINUTES))
     code = make_code()
     rec.code_hash = hash_code(rec.id, code)
@@ -120,6 +127,8 @@ def verify(request, email, code):
     email = auth.normalise(email)
     now = timezone.now()
     rec = SignupRequest.objects.filter(email=email, replaced=False, used_at__isnull=True).order_by('-created_at').first()
+    if not rec and (auth.client_profile(email) or Lead.objects.filter(email_key=email, case__isnull=False).exists()):
+        return auth.verify_code(request, email, code)  # already a client: step 1 emailed them a normal sign-in code
     if not rec or now > rec.expires_at:
         raise auth.Refused('This code has expired or was not found. Start again to get a new one.')
     if rec.locked_at:
@@ -147,7 +156,11 @@ def _create(request, rec, now):
     if referrer and referrer.lead_id != lead.pk and not Referral.objects.filter(lead=lead).exists():
         Referral.objects.create(lead=lead, referrer=referrer, approved_at=timezone.now())  # they signed up themselves: nothing to approve
         LeadEvent.objects.create(lead=lead, kind=LeadEvent.Kind.CREATED, text=f'Referred by {referrer.lead.name} (referral link)')
-    Signup.objects.get_or_create(lead=lead, defaults={'country': rec.country, 'consent': rec.consent, 'terms_version': TERMS_VERSION, 'ref_code': rec.ref if referrer else '', 'new_lead': created})
+    su, made = Signup.objects.get_or_create(lead=lead, defaults={'country': rec.country, 'consent': rec.consent, 'terms_version': TERMS_VERSION,
+                                                                 'ref_code': rec.ref if referrer else '', 'new_lead': created, 'answers': rec.answers or {}})
+    if not made and rec.answers and not su.answers:
+        su.answers = rec.answers
+        su.save(update_fields=['answers'])
     profile, _ = Profile.objects.get_or_create(email=email, defaults={'role': Role.CLIENT, 'full_name': lead.name, 'status': Profile.Status.ACTIVE})
     from .activity import record
     record('signup', lead, None, 'referred' if referrer else 'portal')

@@ -1,3 +1,4 @@
+from cases.models import current_tax_year
 import re
 import tempfile
 from pathlib import Path
@@ -100,7 +101,7 @@ class DocFieldTests(APITestCase):
         token = re.search(r'upload=(\S+)', self.call(self.agent, 'post', f'/api/cases/{case.case_id}/doc-link').json()['url']).group(1)
         public = APIClient()
         w2 = next(d for d in public.get('/api/upload/' + token).json()['docs'] if d['name'] == 'W-2')
-        self.assertEqual((w2['hint'], w2['accept']), ('Upload your 2025 W-2.', ['PDF']))
+        self.assertEqual((w2['hint'], w2['accept']), (f'Upload your {current_tax_year()} W-2.', ['PDF']))
         doc = CaseDocument.objects.get(case=case, name='W-2')
         up = lambda data, name: public.post(f'/api/upload/{token}/docs/{doc.pk}', {'file': SimpleUploadedFile(name, data)}, format='multipart')
         r = up(PNG, 'w2.png')

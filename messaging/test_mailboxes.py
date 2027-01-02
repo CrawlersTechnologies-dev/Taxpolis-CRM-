@@ -82,7 +82,18 @@ class MailboxTests(LeadApiTestCase):
         self.assertEqual(str(make_header(decode_header(mail.outbox[-1].from_email))), 'Jay · Taxpolis <jay@gmail.com>')  # the name is encoded for the email header; mail apps show it decoded
         self.assertEqual(mail.outbox[-1].to, ['imran@x.com'])
 
-    def test_without_a_connected_email_it_goes_from_the_company_account(self):
+    def test_without_a_connected_email_nothing_goes_from_the_no_reply_address(self):
+        # Client's rule (2 Jan 2027): only codes go from no-reply; a staff member's email to a client goes from their own address or not at all.
+        with self.assertRaises(mailboxes.MailboxProblem) as no:
+            deliver_email(self.lead_a, 'Hello', 'Hi Imran', sender=self.anita)
+        self.assertIn('Ask the Admin', str(no.exception))
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_automatic_notices_fall_back_to_no_reply_with_replies_to_support(self):
         from django.conf import settings
-        deliver_email(self.lead_a, 'Hello', 'Hi Imran', sender=self.anita)
-        self.assertEqual(mail.outbox[-1].from_email, settings.DEFAULT_FROM_EMAIL)
+        from django.test import override_settings
+        from messaging import mailer
+        with override_settings(DEFAULT_FROM_EMAIL='Taxpolis <no-reply@taxpolis.com>', EMAIL_REPLY_TO='support@taxpolis.com'):
+            mailer.notice_mail('Your return is filed', 'Hi', ['imran@x.com'], sender=self.anita)
+        m = mail.outbox[-1]
+        self.assertEqual((m.from_email, m.reply_to), ('Taxpolis <no-reply@taxpolis.com>', ['support@taxpolis.com']))

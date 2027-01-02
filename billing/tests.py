@@ -1,3 +1,4 @@
+from messaging.testutil import give_mailboxes
 from datetime import timedelta
 
 from django.utils import timezone
@@ -108,6 +109,10 @@ class ConfirmPaymentTests(BillingTestCase):
 
 
 class EmailAndPortalTests(BillingTestCase):
+    def setUp(self):
+        super().setUp()
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
+
     def test_invoice_and_reminder_are_emailed_to_the_client(self):
         from django.core import mail
         self.invoice(20)
@@ -127,7 +132,7 @@ class EmailAndPortalTests(BillingTestCase):
         self.assertNotIn('email_sent', r.json())
 
     def test_a_failed_email_keeps_the_invoice_and_says_so(self):
-        with mock.patch('billing.services.send_mail', side_effect=OSError('smtp down')):
+        with mock.patch('billing.services.mailer.staff_mail', side_effect=OSError('smtp down')):
             r = self.invoice(0)
         self.assertEqual(r.status_code, 200)
         self.assertFalse(r.json()['email_sent'])
@@ -272,6 +277,7 @@ class ReferralTests(BillingTestCase):
         self.friend = Lead.objects.create(lead_id='MT-1501', name='Rohit Friend', email='rohit@example.com', phone='2145550201',
                                           source=source, owner=self.agent, created_by=self.owner)
         self.friend_case, _ = case_services.get_or_create_case(self.friend, self.agent, '1040')
+        give_mailboxes(self)  # client emails go only from the sender's own mailbox
 
     def req(self, who, method, path, body=None):
         return getattr(self.client, method)(path, body or {}, format='json', HTTP_AUTHORIZATION='Bearer ' + issue_token(who)[0])
